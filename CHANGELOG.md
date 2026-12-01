@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.25.1](https://github.com/CruGlobal/.github/compare/v2.25.0...v2.25.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **node-security:** skip Semgrep's action tag pinning rule by default ([#595](https://github.com/CruGlobal/.github/issues/595)) ([56896e2](https://github.com/CruGlobal/.github/commit/56896e2225c9c321c5c2db581a79db64cf2bdee1))
+* update dependency &lt;code&gt;@​eslint/config-array&lt;/code&gt; to ^0.23.7 (&lt;a ([d18b363](https://github.com/CruGlobal/.github/commit/d18b363cb29907e7ea808cd0cd241e73f6f3fc50))
+
 ## [2.25.0](https://github.com/CruGlobal/.github/compare/v2.24.1...v2.25.0) (2026-11-18)
 
 
