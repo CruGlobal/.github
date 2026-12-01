@@ -47,10 +47,16 @@ jobs:
             const fullNames = tags.map(tag => `digiserve/${DOCKER_HUB_REPO}:${tag}`);
             core.setOutput('full_tags', fullNames.join(","));
 
+      # With no ref, checkout uses the commit the event was raised on. For a
+      # repository_dispatch that is the default branch as it was when the
+      # dispatch arrived, before the caller's earlier jobs pushed their
+      # submodule update and version bump, so the image would hold the
+      # previous release. Build the default branch as it is now instead.
+      # Other events keep building the event's commit, as before.
       - name: Checkout to update the context for building and pushing the Docker package
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || (github.event_name == 'repository_dispatch' && github.event.repository.default_branch) || '' }}
           submodules: recursive
 
       - name: Set up QEMU
