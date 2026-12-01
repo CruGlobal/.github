@@ -96,3 +96,77 @@ describe('node-security.yml dependency audit', () => {
     })
   })
 })
+
+// The Semgrep step in the static job, run under bash with a fake pipx on PATH
+// that records the arguments it was given, so what reaches semgrep is what is
+// checked.
+describe('node-security.yml static scan', () => {
+  const workflow = loadYaml('.github/workflows/node-security.yml')
+  const { job: staticJob, step: semgrepStep } = findStep(workflow, 'static', 'Semgrep')
+  const inputs = workflow.on.workflow_call.inputs
+  const MUTABLE_TAG_RULE = 'yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag'
+
+  let semgrepBin
+  beforeAll(() => {
+    semgrepBin = mkdtempSync(path.join(tmpdir(), 'semgrep-fakes-'))
+    writeFileSync(path.join(semgrepBin, 'pipx'), '#!/bin/bash\nprintf \'%s\\n\' "$@" > "$FAKE_SEMGREP_OUT/args"\n')
+    chmodSync(path.join(semgrepBin, 'pipx'), 0o755)
+  })
+
+  afterAll(() => {
+    rmSync(semgrepBin, { recursive: true, force: true })
+  })
+
+  async function scan ({ config = inputs['semgrep-config'].default, exclude = inputs['semgrep-exclude-rules'].default } = {}) {
+    const out = mkdtempSync(path.join(tmpdir(), 'semgrep-out-'))
+    try {
+      const result = await runShellStep({ job: staticJob, step: semgrepStep }, {
+        context: {
+          'github.event_name': 'pull_request',
+          'github.event.pull_request.base.sha': '1111111111111111111111111111111111111111',
+          'github.event.before': '',
+          'inputs.semgrep-config': config,
+          'inputs.semgrep-exclude-rules': exclude
+        },
+        runnerEnv: {
+          PATH: `${semgrepBin}:${process.env.PATH}`,
+          FAKE_SEMGREP_OUT: out,
+          SEMGREP_VERSION: workflow.env.SEMGREP_VERSION
+        }
+      })
+      const argsFile = path.join(out, 'args')
+      result.args = existsSync(argsFile) ? readFileSync(argsFile, 'utf8').split('\n').filter(Boolean) : []
+      return result
+    } finally {
+      rmSync(out, { recursive: true, force: true })
+    }
+  }
+
+  // The pairs of flag and value in the arguments, as "flag value" strings.
+  const flagged = (args, flag) => args.flatMap((arg, i) => (arg === flag ? [`${flag} ${args[i + 1]}`] : []))
+
+  it('skips the mutable action tag rule by default and keeps the rest of the config', async () => {
+    const result = await scan()
+    expect(result.status).toBe(0)
+    expect(flagged(result.args, '--config')).toEqual(['--config p/owasp-top-ten'])
+    expect(flagged(result.args, '--exclude-rule')).toEqual([`--exclude-rule ${MUTABLE_TAG_RULE}`])
+    expect(result.args).toContain('--disable-nosem')
+  })
+
+  it('runs every rule when semgrep-exclude-rules is empty', async () => {
+    const result = await scan({ exclude: '' })
+    expect(result.status).toBe(0)
+    expect(flagged(result.args, '--exclude-rule')).toEqual([])
+    expect(flagged(result.args, '--config')).toEqual(['--config p/owasp-top-ten'])
+  })
+
+  it('skips each rule given, separated by spaces or newlines', async () => {
+    const result = await scan({ config: 'p/owasp-top-ten p/javascript', exclude: 'example.rule-one\nexample.rule-two other.rule-three' })
+    expect(flagged(result.args, '--config')).toEqual(['--config p/owasp-top-ten', '--config p/javascript'])
+    expect(flagged(result.args, '--exclude-rule')).toEqual([
+      '--exclude-rule example.rule-one',
+      '--exclude-rule example.rule-two',
+      '--exclude-rule other.rule-three'
+    ])
+  })
+})

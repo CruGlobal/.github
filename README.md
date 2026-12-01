@@ -67,7 +67,7 @@ make any of them a required status check. Every input is listed at the top of ea
 | Workflow | Checks |
 |----------|--------|
 | [node-ci.yml](.github/workflows/node-ci.yml) | Lint, typecheck and unit tests for a Node app (npm, yarn or pnpm). With `coverage-command`, line coverage for the changed files only, report-only unless `min-coverage` is set. |
-| [node-security.yml](.github/workflows/node-security.yml) | gitleaks on the new commits, a dependency audit that fails at `audit-level` (default `high`), and Semgrep (default `p/owasp-top-ten`) that fails only on findings the pull request adds. |
+| [node-security.yml](.github/workflows/node-security.yml) | gitleaks on the new commits, a dependency audit that fails at `audit-level` (default `high`), and Semgrep (default `p/owasp-top-ten`, less the rules in `semgrep-exclude-rules`, by default the one that wants every action pinned to a commit SHA) that fails only on findings the pull request adds. |
 | [pr-guard.yml](.github/workflows/pr-guard.yml) | The description links a work item and a spec. A warning over 300 changed lines, a failure over 800 unless the `size-override` label is set. A `one-way-door` or `two-way-door` label from CODEOWNERS on the base branch. |
 
 A pull request that touches a file CODEOWNERS gives an owner is one-way-door. As in GitHub, the last matching line

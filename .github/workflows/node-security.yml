@@ -9,9 +9,9 @@ name: Node security
 #   - Dependency audit: the package manager's audit, failing at audit-level or
 #     above. npm, yarn (classic or berry) and pnpm are told apart by the
 #     lockfile.
-#   - Static scan: Semgrep with the rules in semgrep-config. On a pull request
-#     it fails only on findings the pull request adds, so existing findings do
-#     not block anyone.
+#   - Static scan: Semgrep with the rules in semgrep-config, less the rules in
+#     semgrep-exclude-rules. On a pull request it fails only on findings the
+#     pull request adds, so existing findings do not block anyone.
 #
 # On a pull request, the scanners' own allowlists (.gitleaksignore,
 # .gitleaks.toml, .semgrepignore) are taken from the base branch, and Semgrep
@@ -62,6 +62,14 @@ on:
         required: false
         default: p/owasp-top-ten
         description: Semgrep rules, as passed to --config. Several can be given, separated by spaces.
+      semgrep-exclude-rules:
+        type: string
+        required: false
+        default: yaml.github-actions.security.github-actions-mutable-action-tag.github-actions-mutable-action-tag
+        description: >-
+          Semgrep rule ids to skip, as passed to --exclude-rule, separated by spaces. Each must be the full id that
+          Semgrep prints with a finding. The default skips the rule that fails every action referenced by a version
+          tag or branch instead of a commit SHA. Set to '' to run every rule in semgrep-config.
 
 permissions:
   contents: read
@@ -198,10 +206,12 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           CONFIG: ${{ inputs.semgrep-config }}
+          EXCLUDE: ${{ inputs.semgrep-exclude-rules }}
         run: |
           zero=0000000000000000000000000000000000000000
           args=()
           for config in $CONFIG; do args+=(--config "$config"); done
+          for rule in $EXCLUDE; do args+=(--exclude-rule "$rule"); done
           if [ "$EVENT" = pull_request ]; then
             args+=(--baseline-commit "$PR_BASE" --disable-nosem)
           elif [ "$EVENT" = push ] && [ -n "$PUSH_BEFORE" ] && [ "$PUSH_BEFORE" != "$zero" ] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
