@@ -6,8 +6,8 @@ import { loadYaml, findStep, runShellStep, removeFakes } from './support/workflo
 // on stage. These run the real lookup and plan steps under bash (see
 // support/workflow-steps.js). The rules they pin: nothing about it can fail a
 // deploy (a bad setting or a missing token is a warning), an app with no
-// setting sees no change at all, and only a repository on the caller's
-// POST_DEPLOY_REPOS list can be started, at the ref that list gives.
+// setting sees no change at all, and the target must be another repository
+// in the same organization.
 
 afterAll(removeFakes)
 
@@ -43,11 +43,12 @@ describe('lookup', () => {
   })
 
   it('flattens PostDeployDispatch to plain JSON', async () => {
-    const result = await lookup({ ...v2Row, ...setting({}) })
+    const result = await lookup({ ...v2Row, ...setting({ Ref: { S: 'release' } }) })
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(JSON.parse(result.outputs['post-deploy-dispatch'])).toEqual({
       repository: 'example-org/e2e-tests',
       workflow: 'example-app-tests.yml',
+      ref: 'release',
       inputs: { base_url: '{app-url}', tags: '@core', triggered_by_sha: '{sha}' }
     })
   })
@@ -65,9 +66,7 @@ describe('lookup', () => {
   })
 })
 
-const ALLOWED = 'example-org/e2e-tests, example-org/other-tests@release'
-
-const plan = (jobId, dispatch, { token = true, allowed = ALLOWED, tags = `${TAG},sha-${SHA}`, tag = TAG } = {}) =>
+const plan = (jobId, dispatch, { token = true, tags = `${TAG},sha-${SHA}`, tag = TAG } = {}) =>
   runShellStep(findStep(deployCandidate, jobId, 'Plan the post-deploy dispatch'), {
     runnerEnv: { GITHUB_REPOSITORY: 'example-org/deploy-wrappers' },
     context: {
@@ -77,7 +76,7 @@ const plan = (jobId, dispatch, { token = true, allowed = ALLOWED, tags = `${TAG}
       "secrets.slack-bot-token != ''": 'true',
       'needs.lookup.outputs.post-deploy-dispatch': JSON.stringify(dispatch),
       "secrets.post-deploy-token != ''": token ? 'true' : 'false',
-      'vars.POST_DEPLOY_REPOS': allowed,
+      'github.repository_owner': 'example-org',
       'steps.resolve.outputs.tags': tags,
       'needs.lookup.outputs.app-url': APP_URL
     }
@@ -86,6 +85,7 @@ const plan = (jobId, dispatch, { token = true, allowed = ALLOWED, tags = `${TAG}
 const good = {
   repository: 'example-org/e2e-tests',
   workflow: 'example-app-tests.yml',
+  ref: '',
   inputs: { base_url: '{app-url}', tags: '@core', triggered_by_sha: '{sha}', note: '{project} {tag}' }
 }
 
@@ -119,8 +119,8 @@ describe.each(STAGE_JOBS)('%s', (jobId) => {
     })
   })
 
-  it('takes the ref from the POST_DEPLOY_REPOS list, matching names without regard to case', async () => {
-    const result = await plan(jobId, { ...good, repository: 'Example-Org/Other-Tests' })
+  it('uses the ref app-info gives, and matches the organization without regard to case', async () => {
+    const result = await plan(jobId, { ...good, repository: 'Example-Org/Other-Tests', ref: 'release' })
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(result.outputs.ref).toBe('release')
   })
@@ -146,10 +146,9 @@ describe.each(STAGE_JOBS)('%s', (jobId) => {
   })
 
   it.each([
-    ['a repository not on the POST_DEPLOY_REPOS list', { ...good, repository: 'example-org/anything-else' }, {}, 'not on the POST_DEPLOY_REPOS list'],
-    ['any repository when the list is empty', good, { allowed: '' }, 'not on the POST_DEPLOY_REPOS list'],
-    ['the repository that runs deploys, even when listed', { ...good, repository: 'Example-Org/deploy-wrappers' }, { allowed: 'example-org/deploy-wrappers' }, 'the repository that runs deploys'],
-    ['a listed ref git would refuse', good, { allowed: 'example-org/e2e-tests@bad..ref' }, 'not a valid branch or tag']
+    ['a repository outside the organization', { ...good, repository: 'someone-else/e2e-tests' }, {}, 'outside example-org'],
+    ['the repository that runs deploys', { ...good, repository: 'Example-Org/deploy-wrappers' }, {}, 'the repository that runs deploys'],
+    ['a ref git would refuse', { ...good, ref: 'bad..ref' }, {}, 'not a valid branch or tag']
   ])('skips %s with a warning, starting nothing', async (_label, dispatch, options, says) => {
     const result = await plan(jobId, dispatch, options)
     expect(result.status, result.stdout + result.stderr).toBe(0)

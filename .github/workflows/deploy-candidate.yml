@@ -93,9 +93,8 @@ on:
         required: false
         description: >-
           GitHub token that can start workflows (actions write) in the
-          repositories listed in the caller's POST_DEPLOY_REPOS variable, and
-          nowhere else: never the repository that calls this workflow. Unset
-          skips the post-deploy dispatch with a warning.
+          repositories app-info's PostDeployDispatch names. Unset skips the
+          post-deploy dispatch with a warning.
 
 jobs:
   # app-info: per-app metadata, read straight from the CruApplicationInfo
@@ -197,12 +196,12 @@ jobs:
           if [ "$(echo "$item" | jq 'has("PostDeployDispatch")')" = true ]; then
             post_deploy_dispatch=$(echo "$item" | jq -c '.PostDeployDispatch.M
               | select(type == "object")
-              | select(all(.Repository, .Workflow; . == null or has("S")))
+              | select(all(.Repository, .Workflow, .Ref; . == null or has("S")))
               | select((.Inputs // {M: {}}) | has("M") and (.M | all(has("S"))))
-              | {repository: (.Repository.S // ""), workflow: (.Workflow.S // ""),
+              | {repository: (.Repository.S // ""), workflow: (.Workflow.S // ""), ref: (.Ref.S // ""),
                  inputs: ((.Inputs.M // {}) | map_values(.S))}' 2>/dev/null) || post_deploy_dispatch=""
             if [ -z "$post_deploy_dispatch" ]; then
-              echo "::warning title=PostDeployDispatch ignored::$PROJECT_NAME's PostDeployDispatch is not a map of string values (Repository, Workflow, and Inputs as a map of strings), so no workflow will start after this deploy."
+              echo "::warning title=PostDeployDispatch ignored::$PROJECT_NAME's PostDeployDispatch is not a map of string values (Repository, Workflow, optional Ref, and Inputs as a map of strings), so no workflow will start after this deploy."
             fi
           fi
           case "$provider" in
@@ -898,12 +897,11 @@ jobs:
       # The workflow app-info's PostDeployDispatch names, started once the
       # candidate is on stage, such as an end-to-end suite that tests it. Only
       # after a real deploy: a no-op or a skipped older candidate starts
-      # nothing. Whoever edits app-info picks the workflow, so the repository
-      # must be on the caller's POST_DEPLOY_REPOS list (owner/name or
-      # owner/name@ref, comma separated), which app owners cannot edit, and
-      # the ref comes from that list (main when it names none). An input value
-      # may use {sha}, {tag}, {project} and {app-url}. Nothing here can fail
-      # the deploy: a bad setting, no token or a refused dispatch is a warning.
+      # nothing. The repository must be in this organization and cannot be
+      # the one that runs deploys, so a typo cannot start a promote. Ref
+      # defaults to main. An input value may use {sha}, {tag}, {project} and
+      # {app-url}. Nothing here can fail the deploy: a bad setting, no token
+      # or a refused dispatch is a warning.
       - name: Plan the post-deploy dispatch
         id: post-deploy
         if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.post-deploy-dispatch != ''
@@ -911,7 +909,7 @@ jobs:
         timeout-minutes: 1
         env:
           DISPATCH: ${{ needs.lookup.outputs.post-deploy-dispatch }}
-          ALLOWED: ${{ vars.POST_DEPLOY_REPOS }}
+          OWNER: ${{ github.repository_owner }}
           HAS_TOKEN: ${{ secrets.post-deploy-token != '' }}
           TAG: ${{ inputs.tag }}
           TAGS: ${{ steps.resolve.outputs.tags }}
@@ -923,19 +921,10 @@ jobs:
           workflow=$(echo "$DISPATCH" | jq -r '.workflow')
           [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || skip "PostDeployDispatch has no repository in owner/name form."
           [[ "$workflow" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || skip "PostDeployDispatch has no workflow file name (such as e2e.yml)."
+          [ "$(lower "${repo%%/*}")" = "$(lower "$OWNER")" ] || skip "PostDeployDispatch names a repository outside $OWNER."
           [ "$(lower "$repo")" != "$(lower "$GITHUB_REPOSITORY")" ] || skip "PostDeployDispatch may not name $GITHUB_REPOSITORY, the repository that runs deploys."
-          ref=""
-          IFS=',' read -ra entries <<< "$ALLOWED"
-          for entry in "${entries[@]}"; do
-            entry=$(printf '%s' "$entry" | tr -d '[:space:]')
-            if [ "$(lower "${entry%%@*}")" = "$(lower "$repo")" ]; then
-              ref=main
-              [[ "$entry" == *@* ]] && ref="${entry#*@}"
-              break
-            fi
-          done
-          [ -n "$ref" ] || skip "$repo is not on the POST_DEPLOY_REPOS list, so its $workflow was not started."
-          git check-ref-format --allow-onelevel "$ref" || skip "POST_DEPLOY_REPOS gives $repo a ref that is not a valid branch or tag name."
+          ref=$(echo "$DISPATCH" | jq -r '.ref | if . == "" then "main" else . end')
+          git check-ref-format --allow-onelevel "$ref" || skip "PostDeployDispatch's ref is not a valid branch or tag name."
           [ "$HAS_TOKEN" = true ] || skip "No post-deploy-token was passed, so $repo's $workflow was not started."
           shas=$(echo "$TAGS" | tr ',' '\n' | grep -E '^sha-[0-9a-f]{40}$' | sed 's/^sha-//' | sort -u || true)
           sha=""
@@ -1594,12 +1583,11 @@ jobs:
       # The workflow app-info's PostDeployDispatch names, started once the
       # candidate is on stage, such as an end-to-end suite that tests it. Only
       # after a real deploy: a no-op or a skipped older candidate starts
-      # nothing. Whoever edits app-info picks the workflow, so the repository
-      # must be on the caller's POST_DEPLOY_REPOS list (owner/name or
-      # owner/name@ref, comma separated), which app owners cannot edit, and
-      # the ref comes from that list (main when it names none). An input value
-      # may use {sha}, {tag}, {project} and {app-url}. Nothing here can fail
-      # the deploy: a bad setting, no token or a refused dispatch is a warning.
+      # nothing. The repository must be in this organization and cannot be
+      # the one that runs deploys, so a typo cannot start a promote. Ref
+      # defaults to main. An input value may use {sha}, {tag}, {project} and
+      # {app-url}. Nothing here can fail the deploy: a bad setting, no token
+      # or a refused dispatch is a warning.
       - name: Plan the post-deploy dispatch
         id: post-deploy
         if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.post-deploy-dispatch != ''
@@ -1607,7 +1595,7 @@ jobs:
         timeout-minutes: 1
         env:
           DISPATCH: ${{ needs.lookup.outputs.post-deploy-dispatch }}
-          ALLOWED: ${{ vars.POST_DEPLOY_REPOS }}
+          OWNER: ${{ github.repository_owner }}
           HAS_TOKEN: ${{ secrets.post-deploy-token != '' }}
           TAG: ${{ inputs.tag }}
           TAGS: ${{ steps.resolve.outputs.tags }}
@@ -1619,19 +1607,10 @@ jobs:
           workflow=$(echo "$DISPATCH" | jq -r '.workflow')
           [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || skip "PostDeployDispatch has no repository in owner/name form."
           [[ "$workflow" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || skip "PostDeployDispatch has no workflow file name (such as e2e.yml)."
+          [ "$(lower "${repo%%/*}")" = "$(lower "$OWNER")" ] || skip "PostDeployDispatch names a repository outside $OWNER."
           [ "$(lower "$repo")" != "$(lower "$GITHUB_REPOSITORY")" ] || skip "PostDeployDispatch may not name $GITHUB_REPOSITORY, the repository that runs deploys."
-          ref=""
-          IFS=',' read -ra entries <<< "$ALLOWED"
-          for entry in "${entries[@]}"; do
-            entry=$(printf '%s' "$entry" | tr -d '[:space:]')
-            if [ "$(lower "${entry%%@*}")" = "$(lower "$repo")" ]; then
-              ref=main
-              [[ "$entry" == *@* ]] && ref="${entry#*@}"
-              break
-            fi
-          done
-          [ -n "$ref" ] || skip "$repo is not on the POST_DEPLOY_REPOS list, so its $workflow was not started."
-          git check-ref-format --allow-onelevel "$ref" || skip "POST_DEPLOY_REPOS gives $repo a ref that is not a valid branch or tag name."
+          ref=$(echo "$DISPATCH" | jq -r '.ref | if . == "" then "main" else . end')
+          git check-ref-format --allow-onelevel "$ref" || skip "PostDeployDispatch's ref is not a valid branch or tag name."
           [ "$HAS_TOKEN" = true ] || skip "No post-deploy-token was passed, so $repo's $workflow was not started."
           shas=$(echo "$TAGS" | tr ',' '\n' | grep -E '^sha-[0-9a-f]{40}$' | sed 's/^sha-//' | sort -u || true)
           sha=""
