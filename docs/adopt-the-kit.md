@@ -111,7 +111,8 @@ yarn tsc --noEmit   # TypeScript repos only
 
 2. `.husky/pre-push`. It runs the tests for the files you changed, scans only
    the commits you are pushing, and skips the scan with a warning if gitleaks
-   isn't installed. The test line is for Jest; use your runner's equivalent:
+   isn't installed. The test line is for Jest, so use your runner's equivalent,
+   and change `origin/main` if your default branch has another name:
 
 ```bash
 yarn jest --silent --changedSince=origin/main --passWithNoTests
@@ -215,8 +216,8 @@ Things to know:
   no checks until you retarget it to `main`.
 - The dependency audit fails on `high` by default, and it will likely block your
   first PR. Fix the findings, or ignore known ones in your package manager's
-  config. Yarn 1 can't ignore single findings, so there you'd have to raise
-  `audit-level` for now and file the move to a newer Yarn. Don't leave a check
+  config. Yarn 4 and pnpm can ignore a single finding. npm and Yarn 1 can't, so
+  there you'd have to raise `audit-level` for now and file the cleanup. Don't leave a check
   red, people learn to ignore it.
 - Start coverage as report-only. Set `min-coverage` once real PRs show what's
   reasonable.
@@ -230,7 +231,7 @@ Things to know:
 
 ## Step 4. Guardrails
 
-Do these in order. Each one depends on the one before.
+Do these in order.
 
 1. **CLAUDE.md.** Cover the stack and commands, the agent workflow, the
    one-way-door paths from Step 1, and a do-not-touch list (lockfiles, built
