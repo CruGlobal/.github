@@ -1,6 +1,11 @@
 # Adopt the guardrails kit in a day
 
-This page is for a team that wants the guardrails kit on its own repo. Plan on
+The guardrails kit is this repo's pull request checks plus a set of repo files:
+git hooks, CODEOWNERS, a branch ruleset, a PR template, CLAUDE.md, Claude Code
+skills and an AI reviewer. Together they let safe changes merge on their own and
+make risky ones wait for a person.
+
+This page is for a team that wants the kit on its own repo. Plan on
 one working day for a typical Node web app. A repo that moves money, or has no
 stage environment, takes longer. See [When a day isn't enough](#when-a-day-isnt-enough).
 
@@ -26,8 +31,10 @@ the risky ones, and safety nets catch what still gets through.
 You need all of these, or the day stalls:
 
 - [ ] Admin on the repo, or a person with admin who can be around for an hour.
-- [ ] A GitHub team that owns the repo and is **visible**, not secret. CODEOWNERS
-      ignores secret teams without an error you'd notice.
+- [ ] A GitHub team that owns the repo, is **visible** (not secret) and has
+      **write access** to the repo. CODEOWNERS ignores any other team without an
+      error you'd notice, and then nobody has to approve the risky PRs.
+- [ ] `lint-staged` set up in `package.json` to lint and format staged files.
 - [ ] A lockfile in the repo (`package-lock.json`, `yarn.lock` or
       `pnpm-lock.yaml`) and a `.tool-versions` with the Node version.
 - [ ] ESLint 9.24 or newer, if you want to baseline old lint errors. Older ESLint
@@ -75,14 +82,25 @@ need a person to approve them. Line up a reviewer before you start.
 **/CLAUDE.md
 **/AGENTS.md
 /.gitleaks*
+/.semgrepignore
 /eslint.config.*
-/.eslintrc*
+**/.eslintrc*
+/eslint-suppressions.json
+/jest.config.*
+/vitest.config.*
+/.yarnrc.yml
+/.yarn/releases/
 ```
+
+The test config and the lint baseline are on the list because changing them is
+an easy way to make a check pass without fixing anything.
 
 Tests follow their folder. A test next to card code is a one-way door. Every
 other test is a two-way door.
 
 ## Step 2. Hooks
+
+The examples use Yarn. Swap in `npm run` or `pnpm` if that's what your repo uses.
 
 1. `.husky/pre-commit`:
 
@@ -91,11 +109,12 @@ yarn lint-staged
 yarn tsc --noEmit   # TypeScript repos only
 ```
 
-2. `.husky/pre-push`. It scans only the commits you are pushing, and skips with a
-   warning if gitleaks isn't installed:
+2. `.husky/pre-push`. It runs the tests for the files you changed, scans only
+   the commits you are pushing, and skips the scan with a warning if gitleaks
+   isn't installed. The test line is for Jest; use your runner's equivalent:
 
 ```bash
-yarn test --silent
+yarn jest --silent --changedSince=origin/main --passWithNoTests
 
 if command -v gitleaks >/dev/null 2>&1; then
   zero=0000000000000000000000000000000000000000
@@ -118,9 +137,10 @@ fi
    entry in the baseline fails lint, so the list can only shrink.
 4. Expect gitleaks to find a few old "secrets" (test keys, sample tokens). Check
    each one, then add the false alarms to `.gitleaksignore`.
-5. Keep pre-push fast. Run only the tests next to the changed files, and leave the
-   full suite to CI. If your tests call a live outside service, leave them out of
-   pre-push altogether.
+5. Keep pre-push fast and leave the full suite to CI. If one shared helper pulls
+   in thousands of related tests, narrow it to the test file next to each changed
+   file. If your tests call a live outside service, leave them out of pre-push
+   altogether.
 6. On Yarn 4, Husky's `prepare` script never runs. Install the hooks from
    `postinstall` instead, or nobody gets them.
 7. Tell the team to run the install once after pulling, and to install gitleaks.
@@ -139,9 +159,7 @@ Call the shared workflows from your repo. Pin them to `@v2`.
 ```yaml
 name: Pull request checks
 
-on:
-  pull_request:
-    branches: [main]
+on: pull_request
 
 concurrency:
   group: pr-checks-${{ github.event.pull_request.number }}
@@ -171,7 +189,6 @@ name: PR guard
 
 on:
   pull_request:
-    branches: [main]
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
 
 concurrency:
@@ -193,7 +210,8 @@ Every input is listed at the top of each workflow file.
 
 Things to know:
 
-- These checks run only on PRs into `main`. A PR stacked on another branch shows
+- Keep the triggers open to every PR. A repo that limited them to PRs into
+  `main` found that stacked PRs showed no checks until they were retargeted. A PR stacked on another branch shows
   no checks until you retarget it to `main`.
 - The dependency audit fails on `high` by default, and it will likely block your
   first PR. Fix the findings, or ignore known ones in your package manager's
@@ -205,8 +223,8 @@ Things to know:
 - Once checks are required, older open PRs are blocked until they are pushed
   again or their checks re-run. Warn the people who own them first.
 - Semgrep and gitleaks fail only on what the PR adds. Old findings don't block.
-- Required check names must match exactly, emoji and all. Open a PR first, then
-  copy the names from its checks list.
+- Required check names must match exactly. Open a PR first, then copy the names
+  from its checks list.
 
 **Done when** a PR shows all the checks, and they pass.
 
@@ -217,25 +235,37 @@ Do these in order. Each one depends on the one before.
 1. **CLAUDE.md.** Cover the stack and commands, the agent workflow, the
    one-way-door paths from Step 1, and a do-not-touch list (lockfiles, built
    output, the secrets-scan allowlist).
-2. **Skills.** Add the spec, test-writing, implement and PR skills under
-   `.claude/skills/`. The test writer never sees the code, and the implementer
-   never edits tests. Until the kit ships them, copy them from a repo that has
-   already adopted the kit, then fix the commands and paths for yours.
+2. **Skills.** Add four skills under `.claude/skills/`: `spec` (turns a work item
+   into a spec with acceptance criteria), `answer-key` (a separate agent writes
+   tests from the spec without seeing the code), `implement` (makes the tests pass
+   and never edits them) and `pr` (opens the PR from the template and turns on
+   auto-merge for two-way doors). The kit doesn't ship these files yet. Until it
+   does, write them from these descriptions or get a copy from a team that has
+   adopted the kit, then fix the commands and paths for your repo.
 3. **agent-review.** Run `/agent-review:init`. It proposes the review config and
    the approve workflow, and writes nothing until you say yes. Fill in
    `human_approval` in `.claude/review/config.yml` with your one-way-door paths, so
    the bot refuses to approve them.
-4. **PR template.** `.github/PULL_REQUEST_TEMPLATE.md` with a work item link, a
-   spec link, testing steps, and the AI review findings you didn't fix and why.
+4. **PR template.** `.github/PULL_REQUEST_TEMPLATE.md` with testing steps, the AI
+   review findings you didn't fix and why, and these two lines. pr-guard fails
+   unless each line has a full URL:
+
+   ```markdown
+   - Work item: https://...
+   - Spec: https://...
+   ```
+
+   A spec that lives in the repo can be linked by its GitHub URL. If your team
+   doesn't write specs, set `require-spec: false` on pr-guard.
 5. **CODEOWNERS.** `.github/CODEOWNERS`, one line per one-way-door path, owned by
-   your visible team. Leave out a `*` line, so the rest of the repo doesn't need a
+   your visible team with write access. Leave out a `*` line, so the rest of the repo doesn't need a
    person. pr-guard reads this file to set the `one-way-door` label.
-6. **Ruleset.** Import a branch ruleset on `main` (Settings, Rules, Rulesets,
+6. **Ruleset.** Import a branch ruleset on your default branch (Settings, Rules, Rulesets,
    Import). Start from the example below and swap in your check names from Step 3.
 7. **Auto-merge.** `gh api -X PATCH repos/<owner>/<repo> -F allow_auto_merge=true`
 8. **Let the bot approve.** Settings, Actions, General: turn on "Allow GitHub
    Actions to create and approve pull requests". Without it the AI review can't
-   approve anything.
+   approve anything. If it's greyed out, an org owner has to allow it first.
 
 **Keep three lists the same.** The one-way-door paths live in three places:
 CODEOWNERS, `human_approval` in the review config, and CLAUDE.md. If they drift,
@@ -285,11 +315,13 @@ Example ruleset:
 }
 ```
 
-If the repo still has classic branch protection, the ruleset adds to it, it
-doesn't replace it. Either move fully to the ruleset, or turn on "Require review
-from Code Owners" and linear history in the classic rules. This step was the one
-most often forgotten, and without it a one-way-door PR merges on the bot's
-approval.
+The bypass entry lets repo admins merge without the other rules, but only
+through a PR. That includes skipping the code owner review, so drop it if you
+don't want that.
+
+If the repo still has classic branch protection, the classic rules still apply on
+top of the ruleset. Leftovers there (old check names, a higher review count) can
+quietly block auto-merge. Remove the classic rules once the ruleset is on.
 
 The code owners may want a shorter one-way-door list than you proposed. Plan a
 round of review with them.
@@ -321,9 +353,8 @@ after the Step 4 PR merges.
 4. **Smoke test.** Add a check that runs after each stage deploy and walks the
    main happy path.
 
-Static sites (S3 and CloudFront) work on the shared deploy pipeline. The DevOps
-onboarding skill just doesn't list them yet, so ask DevOps or copy a static site
-that's already on it.
+Static sites (S3 and CloudFront) work on the shared deploy pipeline too, even
+where an onboarding guide or tool doesn't list them yet.
 
 ## Step 6. Dry run
 
@@ -345,7 +376,18 @@ auto-merge for two-way-door PRs itself. Check your copy of the skill.
 Things that came up in dry runs:
 
 - pr-guard counts the spec, plan and test files the workflow writes toward the
-  size limit. Add their folders to `size-ignore`.
+  size limit. Add their folders to `size-ignore`. Setting it replaces the default
+  list, so keep the defaults too:
+
+  ```yaml
+  size-ignore: |
+    package-lock.json
+    yarn.lock
+    pnpm-lock.yaml
+    /dist/
+    __snapshots__/
+    /docs/specs/
+  ```
 - Every fix pushed after the AI review takes back the bot's approval. Run
   `/agent-review:re-review` and post it to get the approval back.
 - A PR only links and closes its work item if the repo is connected to the same
@@ -389,14 +431,20 @@ code, and:
 
 ## Gotchas
 
-- A secret GitHub team in CODEOWNERS shows as "Unknown owner" and nobody is asked
-  to review. Use a visible team. `gh api repos/<owner>/<repo>/codeowners/errors`
+- A secret team, or a team without write access, in CODEOWNERS shows as "Unknown
+  owner" and nobody is asked to review. Use a visible team with write access. `gh api repos/<owner>/<repo>/codeowners/errors`
   lists the problems.
-- PR checks only run on PRs into `main`.
+- If you limit the PR checks to PRs into `main`, stacked PRs get no checks.
 - If branch protection or repo settings live in an infrastructure repo, a setting
   changed by hand in GitHub (like auto-merge) gets reverted on the next apply. Put
   it in code.
 - The approve workflow and CODEOWNERS are read from `main`. Nothing works until
   they merge.
-- Leave agent-review's learned rules file protected. Only its feedback log files
-  should be outside the one-way-door list.
+- agent-review writes feedback logs under `.claude/review/learnings/feedback/`.
+  Take just those out of the one-way-door list with an owner-less line at the end
+  of CODEOWNERS, and leave the rest of `.claude/` (including the learned rules)
+  protected:
+
+  ```
+  /.claude/review/learnings/feedback/*.jsonl
+  ```

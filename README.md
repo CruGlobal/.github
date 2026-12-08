@@ -78,9 +78,6 @@ so a file only they cover is two-way-door even though it still needs its owner's
 pr-guard goes in its own file, so editing the description or a label re-runs only the guard. `concurrency` cancels a
 run when a newer push comes in. The tier is also a `tier` output of pr-guard.yml, for a later job to read.
 
-To set up these checks along with hooks, CODEOWNERS, branch rules and AI review in one day, follow
-[Adopt the guardrails kit in a day](docs/adopt-the-kit.md).
-
 ```yaml
 # .github/workflows/pr-checks.yml
 name: Pull request checks
@@ -121,6 +118,9 @@ jobs:
     with:
       workflow-ref: v2
 ```
+
+To set up these checks along with hooks, CODEOWNERS, branch rules and AI review in one day, follow
+[Adopt the guardrails kit in a day](docs/adopt-the-kit.md).
 
 ## Actions
 The following actions are primarily used to build and deploy CruGlobal apps, but may be beneficial elsewhere.
