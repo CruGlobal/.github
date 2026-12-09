@@ -19679,7 +19679,9 @@ function parseQueryString(querystring) {
   querystring = querystring.replace(/^\?/, "");
   if (querystring) {
     for (const pair of querystring.split("&")) {
-      let [key, value = null] = pair.split("=");
+      const separatorIndex = pair.indexOf("=");
+      let key = separatorIndex < 0 ? pair : pair.slice(0, separatorIndex);
+      let value = separatorIndex < 0 ? null : pair.slice(separatorIndex + 1);
       key = decodeURIComponent(key);
       if (value) {
         value = decodeURIComponent(value);
@@ -25835,35 +25837,54 @@ var init_createBufferedReadable = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/serde/util-stream/getAwsChunkedEncodingStream.browser.js
-var getAwsChunkedEncodingStream;
+var toBytes, getAwsChunkedEncodingStream;
 var init_getAwsChunkedEncodingStream_browser = __esm({
   "node_modules/@smithy/core/dist-es/submodules/serde/util-stream/getAwsChunkedEncodingStream.browser.js"() {
+    toBytes = (chunk, encoder2) => {
+      if (chunk instanceof Uint8Array) {
+        return chunk;
+      }
+      if (typeof chunk === "string") {
+        return encoder2.encode(chunk);
+      }
+      throw new TypeError(`aws-chunked encoding: unsupported stream chunk type ${chunk?.constructor?.name ?? typeof chunk}`);
+    };
     getAwsChunkedEncodingStream = (readableStream, options) => {
       const { base64Encoder, bodyLengthChecker, checksumAlgorithmFn, checksumLocationName, streamHasher } = options;
       const checksumRequired = base64Encoder !== void 0 && bodyLengthChecker !== void 0 && checksumAlgorithmFn !== void 0 && checksumLocationName !== void 0 && streamHasher !== void 0;
-      const digest2 = checksumRequired ? streamHasher(checksumAlgorithmFn, readableStream) : void 0;
-      Promise.resolve(digest2).catch(() => {
-      });
+      const hash = checksumRequired ? new checksumAlgorithmFn() : void 0;
+      const encoder2 = new TextEncoder();
       const reader = readableStream.getReader();
       return new ReadableStream({
         async pull(controller) {
-          const { value, done } = await reader.read();
-          if (done) {
-            controller.enqueue(`0\r
-`);
-            if (checksumRequired) {
-              const checksum = base64Encoder(await digest2);
-              controller.enqueue(`${checksumLocationName}:${checksum}\r
-`);
-              controller.enqueue(`\r
-`);
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) {
+              controller.enqueue(encoder2.encode(`0\r
+`));
+              if (checksumRequired) {
+                const checksum = base64Encoder(await hash.digest());
+                controller.enqueue(encoder2.encode(`${checksumLocationName}:${checksum}\r
+\r
+`));
+              }
+              controller.close();
+              return;
             }
-            controller.close();
-          } else {
-            controller.enqueue(`${(bodyLengthChecker(value) || 0).toString(16)}\r
-${value}\r
-`);
+            const bytes = toBytes(value, encoder2);
+            if (bytes.byteLength === 0) {
+              continue;
+            }
+            hash?.update(bytes);
+            controller.enqueue(encoder2.encode(`${bytes.byteLength.toString(16)}\r
+`));
+            controller.enqueue(bytes);
+            controller.enqueue(encoder2.encode("\r\n"));
+            return;
           }
+        },
+        async cancel(reason) {
+          await reader.cancel(reason);
         }
       });
     };
@@ -27374,7 +27395,10 @@ var init_Int64 = __esm({
         }
       }
       static fromNumber(number) {
-        if (number > 9223372036854776e3 || number < -9223372036854776e3) {
+        if (!Number.isFinite(number)) {
+          throw new Error(`${number} must be finite to represent as an Int64`);
+        }
+        if (number >= 2 ** 63 || number < -(2 ** 63)) {
           throw new Error(`${number} is too large (or, if negative, too small) to represent as an Int64`);
         }
         const bytes = new Uint8Array(8);
@@ -32656,13 +32680,14 @@ var init_constants4 = __esm({
 function isNodeJsHttp2TransientError(error3) {
   return error3.code === "ERR_HTTP2_STREAM_ERROR" && error3.message.includes("NGHTTP2_REFUSED_STREAM");
 }
-var isRetryableByTrait, isClockSkewError, isClockSkewCorrectedError, isBrowserNetworkError, isThrottlingError, isTransientError, isServerError;
+var isRetryableByTrait, isClockSkewError, isClockSkewCorrectedError, isCredentialsInvalidatedError, isBrowserNetworkError, isThrottlingError, isTransientError, isServerError;
 var init_service_error_classification = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/service-error-classification/service-error-classification.js"() {
     init_constants4();
     isRetryableByTrait = (error3) => error3?.$retryable !== void 0;
     isClockSkewError = (error3) => CLOCK_SKEW_ERROR_CODES.includes(error3.name);
     isClockSkewCorrectedError = (error3) => error3.$metadata?.clockSkewCorrected;
+    isCredentialsInvalidatedError = (error3) => error3.$metadata?.credentialsInvalidated;
     isBrowserNetworkError = (error3) => {
       const errorMessages = /* @__PURE__ */ new Set([
         "Failed to fetch",
@@ -32678,7 +32703,7 @@ var init_service_error_classification = __esm({
       return errorMessages.has(error3.message);
     };
     isThrottlingError = (error3) => error3.$metadata?.httpStatusCode === 429 || THROTTLING_ERROR_CODES.includes(error3.name) || error3.$retryable?.throttling == true;
-    isTransientError = (error3, depth = 0) => error3?.name !== "AbortError" && (isRetryableByTrait(error3) || isClockSkewCorrectedError(error3) || error3.name === "InvalidSignatureException" && error3.message?.includes("Signature expired") || TRANSIENT_ERROR_CODES.includes(error3.name) || NODEJS_TIMEOUT_ERROR_CODES.includes(error3?.code || "") || NODEJS_NETWORK_ERROR_CODES.includes(error3?.code || "") || TRANSIENT_ERROR_STATUS_CODES.includes(error3.$metadata?.httpStatusCode || 0) || isBrowserNetworkError(error3) || isNodeJsHttp2TransientError(error3) || error3.cause !== void 0 && depth <= 10 && isTransientError(error3.cause, depth + 1));
+    isTransientError = (error3, depth = 0) => error3?.name !== "AbortError" && (isRetryableByTrait(error3) || isClockSkewCorrectedError(error3) || isCredentialsInvalidatedError(error3) || error3.name === "InvalidSignatureException" && error3.message?.includes("Signature expired") || TRANSIENT_ERROR_CODES.includes(error3.name) || NODEJS_TIMEOUT_ERROR_CODES.includes(error3?.code || "") || NODEJS_NETWORK_ERROR_CODES.includes(error3?.code || "") || TRANSIENT_ERROR_STATUS_CODES.includes(error3.$metadata?.httpStatusCode || 0) || isBrowserNetworkError(error3) || isNodeJsHttp2TransientError(error3) || error3.cause !== void 0 && depth <= 10 && isTransientError(error3.cause, depth + 1));
     isServerError = (error3) => {
       if (error3.$metadata?.httpStatusCode !== void 0) {
         const statusCode = error3.$metadata.httpStatusCode;
@@ -33637,6 +33662,7 @@ __export(retry_exports, {
   isBrowserNetworkError: () => isBrowserNetworkError,
   isClockSkewCorrectedError: () => isClockSkewCorrectedError,
   isClockSkewError: () => isClockSkewError,
+  isCredentialsInvalidatedError: () => isCredentialsInvalidatedError,
   isNodeJsHttp2TransientError: () => isNodeJsHttp2TransientError,
   isRetryableByTrait: () => isRetryableByTrait,
   isServerError: () => isServerError,
@@ -36067,7 +36093,7 @@ var init_resolveAwsSdkSigV4AConfig = __esm({
 // node_modules/@smithy/signature-v4/dist-cjs/index.js
 var require_dist_cjs4 = __commonJS({
   "node_modules/@smithy/signature-v4/dist-cjs/index.js"(exports2) {
-    var { hasOwn: hasOwn2, fromUtf8: fromUtf83, fromHex: fromHex2, toHex: toHex2, toUint8Array: toUint8Array2, writeKey: writeKey3, isArrayBuffer: isArrayBuffer2 } = (init_serde(), __toCommonJS(serde_exports));
+    var { hasOwn: hasOwn2, fromUtf8: fromUtf83, fromHex: fromHex2, toHex: toHex2, writeKey: writeKey3, toUint8Array: toUint8Array2, isArrayBuffer: isArrayBuffer2 } = (init_serde(), __toCommonJS(serde_exports));
     var { normalizeProvider: normalizeProvider3 } = (init_client2(), __toCommonJS(client_exports));
     var { escapeUri: escapeUri2, HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var HeaderFormatter = class {
@@ -36253,6 +36279,9 @@ var require_dist_cjs4 = __commonJS({
         }
         const encodedKey = escapeUri2(key);
         keys.push(encodedKey);
+        if (encodedKey === "__proto__") {
+          writeKey3(serialized);
+        }
         const value = query[key];
         if (typeof value === "string") {
           serialized[encodedKey] = `${encodedKey}=${escapeUri2(value)}`;
@@ -37083,6 +37112,7 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
     var PROFILE_AWS_EC2_METADATA_V1_DISABLED = "ec2_metadata_v1_disabled";
     var X_AWS_EC2_METADATA_TOKEN2 = "x-aws-ec2-metadata-token";
     var fromInstanceMetadata = (init = {}) => staticStabilityProvider(getInstanceMetadataProvider(init), { logger: init.logger });
+    var fromInstanceMetadataSource = (init = {}) => getInstanceMetadataProvider(init);
     var getInstanceMetadataProvider = (init = {}) => {
       let disableFetchToken = false;
       const { logger: logger2, profile } = init;
@@ -37112,12 +37142,15 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
           })();
           if (init.ec2MetadataV1Disabled || configValue) {
             const causes = [];
-            if (init.ec2MetadataV1Disabled)
+            if (init.ec2MetadataV1Disabled) {
               causes.push("credential provider initialization (runtime option ec2MetadataV1Disabled)");
-            if (fallbackBlockedFromProfile)
+            }
+            if (fallbackBlockedFromProfile) {
               causes.push(`config file profile (${PROFILE_AWS_EC2_METADATA_V1_DISABLED})`);
-            if (fallbackBlockedFromProcessEnv)
+            }
+            if (fallbackBlockedFromProcessEnv) {
               causes.push(`process environment variable (${AWS_EC2_METADATA_V1_DISABLED})`);
+            }
             throw new InstanceMetadataV1FallbackError(`AWS EC2 Metadata v1 fallback has been blocked by AWS SDK configuration in the following: [${causes.join(", ")}].`);
           }
         }
@@ -37205,6 +37238,7 @@ For more information, please visit: ` + STATIC_STABILITY_DOC_URL);
     exports2.Endpoint = Endpoint;
     exports2.fromContainerMetadata = fromContainerMetadata;
     exports2.fromInstanceMetadata = fromInstanceMetadata;
+    exports2.fromInstanceMetadataSource = fromInstanceMetadataSource;
     exports2.getInstanceMetadataEndpoint = getInstanceMetadataEndpoint;
     exports2.httpRequest = httpRequest;
     exports2.providerConfigFromInit = providerConfigFromInit;
@@ -38208,7 +38242,10 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
       }
       const url = new URL(host);
       checkUrl(url, options.logger);
-      const requestHandler = NodeHttpHandler.create({ connectionTimeout: options.timeout ?? 1e3 });
+      const requestHandler = NodeHttpHandler.create({
+        connectionTimeout: options.timeout ?? 1e3,
+        throwOnRequestTimeout: true
+      });
       const requestTimeout = options.timeout ?? 1e3;
       const provider = retryWrapper(async () => {
         const request = createGetRequest(url);
@@ -38326,7 +38363,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.5",
+      version: "3.998.6",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -38426,13 +38463,13 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.2",
-        "@aws-sdk/signature-v4-multi-region": "^3.996.52",
-        "@aws-sdk/types": "^3.975.1",
-        "@smithy/core": "^3.41.1",
+        "@aws-sdk/core": "^3.981.3",
+        "@aws-sdk/signature-v4-multi-region": "^3.996.53",
+        "@aws-sdk/types": "^3.975.2",
+        "@smithy/core": "^3.42.0",
         "@smithy/fetch-http-handler": "^5.8.1",
         "@smithy/node-http-handler": "^4.14.2",
-        "@smithy/types": "^4.20.0",
+        "@smithy/types": "^4.21.0",
         tslib: "^2.6.2"
       },
       devDependencies: {
@@ -52070,7 +52107,7 @@ var require_dist_cjs19 = __commonJS({
     ];
     var DescribeEndpointsCommand = class extends command5(_ep05, _mw05, "DescribeEndpoints", DescribeEndpoints$) {
     };
-    var version = "3.1178.0";
+    var version = "3.1184.0";
     var packageInfo = {
       version
     };

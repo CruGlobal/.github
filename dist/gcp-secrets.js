@@ -129223,7 +129223,7 @@ var require_protos3 = __commonJS({
                         Builds: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run"
                           },
                           methods: {
                             SubmitBuild: {
@@ -129440,7 +129440,8 @@ var require_protos3 = __commonJS({
                               oneof: [
                                 "reason",
                                 "revisionReason",
-                                "executionReason"
+                                "executionReason",
+                                "instanceReason"
                               ]
                             }
                           },
@@ -129482,6 +129483,13 @@ var require_protos3 = __commonJS({
                             executionReason: {
                               type: "ExecutionReason",
                               id: 11,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            instanceReason: {
+                              type: "InstanceReason",
+                              id: 12,
                               options: {
                                 "(google.api.field_behavior)": "OUTPUT_ONLY"
                               }
@@ -129550,7 +129558,17 @@ var require_protos3 = __commonJS({
                                 CANCELLED: 3,
                                 CANCELLING: 4,
                                 DELETED: 5,
-                                DELAYED_START_PENDING: 6
+                                DELAYED_START_PENDING: 6,
+                                DELAYED_EXECUTION_EXCEEDING_DURATION_LIMIT: 7
+                              }
+                            },
+                            InstanceReason: {
+                              values: {
+                                INSTANCE_REASON_UNSPECIFIED: 0,
+                                INSTANCE_DELETED: 1,
+                                INSTANCE_STOPPED: 2,
+                                INSTANCE_STOPPING: 3,
+                                INSTANCE_NON_ZERO_EXIT_CODE: 4
                               }
                             }
                           }
@@ -129570,7 +129588,7 @@ var require_protos3 = __commonJS({
                         Executions: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             GetExecution: {
@@ -129951,6 +129969,20 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OUTPUT_ONLY"
                               }
                             },
+                            client: {
+                              type: "string",
+                              id: 33,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            clientVersion: {
+                              type: "string",
+                              id: 34,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
                             etag: {
                               type: "string",
                               id: 99,
@@ -129978,6 +130010,13 @@ var require_protos3 = __commonJS({
                               rule: "repeated",
                               type: "Container",
                               id: 1
+                            },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 15,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
                             },
                             volumes: {
                               rule: "repeated",
@@ -130040,10 +130079,24 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL",
                                 proto3_optional: true
                               }
+                            },
+                            workloadIdentityConfig: {
+                              type: "WorkloadIdentityConfig",
+                              id: 13,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
                             }
                           }
                         },
                         Container: {
+                          oneofs: {
+                            _sandboxLauncher: {
+                              oneof: [
+                                "sandboxLauncher"
+                              ]
+                            }
+                          },
                           fields: {
                             name: {
                               type: "string",
@@ -130122,6 +130175,14 @@ var require_protos3 = __commonJS({
                               id: 15,
                               options: {
                                 "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            sandboxLauncher: {
+                              type: "bool",
+                              id: 22,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
                               }
                             }
                           }
@@ -130339,7 +130400,8 @@ var require_protos3 = __commonJS({
                             Medium: {
                               values: {
                                 MEDIUM_UNSPECIFIED: 0,
-                                MEMORY: 1
+                                MEMORY: 1,
+                                DISK: 2
                               }
                             }
                           }
@@ -130534,7 +130596,8 @@ var require_protos3 = __commonJS({
                           oneofs: {
                             sourceType: {
                               oneof: [
-                                "cloudStorageSource"
+                                "cloudStorageSource",
+                                "inlinedSource"
                               ]
                             }
                           },
@@ -130542,6 +130605,13 @@ var require_protos3 = __commonJS({
                             cloudStorageSource: {
                               type: "CloudStorageSource",
                               id: 1
+                            },
+                            inlinedSource: {
+                              type: "InlinedSource",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "INPUT_ONLY"
+                              }
                             }
                           },
                           nested: {
@@ -130568,6 +130638,105 @@ var require_protos3 = __commonJS({
                                     "(google.api.field_behavior)": "OPTIONAL"
                                   }
                                 }
+                              }
+                            },
+                            SourceFile: {
+                              fields: {
+                                filename: {
+                                  type: "string",
+                                  id: 1,
+                                  options: {
+                                    "(google.api.field_behavior)": "INPUT_ONLY"
+                                  }
+                                },
+                                content: {
+                                  type: "string",
+                                  id: 2,
+                                  options: {
+                                    "(google.api.field_behavior)": "INPUT_ONLY"
+                                  }
+                                }
+                              }
+                            },
+                            InlinedSource: {
+                              fields: {
+                                sources: {
+                                  rule: "repeated",
+                                  type: "SourceFile",
+                                  id: 1,
+                                  options: {
+                                    "(google.api.field_behavior)": "INPUT_ONLY"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        SandboxConfiguration: {
+                          fields: {
+                            templates: {
+                              rule: "repeated",
+                              type: "SandboxTemplate",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            }
+                          }
+                        },
+                        SandboxTemplate: {
+                          fields: {
+                            name: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            },
+                            image: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            },
+                            command: {
+                              rule: "repeated",
+                              type: "string",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            args: {
+                              rule: "repeated",
+                              type: "string",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            env: {
+                              rule: "repeated",
+                              type: "EnvVar",
+                              id: 5,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            volumeMounts: {
+                              rule: "repeated",
+                              type: "VolumeMount",
+                              id: 7,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            workingDir: {
+                              type: "string",
+                              id: 8,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
                               }
                             }
                           }
@@ -130668,6 +130837,18 @@ var require_protos3 = __commonJS({
                           }
                         },
                         RevisionScaling: {
+                          oneofs: {
+                            _cpuUtilization: {
+                              oneof: [
+                                "cpuUtilization"
+                              ]
+                            },
+                            _concurrencyUtilization: {
+                              oneof: [
+                                "concurrencyUtilization"
+                              ]
+                            }
+                          },
                           fields: {
                             minInstanceCount: {
                               type: "int32",
@@ -130682,6 +130863,22 @@ var require_protos3 = __commonJS({
                               options: {
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
+                            },
+                            cpuUtilization: {
+                              type: "float",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            },
+                            concurrencyUtilization: {
+                              type: "float",
+                              id: 5,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
                             }
                           }
                         },
@@ -130693,6 +130890,36 @@ var require_protos3 = __commonJS({
                               options: {
                                 "(google.api.resource_reference).type": "networkservices.googleapis.com/Mesh"
                               }
+                            }
+                          }
+                        },
+                        AmbientScope: {
+                          values: {
+                            AMBIENT_SCOPE_UNSPECIFIED: 0,
+                            AMBIENT_SCOPE_REGIONAL: 1,
+                            AMBIENT_SCOPE_GLOBAL: 2
+                          }
+                        },
+                        AmbientNetworking: {
+                          oneofs: {
+                            _enabled: {
+                              oneof: [
+                                "enabled"
+                              ]
+                            }
+                          },
+                          fields: {
+                            enabled: {
+                              type: "bool",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            },
+                            ambientScope: {
+                              type: "AmbientScope",
+                              id: 2
                             }
                           }
                         },
@@ -130865,7 +131092,61 @@ var require_protos3 = __commonJS({
                             SHUTDOWN: 2
                           }
                         },
+                        IdentityType: {
+                          values: {
+                            IDENTITY_TYPE_UNSPECIFIED: 0,
+                            IDENTITY_TYPE_SERVICE_ACCOUNT: 1,
+                            IDENTITY_TYPE_AGENT_IDENTITY: 3
+                          }
+                        },
+                        WorkloadIdentityConfig: {
+                          oneofs: {
+                            _identityCertificateEnabled: {
+                              oneof: [
+                                "identityCertificateEnabled"
+                              ]
+                            }
+                          },
+                          fields: {
+                            identity: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            identityType: {
+                              type: "IdentityType",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            identityCertificateEnabled: {
+                              type: "bool",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            }
+                          }
+                        },
+                        FunctionalType: {
+                          values: {
+                            FUNCTIONAL_TYPE_UNSPECIFIED: 0,
+                            FUNCTIONAL_TYPE_AGENT: 1,
+                            FUNCTIONAL_TYPE_MCP_SERVER: 2
+                          }
+                        },
                         ExecutionTemplate: {
+                          oneofs: {
+                            _delayExecution: {
+                              oneof: [
+                                "delayExecution"
+                              ]
+                            }
+                          },
                           fields: {
                             labels: {
                               keyType: "string",
@@ -130894,13 +131175,35 @@ var require_protos3 = __commonJS({
                               options: {
                                 "(google.api.field_behavior)": "REQUIRED"
                               }
+                            },
+                            delayExecution: {
+                              type: "bool",
+                              id: 8,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            },
+                            client: {
+                              type: "string",
+                              id: 9,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            clientVersion: {
+                              type: "string",
+                              id: 10,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
                             }
                           }
                         },
                         Instances: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             CreateInstance: {
@@ -130932,6 +131235,44 @@ var require_protos3 = __commonJS({
                                 },
                                 {
                                   "(google.api.method_signature)": "parent,instance"
+                                },
+                                {
+                                  "(google.longrunning.operation_info)": {
+                                    response_type: "Instance",
+                                    metadata_type: "Instance"
+                                  }
+                                }
+                              ]
+                            },
+                            UpdateInstance: {
+                              requestType: "UpdateInstanceRequest",
+                              responseType: "google.longrunning.Operation",
+                              options: {
+                                "(google.api.http).patch": "/v2/{instance.name=projects/*/locations/*/instances/*}",
+                                "(google.api.http).body": "instance",
+                                "(google.api.routing).routing_parameters.field": "instance.name",
+                                "(google.api.routing).routing_parameters.path_template": "projects/*/locations/{location=*}/**",
+                                "(google.api.method_signature)": "instance,update_mask",
+                                "(google.longrunning.operation_info).response_type": "Instance",
+                                "(google.longrunning.operation_info).metadata_type": "Instance"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    patch: "/v2/{instance.name=projects/*/locations/*/instances/*}",
+                                    body: "instance"
+                                  }
+                                },
+                                {
+                                  "(google.api.routing)": {
+                                    routing_parameters: {
+                                      field: "instance.name",
+                                      path_template: "projects/*/locations/{location=*}/**"
+                                    }
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "instance,update_mask"
                                 },
                                 {
                                   "(google.longrunning.operation_info)": {
@@ -131088,6 +131429,52 @@ var require_protos3 = __commonJS({
                                   }
                                 }
                               ]
+                            },
+                            GetIamPolicy: {
+                              requestType: "google.iam.v1.GetIamPolicyRequest",
+                              responseType: "google.iam.v1.Policy",
+                              options: {
+                                "(google.api.http).get": "/v2/{resource=projects/*/locations/*/instances/*}:getIamPolicy"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    get: "/v2/{resource=projects/*/locations/*/instances/*}:getIamPolicy"
+                                  }
+                                }
+                              ]
+                            },
+                            SetIamPolicy: {
+                              requestType: "google.iam.v1.SetIamPolicyRequest",
+                              responseType: "google.iam.v1.Policy",
+                              options: {
+                                "(google.api.http).post": "/v2/{resource=projects/*/locations/*/instances/*}:setIamPolicy",
+                                "(google.api.http).body": "*"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    post: "/v2/{resource=projects/*/locations/*/instances/*}:setIamPolicy",
+                                    body: "*"
+                                  }
+                                }
+                              ]
+                            },
+                            TestIamPermissions: {
+                              requestType: "google.iam.v1.TestIamPermissionsRequest",
+                              responseType: "google.iam.v1.TestIamPermissionsResponse",
+                              options: {
+                                "(google.api.http).post": "/v2/{resource=projects/*/locations/*/instances/*}:testIamPermissions",
+                                "(google.api.http).body": "*"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    post: "/v2/{resource=projects/*/locations/*/instances/*}:testIamPermissions",
+                                    body: "*"
+                                  }
+                                }
+                              ]
                             }
                           }
                         },
@@ -131112,10 +131499,42 @@ var require_protos3 = __commonJS({
                               type: "string",
                               id: 3,
                               options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            validateOnly: {
+                              type: "bool",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            }
+                          }
+                        },
+                        UpdateInstanceRequest: {
+                          fields: {
+                            updateMask: {
+                              type: "google.protobuf.FieldMask",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            instance: {
+                              type: "Instance",
+                              id: 2,
+                              options: {
                                 "(google.api.field_behavior)": "REQUIRED"
                               }
                             },
                             validateOnly: {
+                              type: "bool",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            allowMissing: {
                               type: "bool",
                               id: 4,
                               options: {
@@ -131272,6 +131691,11 @@ var require_protos3 = __commonJS({
                               oneof: [
                                 "gpuZonalRedundancyDisabled"
                               ]
+                            },
+                            _sshEnabled: {
+                              oneof: [
+                                "sshEnabled"
+                              ]
                             }
                           },
                           fields: {
@@ -131384,6 +131808,13 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "REQUIRED"
                               }
                             },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 34,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             volumes: {
                               rule: "repeated",
                               type: "Volume",
@@ -131433,9 +131864,31 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
+                            defaultUriDisabled: {
+                              type: "bool",
+                              id: 33,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             iapEnabled: {
                               type: "bool",
                               id: 30,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            sshEnabled: {
+                              type: "bool",
+                              id: 32,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            },
+                            restartPolicy: {
+                              type: "RestartPolicy",
+                              id: 35,
                               options: {
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
@@ -131506,6 +131959,16 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
                             }
+                          },
+                          nested: {
+                            RestartPolicy: {
+                              values: {
+                                RESTART_POLICY_UNSPECIFIED: 0,
+                                ALWAYS: 1,
+                                ON_FAILURE: 2,
+                                NEVER: 3
+                              }
+                            }
                           }
                         },
                         InstanceSplit: {
@@ -131556,7 +132019,7 @@ var require_protos3 = __commonJS({
                         Jobs: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             CreateJob: {
@@ -131834,7 +132297,7 @@ var require_protos3 = __commonJS({
                               type: "string",
                               id: 3,
                               options: {
-                                "(google.api.field_behavior)": "REQUIRED"
+                                "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
                             validateOnly: {
@@ -131959,6 +132422,13 @@ var require_protos3 = __commonJS({
                           },
                           nested: {
                             Overrides: {
+                              oneofs: {
+                                _delayExecution: {
+                                  oneof: [
+                                    "delayExecution"
+                                  ]
+                                }
+                              },
                               fields: {
                                 containerOverrides: {
                                   rule: "repeated",
@@ -131975,6 +132445,14 @@ var require_protos3 = __commonJS({
                                 timeout: {
                                   type: "google.protobuf.Duration",
                                   id: 4
+                                },
+                                delayExecution: {
+                                  type: "bool",
+                                  id: 6,
+                                  options: {
+                                    "(google.api.field_behavior)": "OPTIONAL",
+                                    proto3_optional: true
+                                  }
                                 }
                               },
                               nested: {
@@ -132176,6 +132654,13 @@ var require_protos3 = __commonJS({
                               type: "string",
                               id: 27
                             },
+                            functionalType: {
+                              type: "FunctionalType",
+                              id: 31,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             etag: {
                               type: "string",
                               id: 99,
@@ -132227,7 +132712,7 @@ var require_protos3 = __commonJS({
                         Revisions: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             GetRevision: {
@@ -132521,6 +133006,13 @@ var require_protos3 = __commonJS({
                               type: "Container",
                               id: 17
                             },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 56,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
                             volumes: {
                               rule: "repeated",
                               type: "Volume",
@@ -132600,6 +133092,13 @@ var require_protos3 = __commonJS({
                               type: "NodeSelector",
                               id: 40
                             },
+                            workloadIdentityConfig: {
+                              type: "WorkloadIdentityConfig",
+                              id: 52,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             gpuZonalRedundancyDisabled: {
                               type: "bool",
                               id: 48,
@@ -132611,6 +133110,27 @@ var require_protos3 = __commonJS({
                             creator: {
                               type: "string",
                               id: 49,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            client: {
+                              type: "string",
+                              id: 53,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            clientVersion: {
+                              type: "string",
+                              id: 54,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            ambientNetworking: {
+                              type: "AmbientNetworking",
+                              id: 59,
                               options: {
                                 "(google.api.field_behavior)": "OUTPUT_ONLY"
                               }
@@ -132698,6 +133218,13 @@ var require_protos3 = __commonJS({
                               type: "Container",
                               id: 10
                             },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 31,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             volumes: {
                               rule: "repeated",
                               type: "Volume",
@@ -132769,6 +133296,13 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
+                            workloadIdentityConfig: {
+                              type: "WorkloadIdentityConfig",
+                              id: 27,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             gpuZonalRedundancyDisabled: {
                               type: "bool",
                               id: 24,
@@ -132776,13 +133310,34 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL",
                                 proto3_optional: true
                               }
+                            },
+                            client: {
+                              type: "string",
+                              id: 28,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            clientVersion: {
+                              type: "string",
+                              id: 29,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            ambientNetworking: {
+                              type: "AmbientNetworking",
+                              id: 33,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
                             }
                           }
                         },
                         Services: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             CreateService: {
@@ -133025,7 +133580,7 @@ var require_protos3 = __commonJS({
                               type: "string",
                               id: 3,
                               options: {
-                                "(google.api.field_behavior)": "REQUIRED"
+                                "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
                             validateOnly: {
@@ -133057,6 +133612,13 @@ var require_protos3 = __commonJS({
                             allowMissing: {
                               type: "bool",
                               id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            forceNewRevision: {
+                              type: "bool",
+                              id: 5,
                               options: {
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
@@ -133145,6 +133707,13 @@ var require_protos3 = __commonJS({
                             "(google.api.resource).type": "run.googleapis.com/Service",
                             "(google.api.resource).pattern": "projects/{project}/locations/{location}/services/{service}",
                             "(google.api.resource).style": "DECLARATIVE_FRIENDLY"
+                          },
+                          oneofs: {
+                            _sshEnabled: {
+                              oneof: [
+                                "sshEnabled"
+                              ]
+                            }
                           },
                           fields: {
                             name: {
@@ -133310,6 +133879,14 @@ var require_protos3 = __commonJS({
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
+                            sshEnabled: {
+                              type: "bool",
+                              id: 29,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                proto3_optional: true
+                              }
+                            },
                             multiRegionSettings: {
                               type: "MultiRegionSettings",
                               id: 26,
@@ -133392,6 +133969,13 @@ var require_protos3 = __commonJS({
                             buildConfig: {
                               type: "BuildConfig",
                               id: 41,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            functionalType: {
+                              type: "FunctionalType",
+                              id: 42,
                               options: {
                                 "(google.api.field_behavior)": "OPTIONAL"
                               }
@@ -133490,10 +134074,82 @@ var require_protos3 = __commonJS({
                             TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION: 2
                           }
                         },
+                        SourceUpload: {
+                          options: {
+                            "(google.api.default_host)": "run.googleapis.com",
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run"
+                          },
+                          methods: {
+                            UploadSource: {
+                              requestType: "UploadSourceRequest",
+                              responseType: "UploadSourceResponse",
+                              options: {
+                                "(google.api.http).post": "/v2/{parent=projects/*/locations/*}:uploadSource",
+                                "(google.api.http).body": "*",
+                                "(google.api.routing).routing_parameters.field": "parent",
+                                "(google.api.routing).routing_parameters.path_template": "projects/*/locations/{location=*}",
+                                "(google.api.method_signature)": "parent"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    post: "/v2/{parent=projects/*/locations/*}:uploadSource",
+                                    body: "*"
+                                  }
+                                },
+                                {
+                                  "(google.api.routing)": {
+                                    routing_parameters: {
+                                      field: "parent",
+                                      path_template: "projects/*/locations/{location=*}"
+                                    }
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "parent"
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        UploadSourceRequest: {
+                          oneofs: {
+                            target: {
+                              oneof: [
+                                "service"
+                              ]
+                            }
+                          },
+                          fields: {
+                            parent: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).type": "locations.googleapis.com/Location"
+                              }
+                            },
+                            service: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.resource_reference).type": "run.googleapis.com/Service"
+                              }
+                            }
+                          }
+                        },
+                        UploadSourceResponse: {
+                          fields: {
+                            cloudStorageSource: {
+                              type: "SourceCode.CloudStorageSource",
+                              id: 3
+                            }
+                          }
+                        },
                         Tasks: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             GetTask: {
@@ -133704,6 +134360,10 @@ var require_protos3 = __commonJS({
                               type: "Container",
                               id: 14
                             },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 40
+                            },
                             volumes: {
                               rule: "repeated",
                               type: "Volume",
@@ -133812,6 +134472,13 @@ var require_protos3 = __commonJS({
                                 proto3_optional: true
                               }
                             },
+                            workloadIdentityConfig: {
+                              type: "WorkloadIdentityConfig",
+                              id: 38,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             etag: {
                               type: "string",
                               id: 99,
@@ -133849,7 +134516,7 @@ var require_protos3 = __commonJS({
                         WorkerPools: {
                           options: {
                             "(google.api.default_host)": "run.googleapis.com",
-                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform,https://www.googleapis.com/auth/run,https://www.googleapis.com/auth/run.readonly"
                           },
                           methods: {
                             CreateWorkerPool: {
@@ -134092,7 +134759,7 @@ var require_protos3 = __commonJS({
                               type: "string",
                               id: 3,
                               options: {
-                                "(google.api.field_behavior)": "REQUIRED"
+                                "(google.api.field_behavior)": "OPTIONAL"
                               }
                             },
                             validateOnly: {
@@ -134484,6 +135151,13 @@ var require_protos3 = __commonJS({
                               type: "Container",
                               id: 6
                             },
+                            sandboxes: {
+                              type: "SandboxConfiguration",
+                              id: 19,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
                             volumes: {
                               rule: "repeated",
                               type: "Volume",
@@ -134533,6 +135207,20 @@ var require_protos3 = __commonJS({
                               options: {
                                 "(google.api.field_behavior)": "OPTIONAL",
                                 proto3_optional: true
+                              }
+                            },
+                            client: {
+                              type: "string",
+                              id: 17,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            clientVersion: {
+                              type: "string",
+                              id: 18,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
                               }
                             }
                           }
@@ -136429,8 +137117,8 @@ var require_protos3 = __commonJS({
                         retention: "RETENTION_SOURCE",
                         targets: "TARGET_TYPE_FILE",
                         "feature_support.edition_introduced": "EDITION_2024",
-                        "edition_defaults.edition": "EDITION_2024",
-                        "edition_defaults.value": "EXPORT_TOP_LEVEL"
+                        "edition_defaults.edition": "EDITION_2026",
+                        "edition_defaults.value": "STRICT"
                       }
                     },
                     enforceProtoLimits: {
@@ -137392,7 +138080,7 @@ var require_package6 = __commonJS({
   "node_modules/@google-cloud/run/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/run",
-      version: "4.2.0",
+      version: "4.3.0",
       description: "Cloud Run Admin API",
       repository: {
         type: "git",
@@ -137416,20 +138104,6 @@ var require_package6 = __commonJS({
         "cloud"
       ],
       main: "build/src/index.js",
-      scripts: {
-        clean: "gts clean",
-        compile: "tsc -p . && cp -r protos build/",
-        "compile-protos": "compileProtos src",
-        docs: "jsdoc -c .jsdoc.js",
-        fix: "gts fix",
-        lint: "gts check",
-        prepare: "npm run compile",
-        prelint: "cd samples; npm link ../; npm i",
-        postpack: "minifyProtoJson",
-        "samples-test": "cd samples/ && npm link ../ && npm i && npm test",
-        "system-test": "node ../../bin/run-test.cjs --config ../../.mocharc.cjs --no-parallel build/system-test",
-        test: "node ../../bin/run-test.cjs --config ../../.mocharc.cjs build/test"
-      },
       dependencies: {
         "google-gax": "^6.0.0"
       },
@@ -137455,6 +138129,18 @@ var require_package6 = __commonJS({
       homepage: "https://github.com/googleapis/google-cloud-node/tree/main/packages/google-cloud-run",
       overrides: {
         "@sinonjs/fake-timers": "15.2.1"
+      },
+      scripts: {
+        clean: "gts clean",
+        compile: "tsc -p . && cp -r protos build/",
+        "compile-protos": "compileProtos src",
+        docs: "jsdoc -c .jsdoc.js",
+        fix: "gts fix",
+        lint: "gts check",
+        prelint: "cd samples; npm link ../; npm i",
+        "samples-test": "cd samples/ && npm link ../ && npm i && npm test",
+        "system-test": "node ../../bin/run-test.cjs --config ../../.mocharc.cjs --no-parallel build/system-test",
+        test: "node ../../bin/run-test.cjs --config ../../.mocharc.cjs build/test"
       }
     };
   }
@@ -137672,7 +138358,10 @@ var require_builds_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -137703,13 +138392,13 @@ var require_builds_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("submitBuild request %j", request);
+        this._log.debug("submitBuild request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("submitBuild response %j", response);
+          this._log.debug("submitBuild response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.submitBuild(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("submitBuild response %j", response);
+          this._log.debug("submitBuild response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -138471,7 +139160,11 @@ var require_executions_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -138502,13 +139195,13 @@ var require_executions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getExecution request %j", request);
+        this._log.debug("getExecution request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getExecution response %j", response);
+          this._log.debug("getExecution response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getExecution(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getExecution response %j", response);
+          this._log.debug("getExecution response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -138537,12 +139230,12 @@ var require_executions_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteExecution response %j", rawResponse);
+          this._log.debug("deleteExecution response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteExecution request %j", request);
+        this._log.debug("deleteExecution request %j", request);
         return this.innerApiCalls.deleteExecution(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteExecution response %j", rawResponse);
+          this._log.debug("deleteExecution response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -138583,12 +139276,12 @@ var require_executions_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("cancelExecution response %j", rawResponse);
+          this._log.debug("cancelExecution response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("cancelExecution request %j", request);
+        this._log.debug("cancelExecution request %j", request);
         return this.innerApiCalls.cancelExecution(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("cancelExecution response %j", rawResponse);
+          this._log.debug("cancelExecution response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -138629,12 +139322,12 @@ var require_executions_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listExecutions values %j", values);
+          this._log.debug("listExecutions values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listExecutions request %j", request);
+        this._log.debug("listExecutions request %j", request);
         return this.innerApiCalls.listExecutions(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listExecutions values %j", response);
+          this._log.debug("listExecutions values %j", response);
           return [response, input, output];
         });
       }
@@ -138678,7 +139371,7 @@ var require_executions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listExecutions stream %j", request);
+        this._log.debug("listExecutions stream %j", request);
         return this.descriptors.page.listExecutions.createStream(this.innerApiCalls.listExecutions, request, callSettings);
       }
       /**
@@ -138724,7 +139417,7 @@ var require_executions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listExecutions iterate %j", request);
+        this._log.debug("listExecutions iterate %j", request);
         return this.descriptors.page.listExecutions.asyncIterate(this.innerApiCalls["listExecutions"], request, callSettings);
       }
       /**
@@ -139429,6 +140122,10 @@ var require_instances_client_config = __commonJS({
               retry_codes_name: "non_idempotent",
               retry_params_name: "default"
             },
+            UpdateInstance: {
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
             DeleteInstance: {
               retry_codes_name: "non_idempotent",
               retry_params_name: "default"
@@ -139446,6 +140143,18 @@ var require_instances_client_config = __commonJS({
               retry_params_name: "default"
             },
             StartInstance: {
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            GetIamPolicy: {
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            SetIamPolicy: {
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            TestIamPermissions: {
               retry_codes_name: "non_idempotent",
               retry_params_name: "default"
             }
@@ -139620,6 +140329,8 @@ var require_instances_client = __commonJS({
         this.operationsClient = this._gaxModule.lro(lroOptions).operationsClient(opts);
         const createInstanceResponse = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
         const createInstanceMetadata = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
+        const updateInstanceResponse = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
+        const updateInstanceMetadata = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
         const deleteInstanceResponse = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
         const deleteInstanceMetadata = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
         const stopInstanceResponse = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
@@ -139628,6 +140339,7 @@ var require_instances_client = __commonJS({
         const startInstanceMetadata = protoFilesRoot.lookup(".google.cloud.run.v2.Instance");
         this.descriptors.longrunning = {
           createInstance: new this._gaxModule.LongrunningDescriptor(this.operationsClient, createInstanceResponse.decode.bind(createInstanceResponse), createInstanceMetadata.decode.bind(createInstanceMetadata)),
+          updateInstance: new this._gaxModule.LongrunningDescriptor(this.operationsClient, updateInstanceResponse.decode.bind(updateInstanceResponse), updateInstanceMetadata.decode.bind(updateInstanceMetadata)),
           deleteInstance: new this._gaxModule.LongrunningDescriptor(this.operationsClient, deleteInstanceResponse.decode.bind(deleteInstanceResponse), deleteInstanceMetadata.decode.bind(deleteInstanceMetadata)),
           stopInstance: new this._gaxModule.LongrunningDescriptor(this.operationsClient, stopInstanceResponse.decode.bind(stopInstanceResponse), stopInstanceMetadata.decode.bind(stopInstanceMetadata)),
           startInstance: new this._gaxModule.LongrunningDescriptor(this.operationsClient, startInstanceResponse.decode.bind(startInstanceResponse), startInstanceMetadata.decode.bind(startInstanceMetadata))
@@ -139657,11 +140369,15 @@ var require_instances_client = __commonJS({
         ), this._opts, this._providedCustomServicePath);
         const instancesStubMethods = [
           "createInstance",
+          "updateInstance",
           "deleteInstance",
           "getInstance",
           "listInstances",
           "stopInstance",
-          "startInstance"
+          "startInstance",
+          "getIamPolicy",
+          "setIamPolicy",
+          "testIamPermissions"
         ];
         for (const methodName of instancesStubMethods) {
           const callPromise = this.instancesStub.then((stub) => (...args) => {
@@ -139724,7 +140440,11 @@ var require_instances_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -139764,13 +140484,115 @@ var require_instances_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getInstance request %j", request);
+        this._log.debug("getInstance request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getInstance response %j", response);
+          this._log.debug("getInstance response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getInstance(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getInstance response %j", response);
+          this._log.debug("getInstance response %j", response);
+          return [response, options2, rawResponse];
+        }).catch((error2) => {
+          if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
+            const protos = this._gaxModule.protobuf.Root.fromJSON(jsonProtos);
+            error2.statusDetails = (0, google_gax_1.decodeAnyProtosInArray)(error2.statusDetails, protos);
+          }
+          throw error2;
+        });
+      }
+      getIamPolicy(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          resource: request.resource ?? ""
+        });
+        this.initialize().catch((err) => {
+          throw err;
+        });
+        this._log.debug("getIamPolicy request %j", request);
+        const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
+          this._log.debug("getIamPolicy response %j", response);
+          callback(error2, response, options2, rawResponse);
+        } : void 0;
+        return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
+          this._log.debug("getIamPolicy response %j", response);
+          return [response, options2, rawResponse];
+        }).catch((error2) => {
+          if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
+            const protos = this._gaxModule.protobuf.Root.fromJSON(jsonProtos);
+            error2.statusDetails = (0, google_gax_1.decodeAnyProtosInArray)(error2.statusDetails, protos);
+          }
+          throw error2;
+        });
+      }
+      setIamPolicy(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          resource: request.resource ?? ""
+        });
+        this.initialize().catch((err) => {
+          throw err;
+        });
+        this._log.debug("setIamPolicy request %j", request);
+        const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
+          this._log.debug("setIamPolicy response %j", response);
+          callback(error2, response, options2, rawResponse);
+        } : void 0;
+        return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
+          this._log.debug("setIamPolicy response %j", response);
+          return [response, options2, rawResponse];
+        }).catch((error2) => {
+          if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
+            const protos = this._gaxModule.protobuf.Root.fromJSON(jsonProtos);
+            error2.statusDetails = (0, google_gax_1.decodeAnyProtosInArray)(error2.statusDetails, protos);
+          }
+          throw error2;
+        });
+      }
+      testIamPermissions(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          resource: request.resource ?? ""
+        });
+        this.initialize().catch((err) => {
+          throw err;
+        });
+        this._log.debug("testIamPermissions request %j", request);
+        const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
+          this._log.debug("testIamPermissions response %j", response);
+          callback(error2, response, options2, rawResponse);
+        } : void 0;
+        return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -139808,12 +140630,12 @@ var require_instances_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("createInstance response %j", rawResponse);
+          this._log.debug("createInstance response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("createInstance request %j", request);
+        this._log.debug("createInstance request %j", request);
         return this.innerApiCalls.createInstance(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("createInstance response %j", rawResponse);
+          this._log.debug("createInstance response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -139833,6 +140655,61 @@ var require_instances_client = __commonJS({
         const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
         const [operation] = await this.operationsClient.getOperation(request);
         const decodeOperation = new this._gaxModule.Operation(operation, this.descriptors.longrunning.createInstance, this._gaxModule.createDefaultBackoffSettings());
+        return decodeOperation;
+      }
+      updateInstance(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        let routingParameter = {};
+        {
+          const fieldValue = request.instance?.name;
+          if (fieldValue !== void 0 && fieldValue !== null) {
+            const match = fieldValue.toString().match(RegExp("projects/[^/]+/locations/(?<location>[^/]+)(?:/.*)?"));
+            if (match) {
+              const parameterValue = match.groups?.["location"] ?? fieldValue;
+              Object.assign(routingParameter, { location: parameterValue });
+            }
+          }
+        }
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams(routingParameter);
+        this.initialize().catch((err) => {
+          throw err;
+        });
+        const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
+          this._log.debug("updateInstance response %j", rawResponse);
+          callback(error2, response, rawResponse, _);
+        } : void 0;
+        this._log.debug("updateInstance request %j", request);
+        return this.innerApiCalls.updateInstance(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
+          this._log.debug("updateInstance response %j", rawResponse);
+          return [response, rawResponse, _];
+        });
+      }
+      /**
+       * Check the status of the long running operation returned by `updateInstance()`.
+       * @param {String} name
+       *   The operation name that will be passed.
+       * @returns {Promise} - The promise which resolves to an object.
+       *   The decoded operation object has result and metadata field to get information from.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#long-running-operations | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v2/instances.update_instance.js</caption>
+       * region_tag:run_v2_generated_Instances_UpdateInstance_async
+       */
+      async checkUpdateInstanceProgress(name) {
+        this._log.info("updateInstance long-running");
+        const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
+        const [operation] = await this.operationsClient.getOperation(request);
+        const decodeOperation = new this._gaxModule.Operation(operation, this.descriptors.longrunning.updateInstance, this._gaxModule.createDefaultBackoffSettings());
         return decodeOperation;
       }
       deleteInstance(request, optionsOrCallback, callback) {
@@ -139863,12 +140740,12 @@ var require_instances_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteInstance response %j", rawResponse);
+          this._log.debug("deleteInstance response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteInstance request %j", request);
+        this._log.debug("deleteInstance request %j", request);
         return this.innerApiCalls.deleteInstance(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteInstance response %j", rawResponse);
+          this._log.debug("deleteInstance response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -139909,12 +140786,12 @@ var require_instances_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("stopInstance response %j", rawResponse);
+          this._log.debug("stopInstance response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("stopInstance request %j", request);
+        this._log.debug("stopInstance request %j", request);
         return this.innerApiCalls.stopInstance(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("stopInstance response %j", rawResponse);
+          this._log.debug("stopInstance response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -139955,12 +140832,12 @@ var require_instances_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("startInstance response %j", rawResponse);
+          this._log.debug("startInstance response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("startInstance request %j", request);
+        this._log.debug("startInstance request %j", request);
         return this.innerApiCalls.startInstance(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("startInstance response %j", rawResponse);
+          this._log.debug("startInstance response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -140010,12 +140887,12 @@ var require_instances_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listInstances values %j", values);
+          this._log.debug("listInstances values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listInstances request %j", request);
+        this._log.debug("listInstances request %j", request);
         return this.innerApiCalls.listInstances(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listInstances values %j", response);
+          this._log.debug("listInstances values %j", response);
           return [response, input, output];
         });
       }
@@ -140025,8 +140902,6 @@ var require_instances_client = __commonJS({
        *   The request object that will be sent.
        * @param {string} request.parent
        *   Required. The location and project to list resources on.
-       *   Format: projects/{project}/locations/{location}, where {project} can be
-       *   project id or number.
        * @param {number} [request.pageSize]
        *   Optional. Maximum number of Instances to return in this call.
        * @param {string} [request.pageToken]
@@ -140068,7 +140943,7 @@ var require_instances_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listInstances stream %j", request);
+        this._log.debug("listInstances stream %j", request);
         return this.descriptors.page.listInstances.createStream(this.innerApiCalls.listInstances, request, callSettings);
       }
       /**
@@ -140079,8 +140954,6 @@ var require_instances_client = __commonJS({
        *   The request object that will be sent.
        * @param {string} request.parent
        *   Required. The location and project to list resources on.
-       *   Format: projects/{project}/locations/{location}, where {project} can be
-       *   project id or number.
        * @param {number} [request.pageSize]
        *   Optional. Maximum number of Instances to return in this call.
        * @param {string} [request.pageToken]
@@ -140123,7 +140996,7 @@ var require_instances_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listInstances iterate %j", request);
+        this._log.debug("listInstances iterate %j", request);
         return this.descriptors.page.listInstances.asyncIterate(this.innerApiCalls["listInstances"], request, callSettings);
       }
       /**
@@ -141194,7 +142067,11 @@ var require_jobs_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -141234,13 +142111,13 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getJob request %j", request);
+        this._log.debug("getJob request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getJob response %j", response);
+          this._log.debug("getJob response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getJob(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getJob response %j", response);
+          this._log.debug("getJob response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -141268,13 +142145,13 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getIamPolicy request %j", request);
+        this._log.debug("getIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -141302,13 +142179,13 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("setIamPolicy request %j", request);
+        this._log.debug("setIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -141336,13 +142213,13 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("testIamPermissions request %j", request);
+        this._log.debug("testIamPermissions request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -141380,12 +142257,12 @@ var require_jobs_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("createJob response %j", rawResponse);
+          this._log.debug("createJob response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("createJob request %j", request);
+        this._log.debug("createJob request %j", request);
         return this.innerApiCalls.createJob(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("createJob response %j", rawResponse);
+          this._log.debug("createJob response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -141435,12 +142312,12 @@ var require_jobs_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("updateJob response %j", rawResponse);
+          this._log.debug("updateJob response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("updateJob request %j", request);
+        this._log.debug("updateJob request %j", request);
         return this.innerApiCalls.updateJob(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("updateJob response %j", rawResponse);
+          this._log.debug("updateJob response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -141490,12 +142367,12 @@ var require_jobs_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteJob response %j", rawResponse);
+          this._log.debug("deleteJob response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteJob request %j", request);
+        this._log.debug("deleteJob request %j", request);
         return this.innerApiCalls.deleteJob(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteJob response %j", rawResponse);
+          this._log.debug("deleteJob response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -141545,12 +142422,12 @@ var require_jobs_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("runJob response %j", rawResponse);
+          this._log.debug("runJob response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("runJob request %j", request);
+        this._log.debug("runJob request %j", request);
         return this.innerApiCalls.runJob(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("runJob response %j", rawResponse);
+          this._log.debug("runJob response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -141600,12 +142477,12 @@ var require_jobs_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listJobs values %j", values);
+          this._log.debug("listJobs values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listJobs request %j", request);
+        this._log.debug("listJobs request %j", request);
         return this.innerApiCalls.listJobs(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listJobs values %j", response);
+          this._log.debug("listJobs values %j", response);
           return [response, input, output];
         });
       }
@@ -141657,7 +142534,7 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listJobs stream %j", request);
+        this._log.debug("listJobs stream %j", request);
         return this.descriptors.page.listJobs.createStream(this.innerApiCalls.listJobs, request, callSettings);
       }
       /**
@@ -141711,7 +142588,7 @@ var require_jobs_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listJobs iterate %j", request);
+        this._log.debug("listJobs iterate %j", request);
         return this.descriptors.page.listJobs.asyncIterate(this.innerApiCalls["listJobs"], request, callSettings);
       }
       /**
@@ -142687,7 +143564,11 @@ var require_revisions_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -142727,13 +143608,13 @@ var require_revisions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getRevision request %j", request);
+        this._log.debug("getRevision request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getRevision response %j", response);
+          this._log.debug("getRevision response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getRevision(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getRevision response %j", response);
+          this._log.debug("getRevision response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -142771,12 +143652,12 @@ var require_revisions_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteRevision response %j", rawResponse);
+          this._log.debug("deleteRevision response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteRevision request %j", request);
+        this._log.debug("deleteRevision request %j", request);
         return this.innerApiCalls.deleteRevision(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteRevision response %j", rawResponse);
+          this._log.debug("deleteRevision response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -142826,12 +143707,12 @@ var require_revisions_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listRevisions values %j", values);
+          this._log.debug("listRevisions values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listRevisions request %j", request);
+        this._log.debug("listRevisions request %j", request);
         return this.innerApiCalls.listRevisions(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listRevisions values %j", response);
+          this._log.debug("listRevisions values %j", response);
           return [response, input, output];
         });
       }
@@ -142884,7 +143765,7 @@ var require_revisions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listRevisions stream %j", request);
+        this._log.debug("listRevisions stream %j", request);
         return this.descriptors.page.listRevisions.createStream(this.innerApiCalls.listRevisions, request, callSettings);
       }
       /**
@@ -142939,7 +143820,7 @@ var require_revisions_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listRevisions iterate %j", request);
+        this._log.debug("listRevisions iterate %j", request);
         return this.descriptors.page.listRevisions.asyncIterate(this.innerApiCalls["listRevisions"], request, callSettings);
       }
       /**
@@ -144019,7 +144900,11 @@ var require_services_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -144059,13 +144944,13 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getService request %j", request);
+        this._log.debug("getService request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getService response %j", response);
+          this._log.debug("getService response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getService(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getService response %j", response);
+          this._log.debug("getService response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -144093,13 +144978,13 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getIamPolicy request %j", request);
+        this._log.debug("getIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -144127,13 +145012,13 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("setIamPolicy request %j", request);
+        this._log.debug("setIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -144161,13 +145046,13 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("testIamPermissions request %j", request);
+        this._log.debug("testIamPermissions request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -144205,12 +145090,12 @@ var require_services_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("createService response %j", rawResponse);
+          this._log.debug("createService response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("createService request %j", request);
+        this._log.debug("createService request %j", request);
         return this.innerApiCalls.createService(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("createService response %j", rawResponse);
+          this._log.debug("createService response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -144260,12 +145145,12 @@ var require_services_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("updateService response %j", rawResponse);
+          this._log.debug("updateService response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("updateService request %j", request);
+        this._log.debug("updateService request %j", request);
         return this.innerApiCalls.updateService(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("updateService response %j", rawResponse);
+          this._log.debug("updateService response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -144315,12 +145200,12 @@ var require_services_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteService response %j", rawResponse);
+          this._log.debug("deleteService response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteService request %j", request);
+        this._log.debug("deleteService request %j", request);
         return this.innerApiCalls.deleteService(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteService response %j", rawResponse);
+          this._log.debug("deleteService response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -144370,12 +145255,12 @@ var require_services_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listServices values %j", values);
+          this._log.debug("listServices values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listServices request %j", request);
+        this._log.debug("listServices request %j", request);
         return this.innerApiCalls.listServices(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listServices values %j", response);
+          this._log.debug("listServices values %j", response);
           return [response, input, output];
         });
       }
@@ -144428,7 +145313,7 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listServices stream %j", request);
+        this._log.debug("listServices stream %j", request);
         return this.descriptors.page.listServices.createStream(this.innerApiCalls.listServices, request, callSettings);
       }
       /**
@@ -144483,7 +145368,7 @@ var require_services_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listServices iterate %j", request);
+        this._log.debug("listServices iterate %j", request);
         return this.descriptors.page.listServices.asyncIterate(this.innerApiCalls["listServices"], request, callSettings);
       }
       /**
@@ -145159,6 +146044,792 @@ var require_services_client = __commonJS({
   }
 });
 
+// node_modules/@google-cloud/run/build/src/v2/source_upload_client_config.json
+var require_source_upload_client_config = __commonJS({
+  "node_modules/@google-cloud/run/build/src/v2/source_upload_client_config.json"(exports2, module2) {
+    module2.exports = {
+      interfaces: {
+        "google.cloud.run.v2.SourceUpload": {
+          retry_codes: {
+            non_idempotent: [],
+            idempotent: [
+              "DEADLINE_EXCEEDED",
+              "UNAVAILABLE"
+            ]
+          },
+          retry_params: {
+            default: {
+              initial_retry_delay_millis: 100,
+              retry_delay_multiplier: 1.3,
+              max_retry_delay_millis: 6e4,
+              initial_rpc_timeout_millis: 6e4,
+              rpc_timeout_multiplier: 1,
+              max_rpc_timeout_millis: 6e4,
+              total_timeout_millis: 6e5
+            }
+          },
+          methods: {
+            UploadSource: {
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            }
+          }
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@google-cloud/run/build/src/v2/source_upload_client.js
+var require_source_upload_client = __commonJS({
+  "node_modules/@google-cloud/run/build/src/v2/source_upload_client.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.SourceUploadClient = void 0;
+    var jsonProtos = require_protos3();
+    var google_gax_1 = require_src10();
+    var gapicConfig = require_source_upload_client_config();
+    var version = require_package6().version;
+    var SourceUploadClient = class {
+      _terminated = false;
+      _opts;
+      _providedCustomServicePath;
+      _gaxModule;
+      _gaxGrpc;
+      _protos;
+      _defaults;
+      _universeDomain;
+      _servicePath;
+      _log = google_gax_1.loggingUtils.log("run");
+      auth;
+      descriptors = {
+        page: {},
+        stream: {},
+        longrunning: {},
+        batching: {}
+      };
+      warn;
+      innerApiCalls;
+      locationsClient;
+      pathTemplates;
+      sourceUploadStub;
+      /**
+       * Construct an instance of SourceUploadClient.
+       *
+       * @param {object} [options] - The configuration object.
+       * The options accepted by the constructor are described in detail
+       * in [this document](https://github.com/googleapis/gax-nodejs/blob/main/client-libraries.md#creating-the-client-instance).
+       * The common options are:
+       * @param {object} [options.credentials] - Credentials object.
+       * @param {string} [options.credentials.client_email]
+       * @param {string} [options.credentials.private_key]
+       * @param {string} [options.email] - Account email address. Required when
+       *     using a .pem or .p12 keyFilename.
+       * @param {string} [options.keyFilename] - Full path to the a .json, .pem, or
+       *     .p12 key downloaded from the Google Developers Console. If you provide
+       *     a path to a JSON file, the projectId option below is not necessary.
+       *     NOTE: .pem and .p12 require you to specify options.email as well.
+       * @param {number} [options.port] - The port on which to connect to
+       *     the remote host.
+       * @param {string} [options.projectId] - The project ID from the Google
+       *     Developer's Console, e.g. 'grape-spaceship-123'. We will also check
+       *     the environment variable GCLOUD_PROJECT for your project ID. If your
+       *     app is running in an environment which supports
+       *     {@link https://cloud.google.com/docs/authentication/application-default-credentials Application Default Credentials},
+       *     your project ID will be detected automatically.
+       * @param {string} [options.apiEndpoint] - The domain name of the
+       *     API remote host.
+       * @param {gax.ClientConfig} [options.clientConfig] - Client configuration override.
+       *     Follows the structure of {@link gapicConfig}.
+       * @param {boolean} [options.fallback] - Use HTTP/1.1 REST mode.
+       *     For more information, please check the
+       *     {@link https://github.com/googleapis/gax-nodejs/blob/main/client-libraries.md#http11-rest-api-mode documentation}.
+       * @param {gax} [gaxInstance]: loaded instance of `google-gax`. Useful if you
+       *     need to avoid loading the default gRPC version and want to use the fallback
+       *     HTTP implementation. Load only fallback version and pass it to the constructor:
+       *     ```
+       *     const gax = require('google-gax/build/src/fallback'); // avoids loading google-gax with gRPC
+       *     const client = new SourceUploadClient({fallback: true}, gax);
+       *     ```
+       */
+      constructor(opts, gaxInstance) {
+        const staticMembers = this.constructor;
+        if (opts?.universe_domain && opts?.universeDomain && opts?.universe_domain !== opts?.universeDomain) {
+          throw new Error("Please set either universe_domain or universeDomain, but not both.");
+        }
+        const universeDomainEnvVar = typeof process === "object" && typeof process.env === "object" ? process.env["GOOGLE_CLOUD_UNIVERSE_DOMAIN"] : void 0;
+        this._universeDomain = opts?.universeDomain ?? opts?.universe_domain ?? universeDomainEnvVar ?? "googleapis.com";
+        this._servicePath = "run." + this._universeDomain;
+        const servicePath = opts?.servicePath || opts?.apiEndpoint || this._servicePath;
+        this._providedCustomServicePath = !!(opts?.servicePath || opts?.apiEndpoint);
+        const port = opts?.port || staticMembers.port;
+        const clientConfig = opts?.clientConfig ?? {};
+        const fallback = opts?.fallback ?? (typeof window !== "undefined" && typeof window?.fetch === "function");
+        opts = Object.assign({ servicePath, port, clientConfig, fallback }, opts);
+        opts.numericEnums = true;
+        if (servicePath !== this._servicePath && !("scopes" in opts)) {
+          opts["scopes"] = staticMembers.scopes;
+        }
+        if (!gaxInstance) {
+          gaxInstance = require_src10();
+        }
+        this._gaxModule = opts.fallback ? gaxInstance.fallback : gaxInstance;
+        this._gaxGrpc = new this._gaxModule.GrpcClient(opts);
+        this._opts = opts;
+        this.auth = this._gaxGrpc.auth;
+        this.auth.useJWTAccessWithScope = true;
+        this.auth.defaultServicePath = this._servicePath;
+        if (servicePath === this._servicePath) {
+          this.auth.defaultScopes = staticMembers.scopes;
+        }
+        this.locationsClient = new this._gaxModule.LocationsClient(this._gaxGrpc, opts);
+        const clientHeader = [`gax/${this._gaxModule.version}`, `gapic/${version}`];
+        if (typeof process === "object" && "versions" in process) {
+          clientHeader.push(`gl-node/${process.versions.node}`);
+        } else {
+          clientHeader.push(`gl-web/${this._gaxModule.version}`);
+        }
+        if (!opts.fallback) {
+          clientHeader.push(`grpc/${this._gaxGrpc.grpcVersion}`);
+        } else {
+          clientHeader.push(`rest/${this._gaxGrpc.grpcVersion}`);
+        }
+        if (opts.libName && opts.libVersion) {
+          clientHeader.push(`${opts.libName}/${opts.libVersion}`);
+        }
+        this._protos = this._gaxGrpc.loadProtoJSON(jsonProtos);
+        this.pathTemplates = {
+          executionPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/jobs/{job}/executions/{execution}"),
+          instancePathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/instances/{instance}"),
+          jobPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/jobs/{job}"),
+          locationPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}"),
+          revisionPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/services/{service}/revisions/{revision}"),
+          servicePathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/services/{service}"),
+          taskPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/jobs/{job}/executions/{execution}/tasks/{task}"),
+          workerPoolPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/workerPools/{worker_pool}")
+        };
+        this._defaults = this._gaxGrpc.constructSettings("google.cloud.run.v2.SourceUpload", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") });
+        this.innerApiCalls = {};
+        this.warn = this._gaxModule.warn;
+      }
+      /**
+       * Initialize the client.
+       * Performs asynchronous operations (such as authentication) and prepares the client.
+       * This function will be called automatically when any class method is called for the
+       * first time, but if you need to initialize it before calling an actual method,
+       * feel free to call initialize() directly.
+       *
+       * You can await on this method if you want to make sure the client is initialized.
+       *
+       * @returns {Promise} A promise that resolves to an authenticated service stub.
+       */
+      initialize() {
+        if (this.sourceUploadStub) {
+          return this.sourceUploadStub;
+        }
+        this.sourceUploadStub = this._gaxGrpc.createStub(this._opts.fallback ? this._protos.lookupService("google.cloud.run.v2.SourceUpload") : (
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          this._protos.google.cloud.run.v2.SourceUpload
+        ), this._opts, this._providedCustomServicePath);
+        const sourceUploadStubMethods = ["uploadSource"];
+        for (const methodName of sourceUploadStubMethods) {
+          const callPromise = this.sourceUploadStub.then((stub) => (...args) => {
+            if (this._terminated) {
+              return Promise.reject("The client has already been closed.");
+            }
+            const func = stub[methodName];
+            return func.apply(stub, args);
+          }, (err) => () => {
+            throw err;
+          });
+          const descriptor = void 0;
+          const apiCall = this._gaxModule.createApiCall(callPromise, this._defaults[methodName], descriptor, this._opts.fallback);
+          this.innerApiCalls[methodName] = apiCall;
+        }
+        return this.sourceUploadStub;
+      }
+      /**
+       * The DNS address for this API service.
+       * @deprecated Use the apiEndpoint method of the client instance.
+       * @returns {string} The DNS address for this service.
+       */
+      static get servicePath() {
+        if (typeof process === "object" && typeof process.emitWarning === "function") {
+          process.emitWarning("Static servicePath is deprecated, please use the instance method instead.", "DeprecationWarning");
+        }
+        return "run.googleapis.com";
+      }
+      /**
+       * The DNS address for this API service - same as servicePath.
+       * @deprecated Use the apiEndpoint method of the client instance.
+       * @returns {string} The DNS address for this service.
+       */
+      static get apiEndpoint() {
+        if (typeof process === "object" && typeof process.emitWarning === "function") {
+          process.emitWarning("Static apiEndpoint is deprecated, please use the instance method instead.", "DeprecationWarning");
+        }
+        return "run.googleapis.com";
+      }
+      /**
+       * The DNS address for this API service.
+       * @returns {string} The DNS address for this service.
+       */
+      get apiEndpoint() {
+        return this._servicePath;
+      }
+      get universeDomain() {
+        return this._universeDomain;
+      }
+      /**
+       * The port for this API service.
+       * @returns {number} The default port for this service.
+       */
+      static get port() {
+        return 443;
+      }
+      /**
+       * The scopes needed to make gRPC calls for every method defined
+       * in this service.
+       * @returns {string[]} List of default scopes.
+       */
+      static get scopes() {
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run"
+        ];
+      }
+      /**
+       * Return the project ID used by this class.
+       * @returns {Promise} A promise that resolves to string containing the project ID.
+       */
+      getProjectId(callback) {
+        if (callback) {
+          this.auth.getProjectId(callback);
+          return;
+        }
+        return this.auth.getProjectId();
+      }
+      uploadSource(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        let routingParameter = {};
+        {
+          const fieldValue = request.parent;
+          if (fieldValue !== void 0 && fieldValue !== null) {
+            const match = fieldValue.toString().match(RegExp("projects/[^/]+/locations/(?<location>[^/]+)"));
+            if (match) {
+              const parameterValue = match.groups?.["location"] ?? fieldValue;
+              Object.assign(routingParameter, { location: parameterValue });
+            }
+          }
+        }
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams(routingParameter);
+        this.initialize().catch((err) => {
+          throw err;
+        });
+        this._log.debug("uploadSource request %j", request);
+        const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
+          this._log.debug("uploadSource response %j", response);
+          callback(error2, response, options2, rawResponse);
+        } : void 0;
+        return this.innerApiCalls.uploadSource(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
+          this._log.debug("uploadSource response %j", response);
+          return [response, options2, rawResponse];
+        }).catch((error2) => {
+          if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
+            const protos = this._gaxModule.protobuf.Root.fromJSON(jsonProtos);
+            error2.statusDetails = (0, google_gax_1.decodeAnyProtosInArray)(error2.statusDetails, protos);
+          }
+          throw error2;
+        });
+      }
+      /**
+       * Gets information about a location.
+       *
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.name
+       *   Resource name for the location.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html | CallOptions} for more details.
+       * @returns {Promise} - The promise which resolves to an array.
+       *   The first element of the array is an object representing {@link google.cloud.location.Location | Location}.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#regular-methods | documentation }
+       *   for more details and examples.
+       * @example
+       * ```
+       * const [response] = await client.getLocation(request);
+       * ```
+       */
+      getLocation(request, options, callback) {
+        return this.locationsClient.getLocation(request, options, callback);
+      }
+      /**
+       * Lists information about the supported locations for this service. Returns an iterable object.
+       *
+       * `for`-`await`-`of` syntax is used with the iterable to get response elements on-demand.
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.name
+       *   The resource that owns the locations collection, if applicable.
+       * @param {string} request.filter
+       *   The standard list filter.
+       * @param {number} request.pageSize
+       *   The standard list page size.
+       * @param {string} request.pageToken
+       *   The standard list page token.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html|CallOptions} for more details.
+       * @returns {Object}
+       *   An iterable Object that allows {@link https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols | async iteration }.
+       *   When you iterate the returned iterable, each element will be an object representing
+       *   {@link google.cloud.location.Location | Location}. The API will be called under the hood as needed, once per the page,
+       *   so you can stop the iteration when you don't need more results.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#auto-pagination | documentation }
+       *   for more details and examples.
+       * @example
+       * ```
+       * const iterable = client.listLocationsAsync(request);
+       * for await (const response of iterable) {
+       *   // process response
+       * }
+       * ```
+       */
+      listLocationsAsync(request, options) {
+        return this.locationsClient.listLocationsAsync(request, options);
+      }
+      // --------------------
+      // -- Path templates --
+      // --------------------
+      /**
+       * Return a fully-qualified execution resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} job
+       * @param {string} execution
+       * @returns {string} Resource name string.
+       */
+      executionPath(project, location, job, execution) {
+        return this.pathTemplates.executionPathTemplate.render({
+          project,
+          location,
+          job,
+          execution
+        });
+      }
+      /**
+       * Parse the project from Execution resource.
+       *
+       * @param {string} executionName
+       *   A fully-qualified path representing Execution resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromExecutionName(executionName) {
+        return this.pathTemplates.executionPathTemplate.match(executionName).project;
+      }
+      /**
+       * Parse the location from Execution resource.
+       *
+       * @param {string} executionName
+       *   A fully-qualified path representing Execution resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromExecutionName(executionName) {
+        return this.pathTemplates.executionPathTemplate.match(executionName).location;
+      }
+      /**
+       * Parse the job from Execution resource.
+       *
+       * @param {string} executionName
+       *   A fully-qualified path representing Execution resource.
+       * @returns {string} A string representing the job.
+       */
+      matchJobFromExecutionName(executionName) {
+        return this.pathTemplates.executionPathTemplate.match(executionName).job;
+      }
+      /**
+       * Parse the execution from Execution resource.
+       *
+       * @param {string} executionName
+       *   A fully-qualified path representing Execution resource.
+       * @returns {string} A string representing the execution.
+       */
+      matchExecutionFromExecutionName(executionName) {
+        return this.pathTemplates.executionPathTemplate.match(executionName).execution;
+      }
+      /**
+       * Return a fully-qualified instance resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} instance
+       * @returns {string} Resource name string.
+       */
+      instancePath(project, location, instance) {
+        return this.pathTemplates.instancePathTemplate.render({
+          project,
+          location,
+          instance
+        });
+      }
+      /**
+       * Parse the project from Instance resource.
+       *
+       * @param {string} instanceName
+       *   A fully-qualified path representing Instance resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromInstanceName(instanceName) {
+        return this.pathTemplates.instancePathTemplate.match(instanceName).project;
+      }
+      /**
+       * Parse the location from Instance resource.
+       *
+       * @param {string} instanceName
+       *   A fully-qualified path representing Instance resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromInstanceName(instanceName) {
+        return this.pathTemplates.instancePathTemplate.match(instanceName).location;
+      }
+      /**
+       * Parse the instance from Instance resource.
+       *
+       * @param {string} instanceName
+       *   A fully-qualified path representing Instance resource.
+       * @returns {string} A string representing the instance.
+       */
+      matchInstanceFromInstanceName(instanceName) {
+        return this.pathTemplates.instancePathTemplate.match(instanceName).instance;
+      }
+      /**
+       * Return a fully-qualified job resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} job
+       * @returns {string} Resource name string.
+       */
+      jobPath(project, location, job) {
+        return this.pathTemplates.jobPathTemplate.render({
+          project,
+          location,
+          job
+        });
+      }
+      /**
+       * Parse the project from Job resource.
+       *
+       * @param {string} jobName
+       *   A fully-qualified path representing Job resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromJobName(jobName) {
+        return this.pathTemplates.jobPathTemplate.match(jobName).project;
+      }
+      /**
+       * Parse the location from Job resource.
+       *
+       * @param {string} jobName
+       *   A fully-qualified path representing Job resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromJobName(jobName) {
+        return this.pathTemplates.jobPathTemplate.match(jobName).location;
+      }
+      /**
+       * Parse the job from Job resource.
+       *
+       * @param {string} jobName
+       *   A fully-qualified path representing Job resource.
+       * @returns {string} A string representing the job.
+       */
+      matchJobFromJobName(jobName) {
+        return this.pathTemplates.jobPathTemplate.match(jobName).job;
+      }
+      /**
+       * Return a fully-qualified location resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @returns {string} Resource name string.
+       */
+      locationPath(project, location) {
+        return this.pathTemplates.locationPathTemplate.render({
+          project,
+          location
+        });
+      }
+      /**
+       * Parse the project from Location resource.
+       *
+       * @param {string} locationName
+       *   A fully-qualified path representing Location resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromLocationName(locationName) {
+        return this.pathTemplates.locationPathTemplate.match(locationName).project;
+      }
+      /**
+       * Parse the location from Location resource.
+       *
+       * @param {string} locationName
+       *   A fully-qualified path representing Location resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromLocationName(locationName) {
+        return this.pathTemplates.locationPathTemplate.match(locationName).location;
+      }
+      /**
+       * Return a fully-qualified revision resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} service
+       * @param {string} revision
+       * @returns {string} Resource name string.
+       */
+      revisionPath(project, location, service, revision) {
+        return this.pathTemplates.revisionPathTemplate.render({
+          project,
+          location,
+          service,
+          revision
+        });
+      }
+      /**
+       * Parse the project from Revision resource.
+       *
+       * @param {string} revisionName
+       *   A fully-qualified path representing Revision resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromRevisionName(revisionName) {
+        return this.pathTemplates.revisionPathTemplate.match(revisionName).project;
+      }
+      /**
+       * Parse the location from Revision resource.
+       *
+       * @param {string} revisionName
+       *   A fully-qualified path representing Revision resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromRevisionName(revisionName) {
+        return this.pathTemplates.revisionPathTemplate.match(revisionName).location;
+      }
+      /**
+       * Parse the service from Revision resource.
+       *
+       * @param {string} revisionName
+       *   A fully-qualified path representing Revision resource.
+       * @returns {string} A string representing the service.
+       */
+      matchServiceFromRevisionName(revisionName) {
+        return this.pathTemplates.revisionPathTemplate.match(revisionName).service;
+      }
+      /**
+       * Parse the revision from Revision resource.
+       *
+       * @param {string} revisionName
+       *   A fully-qualified path representing Revision resource.
+       * @returns {string} A string representing the revision.
+       */
+      matchRevisionFromRevisionName(revisionName) {
+        return this.pathTemplates.revisionPathTemplate.match(revisionName).revision;
+      }
+      /**
+       * Return a fully-qualified service resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} service
+       * @returns {string} Resource name string.
+       */
+      servicePath(project, location, service) {
+        return this.pathTemplates.servicePathTemplate.render({
+          project,
+          location,
+          service
+        });
+      }
+      /**
+       * Parse the project from Service resource.
+       *
+       * @param {string} serviceName
+       *   A fully-qualified path representing Service resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromServiceName(serviceName) {
+        return this.pathTemplates.servicePathTemplate.match(serviceName).project;
+      }
+      /**
+       * Parse the location from Service resource.
+       *
+       * @param {string} serviceName
+       *   A fully-qualified path representing Service resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromServiceName(serviceName) {
+        return this.pathTemplates.servicePathTemplate.match(serviceName).location;
+      }
+      /**
+       * Parse the service from Service resource.
+       *
+       * @param {string} serviceName
+       *   A fully-qualified path representing Service resource.
+       * @returns {string} A string representing the service.
+       */
+      matchServiceFromServiceName(serviceName) {
+        return this.pathTemplates.servicePathTemplate.match(serviceName).service;
+      }
+      /**
+       * Return a fully-qualified task resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} job
+       * @param {string} execution
+       * @param {string} task
+       * @returns {string} Resource name string.
+       */
+      taskPath(project, location, job, execution, task) {
+        return this.pathTemplates.taskPathTemplate.render({
+          project,
+          location,
+          job,
+          execution,
+          task
+        });
+      }
+      /**
+       * Parse the project from Task resource.
+       *
+       * @param {string} taskName
+       *   A fully-qualified path representing Task resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromTaskName(taskName) {
+        return this.pathTemplates.taskPathTemplate.match(taskName).project;
+      }
+      /**
+       * Parse the location from Task resource.
+       *
+       * @param {string} taskName
+       *   A fully-qualified path representing Task resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromTaskName(taskName) {
+        return this.pathTemplates.taskPathTemplate.match(taskName).location;
+      }
+      /**
+       * Parse the job from Task resource.
+       *
+       * @param {string} taskName
+       *   A fully-qualified path representing Task resource.
+       * @returns {string} A string representing the job.
+       */
+      matchJobFromTaskName(taskName) {
+        return this.pathTemplates.taskPathTemplate.match(taskName).job;
+      }
+      /**
+       * Parse the execution from Task resource.
+       *
+       * @param {string} taskName
+       *   A fully-qualified path representing Task resource.
+       * @returns {string} A string representing the execution.
+       */
+      matchExecutionFromTaskName(taskName) {
+        return this.pathTemplates.taskPathTemplate.match(taskName).execution;
+      }
+      /**
+       * Parse the task from Task resource.
+       *
+       * @param {string} taskName
+       *   A fully-qualified path representing Task resource.
+       * @returns {string} A string representing the task.
+       */
+      matchTaskFromTaskName(taskName) {
+        return this.pathTemplates.taskPathTemplate.match(taskName).task;
+      }
+      /**
+       * Return a fully-qualified workerPool resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} worker_pool
+       * @returns {string} Resource name string.
+       */
+      workerPoolPath(project, location, workerPool) {
+        return this.pathTemplates.workerPoolPathTemplate.render({
+          project,
+          location,
+          worker_pool: workerPool
+        });
+      }
+      /**
+       * Parse the project from WorkerPool resource.
+       *
+       * @param {string} workerPoolName
+       *   A fully-qualified path representing WorkerPool resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromWorkerPoolName(workerPoolName) {
+        return this.pathTemplates.workerPoolPathTemplate.match(workerPoolName).project;
+      }
+      /**
+       * Parse the location from WorkerPool resource.
+       *
+       * @param {string} workerPoolName
+       *   A fully-qualified path representing WorkerPool resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromWorkerPoolName(workerPoolName) {
+        return this.pathTemplates.workerPoolPathTemplate.match(workerPoolName).location;
+      }
+      /**
+       * Parse the worker_pool from WorkerPool resource.
+       *
+       * @param {string} workerPoolName
+       *   A fully-qualified path representing WorkerPool resource.
+       * @returns {string} A string representing the worker_pool.
+       */
+      matchWorkerPoolFromWorkerPoolName(workerPoolName) {
+        return this.pathTemplates.workerPoolPathTemplate.match(workerPoolName).worker_pool;
+      }
+      /**
+       * Terminate the gRPC channel and close the client.
+       *
+       * The client will no longer be usable and all future behavior is undefined.
+       * @returns {Promise} A promise that resolves when the client is closed.
+       */
+      close() {
+        if (this.sourceUploadStub && !this._terminated) {
+          return this.sourceUploadStub.then((stub) => {
+            this._log.info("ending gRPC channel");
+            this._terminated = true;
+            stub.close();
+            this.locationsClient.close().catch((err) => {
+              throw err;
+            });
+          });
+        }
+        return Promise.resolve();
+      }
+    };
+    exports2.SourceUploadClient = SourceUploadClient;
+  }
+});
+
 // node_modules/@google-cloud/run/build/src/v2/tasks_client_config.json
 var require_tasks_client_config = __commonJS({
   "node_modules/@google-cloud/run/build/src/v2/tasks_client_config.json"(exports2, module2) {
@@ -145417,7 +147088,11 @@ var require_tasks_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -145448,13 +147123,13 @@ var require_tasks_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getTask request %j", request);
+        this._log.debug("getTask request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getTask response %j", response);
+          this._log.debug("getTask response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getTask(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getTask response %j", response);
+          this._log.debug("getTask response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -145483,12 +147158,12 @@ var require_tasks_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listTasks values %j", values);
+          this._log.debug("listTasks values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listTasks request %j", request);
+        this._log.debug("listTasks request %j", request);
         return this.innerApiCalls.listTasks(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listTasks values %j", response);
+          this._log.debug("listTasks values %j", response);
           return [response, input, output];
         });
       }
@@ -145532,7 +147207,7 @@ var require_tasks_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listTasks stream %j", request);
+        this._log.debug("listTasks stream %j", request);
         return this.descriptors.page.listTasks.createStream(this.innerApiCalls.listTasks, request, callSettings);
       }
       /**
@@ -145578,7 +147253,7 @@ var require_tasks_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listTasks iterate %j", request);
+        this._log.debug("listTasks iterate %j", request);
         return this.descriptors.page.listTasks.asyncIterate(this.innerApiCalls["listTasks"], request, callSettings);
       }
       /**
@@ -146467,7 +148142,11 @@ var require_worker_pools_client = __commonJS({
        * @returns {string[]} List of default scopes.
        */
       static get scopes() {
-        return ["https://www.googleapis.com/auth/cloud-platform"];
+        return [
+          "https://www.googleapis.com/auth/cloud-platform",
+          "https://www.googleapis.com/auth/run",
+          "https://www.googleapis.com/auth/run.readonly"
+        ];
       }
       /**
        * Return the project ID used by this class.
@@ -146507,13 +148186,13 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getWorkerPool request %j", request);
+        this._log.debug("getWorkerPool request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getWorkerPool response %j", response);
+          this._log.debug("getWorkerPool response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getWorkerPool(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getWorkerPool response %j", response);
+          this._log.debug("getWorkerPool response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -146541,13 +148220,13 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("getIamPolicy request %j", request);
+        this._log.debug("getIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -146575,13 +148254,13 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("setIamPolicy request %j", request);
+        this._log.debug("setIamPolicy request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -146609,13 +148288,13 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("testIamPermissions request %j", request);
+        this._log.debug("testIamPermissions request %j", request);
         const wrappedCallback = callback ? (error2, response, options2, rawResponse) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           callback(error2, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error2) => {
           if (error2 && "statusDetails" in error2 && error2.statusDetails instanceof Array) {
@@ -146653,12 +148332,12 @@ var require_worker_pools_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("createWorkerPool response %j", rawResponse);
+          this._log.debug("createWorkerPool response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("createWorkerPool request %j", request);
+        this._log.debug("createWorkerPool request %j", request);
         return this.innerApiCalls.createWorkerPool(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("createWorkerPool response %j", rawResponse);
+          this._log.debug("createWorkerPool response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -146708,12 +148387,12 @@ var require_worker_pools_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("updateWorkerPool response %j", rawResponse);
+          this._log.debug("updateWorkerPool response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("updateWorkerPool request %j", request);
+        this._log.debug("updateWorkerPool request %j", request);
         return this.innerApiCalls.updateWorkerPool(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("updateWorkerPool response %j", rawResponse);
+          this._log.debug("updateWorkerPool response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -146763,12 +148442,12 @@ var require_worker_pools_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, response, rawResponse, _) => {
-          this._log.info("deleteWorkerPool response %j", rawResponse);
+          this._log.debug("deleteWorkerPool response %j", rawResponse);
           callback(error2, response, rawResponse, _);
         } : void 0;
-        this._log.info("deleteWorkerPool request %j", request);
+        this._log.debug("deleteWorkerPool request %j", request);
         return this.innerApiCalls.deleteWorkerPool(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
-          this._log.info("deleteWorkerPool response %j", rawResponse);
+          this._log.debug("deleteWorkerPool response %j", rawResponse);
           return [response, rawResponse, _];
         });
       }
@@ -146818,12 +148497,12 @@ var require_worker_pools_client = __commonJS({
           throw err;
         });
         const wrappedCallback = callback ? (error2, values, nextPageRequest, rawResponse) => {
-          this._log.info("listWorkerPools values %j", values);
+          this._log.debug("listWorkerPools values %j", values);
           callback(error2, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listWorkerPools request %j", request);
+        this._log.debug("listWorkerPools request %j", request);
         return this.innerApiCalls.listWorkerPools(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listWorkerPools values %j", response);
+          this._log.debug("listWorkerPools values %j", response);
           return [response, input, output];
         });
       }
@@ -146876,7 +148555,7 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listWorkerPools stream %j", request);
+        this._log.debug("listWorkerPools stream %j", request);
         return this.descriptors.page.listWorkerPools.createStream(this.innerApiCalls.listWorkerPools, request, callSettings);
       }
       /**
@@ -146931,7 +148610,7 @@ var require_worker_pools_client = __commonJS({
         this.initialize().catch((err) => {
           throw err;
         });
-        this._log.info("listWorkerPools iterate %j", request);
+        this._log.debug("listWorkerPools iterate %j", request);
         return this.descriptors.page.listWorkerPools.asyncIterate(this.innerApiCalls["listWorkerPools"], request, callSettings);
       }
       /**
@@ -147612,7 +149291,7 @@ var require_v2 = __commonJS({
   "node_modules/@google-cloud/run/build/src/v2/index.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.WorkerPoolsClient = exports2.TasksClient = exports2.ServicesClient = exports2.RevisionsClient = exports2.JobsClient = exports2.InstancesClient = exports2.ExecutionsClient = exports2.BuildsClient = void 0;
+    exports2.WorkerPoolsClient = exports2.TasksClient = exports2.SourceUploadClient = exports2.ServicesClient = exports2.RevisionsClient = exports2.JobsClient = exports2.InstancesClient = exports2.ExecutionsClient = exports2.BuildsClient = void 0;
     var builds_client_1 = require_builds_client();
     Object.defineProperty(exports2, "BuildsClient", { enumerable: true, get: function() {
       return builds_client_1.BuildsClient;
@@ -147636,6 +149315,10 @@ var require_v2 = __commonJS({
     var services_client_1 = require_services_client();
     Object.defineProperty(exports2, "ServicesClient", { enumerable: true, get: function() {
       return services_client_1.ServicesClient;
+    } });
+    var source_upload_client_1 = require_source_upload_client();
+    Object.defineProperty(exports2, "SourceUploadClient", { enumerable: true, get: function() {
+      return source_upload_client_1.SourceUploadClient;
     } });
     var tasks_client_1 = require_tasks_client();
     Object.defineProperty(exports2, "TasksClient", { enumerable: true, get: function() {
@@ -148451,8 +150134,9 @@ var require_protos4 = __commonJS({
                 Condition.prototype.reason = null;
                 Condition.prototype.revisionReason = null;
                 Condition.prototype.executionReason = null;
+                Condition.prototype.instanceReason = null;
                 var $oneOfFields;
-                Object.defineProperty(Condition.prototype, "reasons", { get: $util.oneOfGetter($oneOfFields = ["reason", "revisionReason", "executionReason"]), set: $util.oneOfSetter($oneOfFields) });
+                Object.defineProperty(Condition.prototype, "reasons", { get: $util.oneOfGetter($oneOfFields = ["reason", "revisionReason", "executionReason", "instanceReason"]), set: $util.oneOfSetter($oneOfFields) });
                 Condition.create = function create(properties) {
                   return new Condition(properties);
                 };
@@ -148466,6 +150150,7 @@ var require_protos4 = __commonJS({
                   if (message.reason != null && Object.hasOwnProperty.call(message, "reason")) writer.uint32(48).int32(message.reason);
                   if (message.revisionReason != null && Object.hasOwnProperty.call(message, "revisionReason")) writer.uint32(72).int32(message.revisionReason);
                   if (message.executionReason != null && Object.hasOwnProperty.call(message, "executionReason")) writer.uint32(88).int32(message.executionReason);
+                  if (message.instanceReason != null && Object.hasOwnProperty.call(message, "instanceReason")) writer.uint32(96).int32(message.instanceReason);
                   return writer;
                 };
                 Condition.encodeDelimited = function encodeDelimited(message, writer) {
@@ -148510,6 +150195,10 @@ var require_protos4 = __commonJS({
                       }
                       case 11: {
                         message.executionReason = reader.int32();
+                        break;
+                      }
+                      case 12: {
+                        message.instanceReason = reader.int32();
                         break;
                       }
                       default:
@@ -148616,6 +150305,21 @@ var require_protos4 = __commonJS({
                       case 4:
                       case 5:
                       case 6:
+                      case 7:
+                        break;
+                    }
+                  }
+                  if (message.instanceReason != null && message.hasOwnProperty("instanceReason")) {
+                    if (properties.reasons === 1) return "reasons: multiple values";
+                    properties.reasons = 1;
+                    switch (message.instanceReason) {
+                      default:
+                        return "instanceReason: enum value expected";
+                      case 0:
+                      case 1:
+                      case 2:
+                      case 3:
+                      case 4:
                         break;
                     }
                   }
@@ -148851,6 +150555,38 @@ var require_protos4 = __commonJS({
                     case 6:
                       message.executionReason = 6;
                       break;
+                    case "DELAYED_EXECUTION_EXCEEDING_DURATION_LIMIT":
+                    case 7:
+                      message.executionReason = 7;
+                      break;
+                  }
+                  switch (object.instanceReason) {
+                    default:
+                      if (typeof object.instanceReason === "number") {
+                        message.instanceReason = object.instanceReason;
+                        break;
+                      }
+                      break;
+                    case "INSTANCE_REASON_UNSPECIFIED":
+                    case 0:
+                      message.instanceReason = 0;
+                      break;
+                    case "INSTANCE_DELETED":
+                    case 1:
+                      message.instanceReason = 1;
+                      break;
+                    case "INSTANCE_STOPPED":
+                    case 2:
+                      message.instanceReason = 2;
+                      break;
+                    case "INSTANCE_STOPPING":
+                    case 3:
+                      message.instanceReason = 3;
+                      break;
+                    case "INSTANCE_NON_ZERO_EXIT_CODE":
+                    case 4:
+                      message.instanceReason = 4;
+                      break;
                   }
                   return message;
                 };
@@ -148880,6 +150616,10 @@ var require_protos4 = __commonJS({
                   if (message.executionReason != null && message.hasOwnProperty("executionReason")) {
                     object.executionReason = options.enums === String ? $root.google.cloud.run.v2.Condition.ExecutionReason[message.executionReason] === void 0 ? message.executionReason : $root.google.cloud.run.v2.Condition.ExecutionReason[message.executionReason] : message.executionReason;
                     if (options.oneofs) object.reasons = "executionReason";
+                  }
+                  if (message.instanceReason != null && message.hasOwnProperty("instanceReason")) {
+                    object.instanceReason = options.enums === String ? $root.google.cloud.run.v2.Condition.InstanceReason[message.instanceReason] === void 0 ? message.instanceReason : $root.google.cloud.run.v2.Condition.InstanceReason[message.instanceReason] : message.instanceReason;
+                    if (options.oneofs) object.reasons = "instanceReason";
                   }
                   return object;
                 };
@@ -148955,6 +150695,16 @@ var require_protos4 = __commonJS({
                   values[valuesById[4] = "CANCELLING"] = 4;
                   values[valuesById[5] = "DELETED"] = 5;
                   values[valuesById[6] = "DELAYED_START_PENDING"] = 6;
+                  values[valuesById[7] = "DELAYED_EXECUTION_EXCEEDING_DURATION_LIMIT"] = 7;
+                  return values;
+                })();
+                Condition.InstanceReason = (function() {
+                  var valuesById = {}, values = Object.create(valuesById);
+                  values[valuesById[0] = "INSTANCE_REASON_UNSPECIFIED"] = 0;
+                  values[valuesById[1] = "INSTANCE_DELETED"] = 1;
+                  values[valuesById[2] = "INSTANCE_STOPPED"] = 2;
+                  values[valuesById[3] = "INSTANCE_STOPPING"] = 3;
+                  values[valuesById[4] = "INSTANCE_NON_ZERO_EXIT_CODE"] = 4;
                   return values;
                 })();
                 return Condition;
@@ -149611,6 +151361,8 @@ var require_protos4 = __commonJS({
                 Execution.prototype.retriedCount = 0;
                 Execution.prototype.logUri = "";
                 Execution.prototype.satisfiesPzs = false;
+                Execution.prototype.client = "";
+                Execution.prototype.clientVersion = "";
                 Execution.prototype.etag = "";
                 Execution.create = function create(properties) {
                   return new Execution(properties);
@@ -149644,6 +151396,8 @@ var require_protos4 = __commonJS({
                   if (message.logUri != null && Object.hasOwnProperty.call(message, "logUri")) writer.uint32(210).string(message.logUri);
                   if (message.satisfiesPzs != null && Object.hasOwnProperty.call(message, "satisfiesPzs")) writer.uint32(216).bool(message.satisfiesPzs);
                   if (message.creator != null && Object.hasOwnProperty.call(message, "creator")) writer.uint32(258).string(message.creator);
+                  if (message.client != null && Object.hasOwnProperty.call(message, "client")) writer.uint32(266).string(message.client);
+                  if (message.clientVersion != null && Object.hasOwnProperty.call(message, "clientVersion")) writer.uint32(274).string(message.clientVersion);
                   if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(794).string(message.etag);
                   return writer;
                 };
@@ -149806,6 +151560,14 @@ var require_protos4 = __commonJS({
                         message.satisfiesPzs = reader.bool();
                         break;
                       }
+                      case 33: {
+                        message.client = reader.string();
+                        break;
+                      }
+                      case 34: {
+                        message.clientVersion = reader.string();
+                        break;
+                      }
                       case 99: {
                         message.etag = reader.string();
                         break;
@@ -149930,6 +151692,12 @@ var require_protos4 = __commonJS({
                   }
                   if (message.satisfiesPzs != null && message.hasOwnProperty("satisfiesPzs")) {
                     if (typeof message.satisfiesPzs !== "boolean") return "satisfiesPzs: boolean expected";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) {
+                    if (!$util.isString(message.client)) return "client: string expected";
+                  }
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) {
+                    if (!$util.isString(message.clientVersion)) return "clientVersion: string expected";
                   }
                   if (message.etag != null && message.hasOwnProperty("etag")) {
                     if (!$util.isString(message.etag)) return "etag: string expected";
@@ -150059,6 +151827,8 @@ var require_protos4 = __commonJS({
                   if (object.retriedCount != null) message.retriedCount = object.retriedCount | 0;
                   if (object.logUri != null) message.logUri = String(object.logUri);
                   if (object.satisfiesPzs != null) message.satisfiesPzs = Boolean(object.satisfiesPzs);
+                  if (object.client != null) message.client = String(object.client);
+                  if (object.clientVersion != null) message.clientVersion = String(object.clientVersion);
                   if (object.etag != null) message.etag = String(object.etag);
                   return message;
                 };
@@ -150101,6 +151871,8 @@ var require_protos4 = __commonJS({
                     object.logUri = "";
                     object.satisfiesPzs = false;
                     object.creator = "";
+                    object.client = "";
+                    object.clientVersion = "";
                     object.etag = "";
                   }
                   if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
@@ -150148,6 +151920,8 @@ var require_protos4 = __commonJS({
                   if (message.logUri != null && message.hasOwnProperty("logUri")) object.logUri = message.logUri;
                   if (message.satisfiesPzs != null && message.hasOwnProperty("satisfiesPzs")) object.satisfiesPzs = message.satisfiesPzs;
                   if (message.creator != null && message.hasOwnProperty("creator")) object.creator = message.creator;
+                  if (message.client != null && message.hasOwnProperty("client")) object.client = message.client;
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) object.clientVersion = message.clientVersion;
                   if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
                   return object;
                 };
@@ -150171,6 +151945,7 @@ var require_protos4 = __commonJS({
                   }
                 }
                 TaskTemplate.prototype.containers = $util.emptyArray;
+                TaskTemplate.prototype.sandboxes = null;
                 TaskTemplate.prototype.volumes = $util.emptyArray;
                 TaskTemplate.prototype.maxRetries = null;
                 TaskTemplate.prototype.timeout = null;
@@ -150180,6 +151955,7 @@ var require_protos4 = __commonJS({
                 TaskTemplate.prototype.vpcAccess = null;
                 TaskTemplate.prototype.nodeSelector = null;
                 TaskTemplate.prototype.gpuZonalRedundancyDisabled = null;
+                TaskTemplate.prototype.workloadIdentityConfig = null;
                 var $oneOfFields;
                 Object.defineProperty(TaskTemplate.prototype, "retries", { get: $util.oneOfGetter($oneOfFields = ["maxRetries"]), set: $util.oneOfSetter($oneOfFields) });
                 Object.defineProperty(TaskTemplate.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
@@ -150198,6 +151974,8 @@ var require_protos4 = __commonJS({
                   if (message.vpcAccess != null && Object.hasOwnProperty.call(message, "vpcAccess")) $root.google.cloud.run.v2.VpcAccess.encode(message.vpcAccess, writer.uint32(66).fork()).ldelim();
                   if (message.nodeSelector != null && Object.hasOwnProperty.call(message, "nodeSelector")) $root.google.cloud.run.v2.NodeSelector.encode(message.nodeSelector, writer.uint32(90).fork()).ldelim();
                   if (message.gpuZonalRedundancyDisabled != null && Object.hasOwnProperty.call(message, "gpuZonalRedundancyDisabled")) writer.uint32(96).bool(message.gpuZonalRedundancyDisabled);
+                  if (message.workloadIdentityConfig != null && Object.hasOwnProperty.call(message, "workloadIdentityConfig")) $root.google.cloud.run.v2.WorkloadIdentityConfig.encode(message.workloadIdentityConfig, writer.uint32(106).fork()).ldelim();
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(122).fork()).ldelim();
                   return writer;
                 };
                 TaskTemplate.encodeDelimited = function encodeDelimited(message, writer) {
@@ -150215,6 +151993,10 @@ var require_protos4 = __commonJS({
                       case 1: {
                         if (!(message.containers && message.containers.length)) message.containers = [];
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
+                        break;
+                      }
+                      case 15: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
                       case 2: {
@@ -150254,6 +152036,10 @@ var require_protos4 = __commonJS({
                         message.gpuZonalRedundancyDisabled = reader.bool();
                         break;
                       }
+                      case 13: {
+                        message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -150276,6 +152062,10 @@ var require_protos4 = __commonJS({
                       var error2 = $root.google.cloud.run.v2.Container.verify(message.containers[i2], long + 1);
                       if (error2) return "containers." + error2;
                     }
+                  }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
                   }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
@@ -150318,6 +152108,10 @@ var require_protos4 = __commonJS({
                     properties._gpuZonalRedundancyDisabled = 1;
                     if (typeof message.gpuZonalRedundancyDisabled !== "boolean") return "gpuZonalRedundancyDisabled: boolean expected";
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) {
+                    var error2 = $root.google.cloud.run.v2.WorkloadIdentityConfig.verify(message.workloadIdentityConfig, long + 1);
+                    if (error2) return "workloadIdentityConfig." + error2;
+                  }
                   return null;
                 };
                 TaskTemplate.fromObject = function fromObject(object, long) {
@@ -150332,6 +152126,10 @@ var require_protos4 = __commonJS({
                       if (typeof object.containers[i2] !== "object") throw TypeError(".google.cloud.run.v2.TaskTemplate.containers: object expected");
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
+                  }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.TaskTemplate.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
                   }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.TaskTemplate.volumes: array expected");
@@ -150377,6 +152175,10 @@ var require_protos4 = __commonJS({
                     message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.fromObject(object.nodeSelector, long + 1);
                   }
                   if (object.gpuZonalRedundancyDisabled != null) message.gpuZonalRedundancyDisabled = Boolean(object.gpuZonalRedundancyDisabled);
+                  if (object.workloadIdentityConfig != null) {
+                    if (typeof object.workloadIdentityConfig !== "object") throw TypeError(".google.cloud.run.v2.TaskTemplate.workloadIdentityConfig: object expected");
+                    message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.fromObject(object.workloadIdentityConfig, long + 1);
+                  }
                   return message;
                 };
                 TaskTemplate.toObject = function toObject(message, options) {
@@ -150393,6 +152195,8 @@ var require_protos4 = __commonJS({
                     object.encryptionKey = "";
                     object.vpcAccess = null;
                     object.nodeSelector = null;
+                    object.workloadIdentityConfig = null;
+                    object.sandboxes = null;
                   }
                   if (message.containers && message.containers.length) {
                     object.containers = [];
@@ -150416,6 +152220,8 @@ var require_protos4 = __commonJS({
                     object.gpuZonalRedundancyDisabled = message.gpuZonalRedundancyDisabled;
                     if (options.oneofs) object._gpuZonalRedundancyDisabled = "gpuZonalRedundancyDisabled";
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) object.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.toObject(message.workloadIdentityConfig, options);
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
                   return object;
                 };
                 TaskTemplate.prototype.toJSON = function toJSON() {
@@ -150457,6 +152263,9 @@ var require_protos4 = __commonJS({
                 Container.prototype.dependsOn = $util.emptyArray;
                 Container.prototype.baseImageUri = "";
                 Container.prototype.buildInfo = null;
+                Container.prototype.sandboxLauncher = null;
+                var $oneOfFields;
+                Object.defineProperty(Container.prototype, "_sandboxLauncher", { get: $util.oneOfGetter($oneOfFields = ["sandboxLauncher"]), set: $util.oneOfSetter($oneOfFields) });
                 Container.create = function create(properties) {
                   return new Container(properties);
                 };
@@ -150478,6 +152287,7 @@ var require_protos4 = __commonJS({
                   if (message.readinessProbe != null && Object.hasOwnProperty.call(message, "readinessProbe")) $root.google.cloud.run.v2.Probe.encode(message.readinessProbe, writer.uint32(114).fork()).ldelim();
                   if (message.buildInfo != null && Object.hasOwnProperty.call(message, "buildInfo")) $root.google.cloud.run.v2.BuildInfo.encode(message.buildInfo, writer.uint32(122).fork()).ldelim();
                   if (message.sourceCode != null && Object.hasOwnProperty.call(message, "sourceCode")) $root.google.cloud.run.v2.SourceCode.encode(message.sourceCode, writer.uint32(138).fork()).ldelim();
+                  if (message.sandboxLauncher != null && Object.hasOwnProperty.call(message, "sandboxLauncher")) writer.uint32(176).bool(message.sandboxLauncher);
                   return writer;
                 };
                 Container.encodeDelimited = function encodeDelimited(message, writer) {
@@ -150562,6 +152372,10 @@ var require_protos4 = __commonJS({
                         message.buildInfo = $root.google.cloud.run.v2.BuildInfo.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 22: {
+                        message.sandboxLauncher = reader.bool();
+                        break;
+                      }
                       default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -150577,6 +152391,7 @@ var require_protos4 = __commonJS({
                   if (typeof message !== "object" || message === null) return "object expected";
                   if (long === void 0) long = 0;
                   if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
                   if (message.name != null && message.hasOwnProperty("name")) {
                     if (!$util.isString(message.name)) return "name: string expected";
                   }
@@ -150645,6 +152460,10 @@ var require_protos4 = __commonJS({
                   if (message.buildInfo != null && message.hasOwnProperty("buildInfo")) {
                     var error2 = $root.google.cloud.run.v2.BuildInfo.verify(message.buildInfo, long + 1);
                     if (error2) return "buildInfo." + error2;
+                  }
+                  if (message.sandboxLauncher != null && message.hasOwnProperty("sandboxLauncher")) {
+                    properties._sandboxLauncher = 1;
+                    if (typeof message.sandboxLauncher !== "boolean") return "sandboxLauncher: boolean expected";
                   }
                   return null;
                 };
@@ -150720,6 +152539,7 @@ var require_protos4 = __commonJS({
                     if (typeof object.buildInfo !== "object") throw TypeError(".google.cloud.run.v2.Container.buildInfo: object expected");
                     message.buildInfo = $root.google.cloud.run.v2.BuildInfo.fromObject(object.buildInfo, long + 1);
                   }
+                  if (object.sandboxLauncher != null) message.sandboxLauncher = Boolean(object.sandboxLauncher);
                   return message;
                 };
                 Container.toObject = function toObject(message, options) {
@@ -150779,6 +152599,10 @@ var require_protos4 = __commonJS({
                   if (message.readinessProbe != null && message.hasOwnProperty("readinessProbe")) object.readinessProbe = $root.google.cloud.run.v2.Probe.toObject(message.readinessProbe, options);
                   if (message.buildInfo != null && message.hasOwnProperty("buildInfo")) object.buildInfo = $root.google.cloud.run.v2.BuildInfo.toObject(message.buildInfo, options);
                   if (message.sourceCode != null && message.hasOwnProperty("sourceCode")) object.sourceCode = $root.google.cloud.run.v2.SourceCode.toObject(message.sourceCode, options);
+                  if (message.sandboxLauncher != null && message.hasOwnProperty("sandboxLauncher")) {
+                    object.sandboxLauncher = message.sandboxLauncher;
+                    if (options.oneofs) object._sandboxLauncher = "sandboxLauncher";
+                  }
                   return object;
                 };
                 Container.prototype.toJSON = function toJSON() {
@@ -151969,6 +153793,7 @@ var require_protos4 = __commonJS({
                       return "medium: enum value expected";
                     case 0:
                     case 1:
+                    case 2:
                       break;
                   }
                   if (message.sizeLimit != null && message.hasOwnProperty("sizeLimit")) {
@@ -151995,6 +153820,10 @@ var require_protos4 = __commonJS({
                     case "MEMORY":
                     case 1:
                       message.medium = 1;
+                      break;
+                    case "DISK":
+                    case 2:
+                      message.medium = 2;
                       break;
                   }
                   if (object.sizeLimit != null) message.sizeLimit = String(object.sizeLimit);
@@ -152024,6 +153853,7 @@ var require_protos4 = __commonJS({
                   var valuesById = {}, values = Object.create(valuesById);
                   values[valuesById[0] = "MEDIUM_UNSPECIFIED"] = 0;
                   values[valuesById[1] = "MEMORY"] = 1;
+                  values[valuesById[2] = "DISK"] = 2;
                   return values;
                 })();
                 return EmptyDirVolumeSource;
@@ -152903,14 +154733,16 @@ var require_protos4 = __commonJS({
                   }
                 }
                 SourceCode.prototype.cloudStorageSource = null;
+                SourceCode.prototype.inlinedSource = null;
                 var $oneOfFields;
-                Object.defineProperty(SourceCode.prototype, "sourceType", { get: $util.oneOfGetter($oneOfFields = ["cloudStorageSource"]), set: $util.oneOfSetter($oneOfFields) });
+                Object.defineProperty(SourceCode.prototype, "sourceType", { get: $util.oneOfGetter($oneOfFields = ["cloudStorageSource", "inlinedSource"]), set: $util.oneOfSetter($oneOfFields) });
                 SourceCode.create = function create(properties) {
                   return new SourceCode(properties);
                 };
                 SourceCode.encode = function encode(message, writer) {
                   if (!writer) writer = $Writer.create();
                   if (message.cloudStorageSource != null && Object.hasOwnProperty.call(message, "cloudStorageSource")) $root.google.cloud.run.v2.SourceCode.CloudStorageSource.encode(message.cloudStorageSource, writer.uint32(10).fork()).ldelim();
+                  if (message.inlinedSource != null && Object.hasOwnProperty.call(message, "inlinedSource")) $root.google.cloud.run.v2.SourceCode.InlinedSource.encode(message.inlinedSource, writer.uint32(18).fork()).ldelim();
                   return writer;
                 };
                 SourceCode.encodeDelimited = function encodeDelimited(message, writer) {
@@ -152927,6 +154759,10 @@ var require_protos4 = __commonJS({
                     switch (tag >>> 3) {
                       case 1: {
                         message.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 2: {
+                        message.inlinedSource = $root.google.cloud.run.v2.SourceCode.InlinedSource.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
                       default:
@@ -152952,6 +154788,14 @@ var require_protos4 = __commonJS({
                       if (error2) return "cloudStorageSource." + error2;
                     }
                   }
+                  if (message.inlinedSource != null && message.hasOwnProperty("inlinedSource")) {
+                    if (properties.sourceType === 1) return "sourceType: multiple values";
+                    properties.sourceType = 1;
+                    {
+                      var error2 = $root.google.cloud.run.v2.SourceCode.InlinedSource.verify(message.inlinedSource, long + 1);
+                      if (error2) return "inlinedSource." + error2;
+                    }
+                  }
                   return null;
                 };
                 SourceCode.fromObject = function fromObject(object, long) {
@@ -152963,6 +154807,10 @@ var require_protos4 = __commonJS({
                     if (typeof object.cloudStorageSource !== "object") throw TypeError(".google.cloud.run.v2.SourceCode.cloudStorageSource: object expected");
                     message.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.fromObject(object.cloudStorageSource, long + 1);
                   }
+                  if (object.inlinedSource != null) {
+                    if (typeof object.inlinedSource !== "object") throw TypeError(".google.cloud.run.v2.SourceCode.inlinedSource: object expected");
+                    message.inlinedSource = $root.google.cloud.run.v2.SourceCode.InlinedSource.fromObject(object.inlinedSource, long + 1);
+                  }
                   return message;
                 };
                 SourceCode.toObject = function toObject(message, options) {
@@ -152971,6 +154819,10 @@ var require_protos4 = __commonJS({
                   if (message.cloudStorageSource != null && message.hasOwnProperty("cloudStorageSource")) {
                     object.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.toObject(message.cloudStorageSource, options);
                     if (options.oneofs) object.sourceType = "cloudStorageSource";
+                  }
+                  if (message.inlinedSource != null && message.hasOwnProperty("inlinedSource")) {
+                    object.inlinedSource = $root.google.cloud.run.v2.SourceCode.InlinedSource.toObject(message.inlinedSource, options);
+                    if (options.oneofs) object.sourceType = "inlinedSource";
                   }
                   return object;
                 };
@@ -153095,7 +154947,489 @@ var require_protos4 = __commonJS({
                   };
                   return CloudStorageSource;
                 })();
+                SourceCode.SourceFile = (function() {
+                  function SourceFile(properties) {
+                    if (properties) {
+                      for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                    }
+                  }
+                  SourceFile.prototype.filename = "";
+                  SourceFile.prototype.content = "";
+                  SourceFile.create = function create(properties) {
+                    return new SourceFile(properties);
+                  };
+                  SourceFile.encode = function encode(message, writer) {
+                    if (!writer) writer = $Writer.create();
+                    if (message.filename != null && Object.hasOwnProperty.call(message, "filename")) writer.uint32(10).string(message.filename);
+                    if (message.content != null && Object.hasOwnProperty.call(message, "content")) writer.uint32(18).string(message.content);
+                    return writer;
+                  };
+                  SourceFile.encodeDelimited = function encodeDelimited(message, writer) {
+                    return this.encode(message, writer).ldelim();
+                  };
+                  SourceFile.decode = function decode(reader, length, error2, long) {
+                    if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                    if (long === void 0) long = 0;
+                    if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.SourceCode.SourceFile();
+                    while (reader.pos < end) {
+                      var tag = reader.uint32();
+                      if (tag === error2) break;
+                      switch (tag >>> 3) {
+                        case 1: {
+                          message.filename = reader.string();
+                          break;
+                        }
+                        case 2: {
+                          message.content = reader.string();
+                          break;
+                        }
+                        default:
+                          reader.skipType(tag & 7, long);
+                          break;
+                      }
+                    }
+                    return message;
+                  };
+                  SourceFile.decodeDelimited = function decodeDelimited(reader) {
+                    if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                  };
+                  SourceFile.verify = function verify(message, long) {
+                    if (typeof message !== "object" || message === null) return "object expected";
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                    if (message.filename != null && message.hasOwnProperty("filename")) {
+                      if (!$util.isString(message.filename)) return "filename: string expected";
+                    }
+                    if (message.content != null && message.hasOwnProperty("content")) {
+                      if (!$util.isString(message.content)) return "content: string expected";
+                    }
+                    return null;
+                  };
+                  SourceFile.fromObject = function fromObject(object, long) {
+                    if (object instanceof $root.google.cloud.run.v2.SourceCode.SourceFile) return object;
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var message = new $root.google.cloud.run.v2.SourceCode.SourceFile();
+                    if (object.filename != null) message.filename = String(object.filename);
+                    if (object.content != null) message.content = String(object.content);
+                    return message;
+                  };
+                  SourceFile.toObject = function toObject(message, options) {
+                    if (!options) options = {};
+                    var object = {};
+                    if (options.defaults) {
+                      object.filename = "";
+                      object.content = "";
+                    }
+                    if (message.filename != null && message.hasOwnProperty("filename")) object.filename = message.filename;
+                    if (message.content != null && message.hasOwnProperty("content")) object.content = message.content;
+                    return object;
+                  };
+                  SourceFile.prototype.toJSON = function toJSON() {
+                    return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                  };
+                  SourceFile.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                    if (typeUrlPrefix === void 0) {
+                      typeUrlPrefix = "type.googleapis.com";
+                    }
+                    return typeUrlPrefix + "/google.cloud.run.v2.SourceCode.SourceFile";
+                  };
+                  return SourceFile;
+                })();
+                SourceCode.InlinedSource = (function() {
+                  function InlinedSource(properties) {
+                    this.sources = [];
+                    if (properties) {
+                      for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                    }
+                  }
+                  InlinedSource.prototype.sources = $util.emptyArray;
+                  InlinedSource.create = function create(properties) {
+                    return new InlinedSource(properties);
+                  };
+                  InlinedSource.encode = function encode(message, writer) {
+                    if (!writer) writer = $Writer.create();
+                    if (message.sources != null && message.sources.length) for (var i2 = 0; i2 < message.sources.length; ++i2) $root.google.cloud.run.v2.SourceCode.SourceFile.encode(message.sources[i2], writer.uint32(10).fork()).ldelim();
+                    return writer;
+                  };
+                  InlinedSource.encodeDelimited = function encodeDelimited(message, writer) {
+                    return this.encode(message, writer).ldelim();
+                  };
+                  InlinedSource.decode = function decode(reader, length, error2, long) {
+                    if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                    if (long === void 0) long = 0;
+                    if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.SourceCode.InlinedSource();
+                    while (reader.pos < end) {
+                      var tag = reader.uint32();
+                      if (tag === error2) break;
+                      switch (tag >>> 3) {
+                        case 1: {
+                          if (!(message.sources && message.sources.length)) message.sources = [];
+                          message.sources.push($root.google.cloud.run.v2.SourceCode.SourceFile.decode(reader, reader.uint32(), void 0, long + 1));
+                          break;
+                        }
+                        default:
+                          reader.skipType(tag & 7, long);
+                          break;
+                      }
+                    }
+                    return message;
+                  };
+                  InlinedSource.decodeDelimited = function decodeDelimited(reader) {
+                    if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                  };
+                  InlinedSource.verify = function verify(message, long) {
+                    if (typeof message !== "object" || message === null) return "object expected";
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                    if (message.sources != null && message.hasOwnProperty("sources")) {
+                      if (!Array.isArray(message.sources)) return "sources: array expected";
+                      for (var i2 = 0; i2 < message.sources.length; ++i2) {
+                        var error2 = $root.google.cloud.run.v2.SourceCode.SourceFile.verify(message.sources[i2], long + 1);
+                        if (error2) return "sources." + error2;
+                      }
+                    }
+                    return null;
+                  };
+                  InlinedSource.fromObject = function fromObject(object, long) {
+                    if (object instanceof $root.google.cloud.run.v2.SourceCode.InlinedSource) return object;
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var message = new $root.google.cloud.run.v2.SourceCode.InlinedSource();
+                    if (object.sources) {
+                      if (!Array.isArray(object.sources)) throw TypeError(".google.cloud.run.v2.SourceCode.InlinedSource.sources: array expected");
+                      message.sources = [];
+                      for (var i2 = 0; i2 < object.sources.length; ++i2) {
+                        if (typeof object.sources[i2] !== "object") throw TypeError(".google.cloud.run.v2.SourceCode.InlinedSource.sources: object expected");
+                        message.sources[i2] = $root.google.cloud.run.v2.SourceCode.SourceFile.fromObject(object.sources[i2], long + 1);
+                      }
+                    }
+                    return message;
+                  };
+                  InlinedSource.toObject = function toObject(message, options) {
+                    if (!options) options = {};
+                    var object = {};
+                    if (options.arrays || options.defaults) object.sources = [];
+                    if (message.sources && message.sources.length) {
+                      object.sources = [];
+                      for (var j = 0; j < message.sources.length; ++j) object.sources[j] = $root.google.cloud.run.v2.SourceCode.SourceFile.toObject(message.sources[j], options);
+                    }
+                    return object;
+                  };
+                  InlinedSource.prototype.toJSON = function toJSON() {
+                    return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                  };
+                  InlinedSource.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                    if (typeUrlPrefix === void 0) {
+                      typeUrlPrefix = "type.googleapis.com";
+                    }
+                    return typeUrlPrefix + "/google.cloud.run.v2.SourceCode.InlinedSource";
+                  };
+                  return InlinedSource;
+                })();
                 return SourceCode;
+              })();
+              v22.SandboxConfiguration = (function() {
+                function SandboxConfiguration(properties) {
+                  this.templates = [];
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                SandboxConfiguration.prototype.templates = $util.emptyArray;
+                SandboxConfiguration.create = function create(properties) {
+                  return new SandboxConfiguration(properties);
+                };
+                SandboxConfiguration.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.templates != null && message.templates.length) for (var i2 = 0; i2 < message.templates.length; ++i2) $root.google.cloud.run.v2.SandboxTemplate.encode(message.templates[i2], writer.uint32(34).fork()).ldelim();
+                  return writer;
+                };
+                SandboxConfiguration.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                SandboxConfiguration.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.SandboxConfiguration();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 4: {
+                        if (!(message.templates && message.templates.length)) message.templates = [];
+                        message.templates.push($root.google.cloud.run.v2.SandboxTemplate.decode(reader, reader.uint32(), void 0, long + 1));
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                SandboxConfiguration.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                SandboxConfiguration.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.templates != null && message.hasOwnProperty("templates")) {
+                    if (!Array.isArray(message.templates)) return "templates: array expected";
+                    for (var i2 = 0; i2 < message.templates.length; ++i2) {
+                      var error2 = $root.google.cloud.run.v2.SandboxTemplate.verify(message.templates[i2], long + 1);
+                      if (error2) return "templates." + error2;
+                    }
+                  }
+                  return null;
+                };
+                SandboxConfiguration.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.SandboxConfiguration) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.SandboxConfiguration();
+                  if (object.templates) {
+                    if (!Array.isArray(object.templates)) throw TypeError(".google.cloud.run.v2.SandboxConfiguration.templates: array expected");
+                    message.templates = [];
+                    for (var i2 = 0; i2 < object.templates.length; ++i2) {
+                      if (typeof object.templates[i2] !== "object") throw TypeError(".google.cloud.run.v2.SandboxConfiguration.templates: object expected");
+                      message.templates[i2] = $root.google.cloud.run.v2.SandboxTemplate.fromObject(object.templates[i2], long + 1);
+                    }
+                  }
+                  return message;
+                };
+                SandboxConfiguration.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.arrays || options.defaults) object.templates = [];
+                  if (message.templates && message.templates.length) {
+                    object.templates = [];
+                    for (var j = 0; j < message.templates.length; ++j) object.templates[j] = $root.google.cloud.run.v2.SandboxTemplate.toObject(message.templates[j], options);
+                  }
+                  return object;
+                };
+                SandboxConfiguration.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                SandboxConfiguration.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.SandboxConfiguration";
+                };
+                return SandboxConfiguration;
+              })();
+              v22.SandboxTemplate = (function() {
+                function SandboxTemplate(properties) {
+                  this.command = [];
+                  this.args = [];
+                  this.env = [];
+                  this.volumeMounts = [];
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                SandboxTemplate.prototype.name = "";
+                SandboxTemplate.prototype.image = "";
+                SandboxTemplate.prototype.command = $util.emptyArray;
+                SandboxTemplate.prototype.args = $util.emptyArray;
+                SandboxTemplate.prototype.env = $util.emptyArray;
+                SandboxTemplate.prototype.volumeMounts = $util.emptyArray;
+                SandboxTemplate.prototype.workingDir = "";
+                SandboxTemplate.create = function create(properties) {
+                  return new SandboxTemplate(properties);
+                };
+                SandboxTemplate.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+                  if (message.image != null && Object.hasOwnProperty.call(message, "image")) writer.uint32(18).string(message.image);
+                  if (message.command != null && message.command.length) for (var i2 = 0; i2 < message.command.length; ++i2) writer.uint32(26).string(message.command[i2]);
+                  if (message.args != null && message.args.length) for (var i2 = 0; i2 < message.args.length; ++i2) writer.uint32(34).string(message.args[i2]);
+                  if (message.env != null && message.env.length) for (var i2 = 0; i2 < message.env.length; ++i2) $root.google.cloud.run.v2.EnvVar.encode(message.env[i2], writer.uint32(42).fork()).ldelim();
+                  if (message.volumeMounts != null && message.volumeMounts.length) for (var i2 = 0; i2 < message.volumeMounts.length; ++i2) $root.google.cloud.run.v2.VolumeMount.encode(message.volumeMounts[i2], writer.uint32(58).fork()).ldelim();
+                  if (message.workingDir != null && Object.hasOwnProperty.call(message, "workingDir")) writer.uint32(66).string(message.workingDir);
+                  return writer;
+                };
+                SandboxTemplate.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                SandboxTemplate.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.SandboxTemplate();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.name = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.image = reader.string();
+                        break;
+                      }
+                      case 3: {
+                        if (!(message.command && message.command.length)) message.command = [];
+                        message.command.push(reader.string());
+                        break;
+                      }
+                      case 4: {
+                        if (!(message.args && message.args.length)) message.args = [];
+                        message.args.push(reader.string());
+                        break;
+                      }
+                      case 5: {
+                        if (!(message.env && message.env.length)) message.env = [];
+                        message.env.push($root.google.cloud.run.v2.EnvVar.decode(reader, reader.uint32(), void 0, long + 1));
+                        break;
+                      }
+                      case 7: {
+                        if (!(message.volumeMounts && message.volumeMounts.length)) message.volumeMounts = [];
+                        message.volumeMounts.push($root.google.cloud.run.v2.VolumeMount.decode(reader, reader.uint32(), void 0, long + 1));
+                        break;
+                      }
+                      case 8: {
+                        message.workingDir = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                SandboxTemplate.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                SandboxTemplate.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.name != null && message.hasOwnProperty("name")) {
+                    if (!$util.isString(message.name)) return "name: string expected";
+                  }
+                  if (message.image != null && message.hasOwnProperty("image")) {
+                    if (!$util.isString(message.image)) return "image: string expected";
+                  }
+                  if (message.command != null && message.hasOwnProperty("command")) {
+                    if (!Array.isArray(message.command)) return "command: array expected";
+                    for (var i2 = 0; i2 < message.command.length; ++i2) if (!$util.isString(message.command[i2])) return "command: string[] expected";
+                  }
+                  if (message.args != null && message.hasOwnProperty("args")) {
+                    if (!Array.isArray(message.args)) return "args: array expected";
+                    for (var i2 = 0; i2 < message.args.length; ++i2) if (!$util.isString(message.args[i2])) return "args: string[] expected";
+                  }
+                  if (message.env != null && message.hasOwnProperty("env")) {
+                    if (!Array.isArray(message.env)) return "env: array expected";
+                    for (var i2 = 0; i2 < message.env.length; ++i2) {
+                      var error2 = $root.google.cloud.run.v2.EnvVar.verify(message.env[i2], long + 1);
+                      if (error2) return "env." + error2;
+                    }
+                  }
+                  if (message.volumeMounts != null && message.hasOwnProperty("volumeMounts")) {
+                    if (!Array.isArray(message.volumeMounts)) return "volumeMounts: array expected";
+                    for (var i2 = 0; i2 < message.volumeMounts.length; ++i2) {
+                      var error2 = $root.google.cloud.run.v2.VolumeMount.verify(message.volumeMounts[i2], long + 1);
+                      if (error2) return "volumeMounts." + error2;
+                    }
+                  }
+                  if (message.workingDir != null && message.hasOwnProperty("workingDir")) {
+                    if (!$util.isString(message.workingDir)) return "workingDir: string expected";
+                  }
+                  return null;
+                };
+                SandboxTemplate.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.SandboxTemplate) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.SandboxTemplate();
+                  if (object.name != null) message.name = String(object.name);
+                  if (object.image != null) message.image = String(object.image);
+                  if (object.command) {
+                    if (!Array.isArray(object.command)) throw TypeError(".google.cloud.run.v2.SandboxTemplate.command: array expected");
+                    message.command = [];
+                    for (var i2 = 0; i2 < object.command.length; ++i2) message.command[i2] = String(object.command[i2]);
+                  }
+                  if (object.args) {
+                    if (!Array.isArray(object.args)) throw TypeError(".google.cloud.run.v2.SandboxTemplate.args: array expected");
+                    message.args = [];
+                    for (var i2 = 0; i2 < object.args.length; ++i2) message.args[i2] = String(object.args[i2]);
+                  }
+                  if (object.env) {
+                    if (!Array.isArray(object.env)) throw TypeError(".google.cloud.run.v2.SandboxTemplate.env: array expected");
+                    message.env = [];
+                    for (var i2 = 0; i2 < object.env.length; ++i2) {
+                      if (typeof object.env[i2] !== "object") throw TypeError(".google.cloud.run.v2.SandboxTemplate.env: object expected");
+                      message.env[i2] = $root.google.cloud.run.v2.EnvVar.fromObject(object.env[i2], long + 1);
+                    }
+                  }
+                  if (object.volumeMounts) {
+                    if (!Array.isArray(object.volumeMounts)) throw TypeError(".google.cloud.run.v2.SandboxTemplate.volumeMounts: array expected");
+                    message.volumeMounts = [];
+                    for (var i2 = 0; i2 < object.volumeMounts.length; ++i2) {
+                      if (typeof object.volumeMounts[i2] !== "object") throw TypeError(".google.cloud.run.v2.SandboxTemplate.volumeMounts: object expected");
+                      message.volumeMounts[i2] = $root.google.cloud.run.v2.VolumeMount.fromObject(object.volumeMounts[i2], long + 1);
+                    }
+                  }
+                  if (object.workingDir != null) message.workingDir = String(object.workingDir);
+                  return message;
+                };
+                SandboxTemplate.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.arrays || options.defaults) {
+                    object.command = [];
+                    object.args = [];
+                    object.env = [];
+                    object.volumeMounts = [];
+                  }
+                  if (options.defaults) {
+                    object.name = "";
+                    object.image = "";
+                    object.workingDir = "";
+                  }
+                  if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+                  if (message.image != null && message.hasOwnProperty("image")) object.image = message.image;
+                  if (message.command && message.command.length) {
+                    object.command = [];
+                    for (var j = 0; j < message.command.length; ++j) object.command[j] = message.command[j];
+                  }
+                  if (message.args && message.args.length) {
+                    object.args = [];
+                    for (var j = 0; j < message.args.length; ++j) object.args[j] = message.args[j];
+                  }
+                  if (message.env && message.env.length) {
+                    object.env = [];
+                    for (var j = 0; j < message.env.length; ++j) object.env[j] = $root.google.cloud.run.v2.EnvVar.toObject(message.env[j], options);
+                  }
+                  if (message.volumeMounts && message.volumeMounts.length) {
+                    object.volumeMounts = [];
+                    for (var j = 0; j < message.volumeMounts.length; ++j) object.volumeMounts[j] = $root.google.cloud.run.v2.VolumeMount.toObject(message.volumeMounts[j], options);
+                  }
+                  if (message.workingDir != null && message.hasOwnProperty("workingDir")) object.workingDir = message.workingDir;
+                  return object;
+                };
+                SandboxTemplate.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                SandboxTemplate.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.SandboxTemplate";
+                };
+                return SandboxTemplate;
               })();
               v22.VpcAccess = (function() {
                 function VpcAccess(properties) {
@@ -153479,6 +155813,11 @@ var require_protos4 = __commonJS({
                 }
                 RevisionScaling.prototype.minInstanceCount = 0;
                 RevisionScaling.prototype.maxInstanceCount = 0;
+                RevisionScaling.prototype.cpuUtilization = null;
+                RevisionScaling.prototype.concurrencyUtilization = null;
+                var $oneOfFields;
+                Object.defineProperty(RevisionScaling.prototype, "_cpuUtilization", { get: $util.oneOfGetter($oneOfFields = ["cpuUtilization"]), set: $util.oneOfSetter($oneOfFields) });
+                Object.defineProperty(RevisionScaling.prototype, "_concurrencyUtilization", { get: $util.oneOfGetter($oneOfFields = ["concurrencyUtilization"]), set: $util.oneOfSetter($oneOfFields) });
                 RevisionScaling.create = function create(properties) {
                   return new RevisionScaling(properties);
                 };
@@ -153486,6 +155825,8 @@ var require_protos4 = __commonJS({
                   if (!writer) writer = $Writer.create();
                   if (message.minInstanceCount != null && Object.hasOwnProperty.call(message, "minInstanceCount")) writer.uint32(8).int32(message.minInstanceCount);
                   if (message.maxInstanceCount != null && Object.hasOwnProperty.call(message, "maxInstanceCount")) writer.uint32(16).int32(message.maxInstanceCount);
+                  if (message.cpuUtilization != null && Object.hasOwnProperty.call(message, "cpuUtilization")) writer.uint32(37).float(message.cpuUtilization);
+                  if (message.concurrencyUtilization != null && Object.hasOwnProperty.call(message, "concurrencyUtilization")) writer.uint32(45).float(message.concurrencyUtilization);
                   return writer;
                 };
                 RevisionScaling.encodeDelimited = function encodeDelimited(message, writer) {
@@ -153508,6 +155849,14 @@ var require_protos4 = __commonJS({
                         message.maxInstanceCount = reader.int32();
                         break;
                       }
+                      case 4: {
+                        message.cpuUtilization = reader.float();
+                        break;
+                      }
+                      case 5: {
+                        message.concurrencyUtilization = reader.float();
+                        break;
+                      }
                       default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -153523,11 +155872,20 @@ var require_protos4 = __commonJS({
                   if (typeof message !== "object" || message === null) return "object expected";
                   if (long === void 0) long = 0;
                   if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
                   if (message.minInstanceCount != null && message.hasOwnProperty("minInstanceCount")) {
                     if (!$util.isInteger(message.minInstanceCount)) return "minInstanceCount: integer expected";
                   }
                   if (message.maxInstanceCount != null && message.hasOwnProperty("maxInstanceCount")) {
                     if (!$util.isInteger(message.maxInstanceCount)) return "maxInstanceCount: integer expected";
+                  }
+                  if (message.cpuUtilization != null && message.hasOwnProperty("cpuUtilization")) {
+                    properties._cpuUtilization = 1;
+                    if (typeof message.cpuUtilization !== "number") return "cpuUtilization: number expected";
+                  }
+                  if (message.concurrencyUtilization != null && message.hasOwnProperty("concurrencyUtilization")) {
+                    properties._concurrencyUtilization = 1;
+                    if (typeof message.concurrencyUtilization !== "number") return "concurrencyUtilization: number expected";
                   }
                   return null;
                 };
@@ -153538,6 +155896,8 @@ var require_protos4 = __commonJS({
                   var message = new $root.google.cloud.run.v2.RevisionScaling();
                   if (object.minInstanceCount != null) message.minInstanceCount = object.minInstanceCount | 0;
                   if (object.maxInstanceCount != null) message.maxInstanceCount = object.maxInstanceCount | 0;
+                  if (object.cpuUtilization != null) message.cpuUtilization = Number(object.cpuUtilization);
+                  if (object.concurrencyUtilization != null) message.concurrencyUtilization = Number(object.concurrencyUtilization);
                   return message;
                 };
                 RevisionScaling.toObject = function toObject(message, options) {
@@ -153549,6 +155909,14 @@ var require_protos4 = __commonJS({
                   }
                   if (message.minInstanceCount != null && message.hasOwnProperty("minInstanceCount")) object.minInstanceCount = message.minInstanceCount;
                   if (message.maxInstanceCount != null && message.hasOwnProperty("maxInstanceCount")) object.maxInstanceCount = message.maxInstanceCount;
+                  if (message.cpuUtilization != null && message.hasOwnProperty("cpuUtilization")) {
+                    object.cpuUtilization = options.json && !isFinite(message.cpuUtilization) ? String(message.cpuUtilization) : message.cpuUtilization;
+                    if (options.oneofs) object._cpuUtilization = "cpuUtilization";
+                  }
+                  if (message.concurrencyUtilization != null && message.hasOwnProperty("concurrencyUtilization")) {
+                    object.concurrencyUtilization = options.json && !isFinite(message.concurrencyUtilization) ? String(message.concurrencyUtilization) : message.concurrencyUtilization;
+                    if (options.oneofs) object._concurrencyUtilization = "concurrencyUtilization";
+                  }
                   return object;
                 };
                 RevisionScaling.prototype.toJSON = function toJSON() {
@@ -153638,6 +156006,132 @@ var require_protos4 = __commonJS({
                   return typeUrlPrefix + "/google.cloud.run.v2.ServiceMesh";
                 };
                 return ServiceMesh;
+              })();
+              v22.AmbientScope = (function() {
+                var valuesById = {}, values = Object.create(valuesById);
+                values[valuesById[0] = "AMBIENT_SCOPE_UNSPECIFIED"] = 0;
+                values[valuesById[1] = "AMBIENT_SCOPE_REGIONAL"] = 1;
+                values[valuesById[2] = "AMBIENT_SCOPE_GLOBAL"] = 2;
+                return values;
+              })();
+              v22.AmbientNetworking = (function() {
+                function AmbientNetworking(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                AmbientNetworking.prototype.enabled = null;
+                AmbientNetworking.prototype.ambientScope = 0;
+                var $oneOfFields;
+                Object.defineProperty(AmbientNetworking.prototype, "_enabled", { get: $util.oneOfGetter($oneOfFields = ["enabled"]), set: $util.oneOfSetter($oneOfFields) });
+                AmbientNetworking.create = function create(properties) {
+                  return new AmbientNetworking(properties);
+                };
+                AmbientNetworking.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.enabled != null && Object.hasOwnProperty.call(message, "enabled")) writer.uint32(8).bool(message.enabled);
+                  if (message.ambientScope != null && Object.hasOwnProperty.call(message, "ambientScope")) writer.uint32(16).int32(message.ambientScope);
+                  return writer;
+                };
+                AmbientNetworking.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                AmbientNetworking.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.AmbientNetworking();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.enabled = reader.bool();
+                        break;
+                      }
+                      case 2: {
+                        message.ambientScope = reader.int32();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                AmbientNetworking.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                AmbientNetworking.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
+                  if (message.enabled != null && message.hasOwnProperty("enabled")) {
+                    properties._enabled = 1;
+                    if (typeof message.enabled !== "boolean") return "enabled: boolean expected";
+                  }
+                  if (message.ambientScope != null && message.hasOwnProperty("ambientScope")) switch (message.ambientScope) {
+                    default:
+                      return "ambientScope: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                      break;
+                  }
+                  return null;
+                };
+                AmbientNetworking.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.AmbientNetworking) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.AmbientNetworking();
+                  if (object.enabled != null) message.enabled = Boolean(object.enabled);
+                  switch (object.ambientScope) {
+                    default:
+                      if (typeof object.ambientScope === "number") {
+                        message.ambientScope = object.ambientScope;
+                        break;
+                      }
+                      break;
+                    case "AMBIENT_SCOPE_UNSPECIFIED":
+                    case 0:
+                      message.ambientScope = 0;
+                      break;
+                    case "AMBIENT_SCOPE_REGIONAL":
+                    case 1:
+                      message.ambientScope = 1;
+                      break;
+                    case "AMBIENT_SCOPE_GLOBAL":
+                    case 2:
+                      message.ambientScope = 2;
+                      break;
+                  }
+                  return message;
+                };
+                AmbientNetworking.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) object.ambientScope = options.enums === String ? "AMBIENT_SCOPE_UNSPECIFIED" : 0;
+                  if (message.enabled != null && message.hasOwnProperty("enabled")) {
+                    object.enabled = message.enabled;
+                    if (options.oneofs) object._enabled = "enabled";
+                  }
+                  if (message.ambientScope != null && message.hasOwnProperty("ambientScope")) object.ambientScope = options.enums === String ? $root.google.cloud.run.v2.AmbientScope[message.ambientScope] === void 0 ? message.ambientScope : $root.google.cloud.run.v2.AmbientScope[message.ambientScope] : message.ambientScope;
+                  return object;
+                };
+                AmbientNetworking.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                AmbientNetworking.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.AmbientNetworking";
+                };
+                return AmbientNetworking;
               })();
               v22.ServiceScaling = (function() {
                 function ServiceScaling(properties) {
@@ -154185,6 +156679,153 @@ var require_protos4 = __commonJS({
                 values[valuesById[2] = "SHUTDOWN"] = 2;
                 return values;
               })();
+              v22.IdentityType = (function() {
+                var valuesById = {}, values = Object.create(valuesById);
+                values[valuesById[0] = "IDENTITY_TYPE_UNSPECIFIED"] = 0;
+                values[valuesById[1] = "IDENTITY_TYPE_SERVICE_ACCOUNT"] = 1;
+                values[valuesById[3] = "IDENTITY_TYPE_AGENT_IDENTITY"] = 3;
+                return values;
+              })();
+              v22.WorkloadIdentityConfig = (function() {
+                function WorkloadIdentityConfig(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                WorkloadIdentityConfig.prototype.identity = "";
+                WorkloadIdentityConfig.prototype.identityType = 0;
+                WorkloadIdentityConfig.prototype.identityCertificateEnabled = null;
+                var $oneOfFields;
+                Object.defineProperty(WorkloadIdentityConfig.prototype, "_identityCertificateEnabled", { get: $util.oneOfGetter($oneOfFields = ["identityCertificateEnabled"]), set: $util.oneOfSetter($oneOfFields) });
+                WorkloadIdentityConfig.create = function create(properties) {
+                  return new WorkloadIdentityConfig(properties);
+                };
+                WorkloadIdentityConfig.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.identity != null && Object.hasOwnProperty.call(message, "identity")) writer.uint32(10).string(message.identity);
+                  if (message.identityType != null && Object.hasOwnProperty.call(message, "identityType")) writer.uint32(16).int32(message.identityType);
+                  if (message.identityCertificateEnabled != null && Object.hasOwnProperty.call(message, "identityCertificateEnabled")) writer.uint32(24).bool(message.identityCertificateEnabled);
+                  return writer;
+                };
+                WorkloadIdentityConfig.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                WorkloadIdentityConfig.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.WorkloadIdentityConfig();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.identity = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.identityType = reader.int32();
+                        break;
+                      }
+                      case 3: {
+                        message.identityCertificateEnabled = reader.bool();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                WorkloadIdentityConfig.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                WorkloadIdentityConfig.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
+                  if (message.identity != null && message.hasOwnProperty("identity")) {
+                    if (!$util.isString(message.identity)) return "identity: string expected";
+                  }
+                  if (message.identityType != null && message.hasOwnProperty("identityType")) switch (message.identityType) {
+                    default:
+                      return "identityType: enum value expected";
+                    case 0:
+                    case 1:
+                    case 3:
+                      break;
+                  }
+                  if (message.identityCertificateEnabled != null && message.hasOwnProperty("identityCertificateEnabled")) {
+                    properties._identityCertificateEnabled = 1;
+                    if (typeof message.identityCertificateEnabled !== "boolean") return "identityCertificateEnabled: boolean expected";
+                  }
+                  return null;
+                };
+                WorkloadIdentityConfig.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.WorkloadIdentityConfig) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.WorkloadIdentityConfig();
+                  if (object.identity != null) message.identity = String(object.identity);
+                  switch (object.identityType) {
+                    default:
+                      if (typeof object.identityType === "number") {
+                        message.identityType = object.identityType;
+                        break;
+                      }
+                      break;
+                    case "IDENTITY_TYPE_UNSPECIFIED":
+                    case 0:
+                      message.identityType = 0;
+                      break;
+                    case "IDENTITY_TYPE_SERVICE_ACCOUNT":
+                    case 1:
+                      message.identityType = 1;
+                      break;
+                    case "IDENTITY_TYPE_AGENT_IDENTITY":
+                    case 3:
+                      message.identityType = 3;
+                      break;
+                  }
+                  if (object.identityCertificateEnabled != null) message.identityCertificateEnabled = Boolean(object.identityCertificateEnabled);
+                  return message;
+                };
+                WorkloadIdentityConfig.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.identity = "";
+                    object.identityType = options.enums === String ? "IDENTITY_TYPE_UNSPECIFIED" : 0;
+                  }
+                  if (message.identity != null && message.hasOwnProperty("identity")) object.identity = message.identity;
+                  if (message.identityType != null && message.hasOwnProperty("identityType")) object.identityType = options.enums === String ? $root.google.cloud.run.v2.IdentityType[message.identityType] === void 0 ? message.identityType : $root.google.cloud.run.v2.IdentityType[message.identityType] : message.identityType;
+                  if (message.identityCertificateEnabled != null && message.hasOwnProperty("identityCertificateEnabled")) {
+                    object.identityCertificateEnabled = message.identityCertificateEnabled;
+                    if (options.oneofs) object._identityCertificateEnabled = "identityCertificateEnabled";
+                  }
+                  return object;
+                };
+                WorkloadIdentityConfig.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                WorkloadIdentityConfig.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.WorkloadIdentityConfig";
+                };
+                return WorkloadIdentityConfig;
+              })();
+              v22.FunctionalType = (function() {
+                var valuesById = {}, values = Object.create(valuesById);
+                values[valuesById[0] = "FUNCTIONAL_TYPE_UNSPECIFIED"] = 0;
+                values[valuesById[1] = "FUNCTIONAL_TYPE_AGENT"] = 1;
+                values[valuesById[2] = "FUNCTIONAL_TYPE_MCP_SERVER"] = 2;
+                return values;
+              })();
               v22.ExecutionTemplate = (function() {
                 function ExecutionTemplate(properties) {
                   this.labels = {};
@@ -154198,6 +156839,11 @@ var require_protos4 = __commonJS({
                 ExecutionTemplate.prototype.parallelism = 0;
                 ExecutionTemplate.prototype.taskCount = 0;
                 ExecutionTemplate.prototype.template = null;
+                ExecutionTemplate.prototype.delayExecution = null;
+                ExecutionTemplate.prototype.client = "";
+                ExecutionTemplate.prototype.clientVersion = "";
+                var $oneOfFields;
+                Object.defineProperty(ExecutionTemplate.prototype, "_delayExecution", { get: $util.oneOfGetter($oneOfFields = ["delayExecution"]), set: $util.oneOfSetter($oneOfFields) });
                 ExecutionTemplate.create = function create(properties) {
                   return new ExecutionTemplate(properties);
                 };
@@ -154208,6 +156854,9 @@ var require_protos4 = __commonJS({
                   if (message.parallelism != null && Object.hasOwnProperty.call(message, "parallelism")) writer.uint32(24).int32(message.parallelism);
                   if (message.taskCount != null && Object.hasOwnProperty.call(message, "taskCount")) writer.uint32(32).int32(message.taskCount);
                   if (message.template != null && Object.hasOwnProperty.call(message, "template")) $root.google.cloud.run.v2.TaskTemplate.encode(message.template, writer.uint32(42).fork()).ldelim();
+                  if (message.delayExecution != null && Object.hasOwnProperty.call(message, "delayExecution")) writer.uint32(64).bool(message.delayExecution);
+                  if (message.client != null && Object.hasOwnProperty.call(message, "client")) writer.uint32(74).string(message.client);
+                  if (message.clientVersion != null && Object.hasOwnProperty.call(message, "clientVersion")) writer.uint32(82).string(message.clientVersion);
                   return writer;
                 };
                 ExecutionTemplate.encodeDelimited = function encodeDelimited(message, writer) {
@@ -154280,6 +156929,18 @@ var require_protos4 = __commonJS({
                         message.template = $root.google.cloud.run.v2.TaskTemplate.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 8: {
+                        message.delayExecution = reader.bool();
+                        break;
+                      }
+                      case 9: {
+                        message.client = reader.string();
+                        break;
+                      }
+                      case 10: {
+                        message.clientVersion = reader.string();
+                        break;
+                      }
                       default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -154295,6 +156956,7 @@ var require_protos4 = __commonJS({
                   if (typeof message !== "object" || message === null) return "object expected";
                   if (long === void 0) long = 0;
                   if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
                   if (message.labels != null && message.hasOwnProperty("labels")) {
                     if (!$util.isObject(message.labels)) return "labels: object expected";
                     var key = Object.keys(message.labels);
@@ -154314,6 +156976,16 @@ var require_protos4 = __commonJS({
                   if (message.template != null && message.hasOwnProperty("template")) {
                     var error2 = $root.google.cloud.run.v2.TaskTemplate.verify(message.template, long + 1);
                     if (error2) return "template." + error2;
+                  }
+                  if (message.delayExecution != null && message.hasOwnProperty("delayExecution")) {
+                    properties._delayExecution = 1;
+                    if (typeof message.delayExecution !== "boolean") return "delayExecution: boolean expected";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) {
+                    if (!$util.isString(message.client)) return "client: string expected";
+                  }
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) {
+                    if (!$util.isString(message.clientVersion)) return "clientVersion: string expected";
                   }
                   return null;
                 };
@@ -154344,6 +157016,9 @@ var require_protos4 = __commonJS({
                     if (typeof object.template !== "object") throw TypeError(".google.cloud.run.v2.ExecutionTemplate.template: object expected");
                     message.template = $root.google.cloud.run.v2.TaskTemplate.fromObject(object.template, long + 1);
                   }
+                  if (object.delayExecution != null) message.delayExecution = Boolean(object.delayExecution);
+                  if (object.client != null) message.client = String(object.client);
+                  if (object.clientVersion != null) message.clientVersion = String(object.clientVersion);
                   return message;
                 };
                 ExecutionTemplate.toObject = function toObject(message, options) {
@@ -154357,6 +157032,8 @@ var require_protos4 = __commonJS({
                     object.parallelism = 0;
                     object.taskCount = 0;
                     object.template = null;
+                    object.client = "";
+                    object.clientVersion = "";
                   }
                   var keys2;
                   if (message.labels && (keys2 = Object.keys(message.labels)).length) {
@@ -154376,6 +157053,12 @@ var require_protos4 = __commonJS({
                   if (message.parallelism != null && message.hasOwnProperty("parallelism")) object.parallelism = message.parallelism;
                   if (message.taskCount != null && message.hasOwnProperty("taskCount")) object.taskCount = message.taskCount;
                   if (message.template != null && message.hasOwnProperty("template")) object.template = $root.google.cloud.run.v2.TaskTemplate.toObject(message.template, options);
+                  if (message.delayExecution != null && message.hasOwnProperty("delayExecution")) {
+                    object.delayExecution = message.delayExecution;
+                    if (options.oneofs) object._delayExecution = "delayExecution";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) object.client = message.client;
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) object.clientVersion = message.clientVersion;
                   return object;
                 };
                 ExecutionTemplate.prototype.toJSON = function toJSON() {
@@ -154400,6 +157083,9 @@ var require_protos4 = __commonJS({
                 Object.defineProperty(Instances.prototype.createInstance = function createInstance(request, callback) {
                   return this.rpcCall(createInstance, $root.google.cloud.run.v2.CreateInstanceRequest, $root.google.longrunning.Operation, request, callback);
                 }, "name", { value: "CreateInstance" });
+                Object.defineProperty(Instances.prototype.updateInstance = function updateInstance(request, callback) {
+                  return this.rpcCall(updateInstance, $root.google.cloud.run.v2.UpdateInstanceRequest, $root.google.longrunning.Operation, request, callback);
+                }, "name", { value: "UpdateInstance" });
                 Object.defineProperty(Instances.prototype.deleteInstance = function deleteInstance(request, callback) {
                   return this.rpcCall(deleteInstance, $root.google.cloud.run.v2.DeleteInstanceRequest, $root.google.longrunning.Operation, request, callback);
                 }, "name", { value: "DeleteInstance" });
@@ -154415,6 +157101,15 @@ var require_protos4 = __commonJS({
                 Object.defineProperty(Instances.prototype.startInstance = function startInstance(request, callback) {
                   return this.rpcCall(startInstance, $root.google.cloud.run.v2.StartInstanceRequest, $root.google.longrunning.Operation, request, callback);
                 }, "name", { value: "StartInstance" });
+                Object.defineProperty(Instances.prototype.getIamPolicy = function getIamPolicy(request, callback) {
+                  return this.rpcCall(getIamPolicy, $root.google.iam.v1.GetIamPolicyRequest, $root.google.iam.v1.Policy, request, callback);
+                }, "name", { value: "GetIamPolicy" });
+                Object.defineProperty(Instances.prototype.setIamPolicy = function setIamPolicy(request, callback) {
+                  return this.rpcCall(setIamPolicy, $root.google.iam.v1.SetIamPolicyRequest, $root.google.iam.v1.Policy, request, callback);
+                }, "name", { value: "SetIamPolicy" });
+                Object.defineProperty(Instances.prototype.testIamPermissions = function testIamPermissions(request, callback) {
+                  return this.rpcCall(testIamPermissions, $root.google.iam.v1.TestIamPermissionsRequest, $root.google.iam.v1.TestIamPermissionsResponse, request, callback);
+                }, "name", { value: "TestIamPermissions" });
                 return Instances;
               })();
               v22.CreateInstanceRequest = (function() {
@@ -154535,6 +157230,129 @@ var require_protos4 = __commonJS({
                   return typeUrlPrefix + "/google.cloud.run.v2.CreateInstanceRequest";
                 };
                 return CreateInstanceRequest;
+              })();
+              v22.UpdateInstanceRequest = (function() {
+                function UpdateInstanceRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                UpdateInstanceRequest.prototype.updateMask = null;
+                UpdateInstanceRequest.prototype.instance = null;
+                UpdateInstanceRequest.prototype.validateOnly = false;
+                UpdateInstanceRequest.prototype.allowMissing = false;
+                UpdateInstanceRequest.create = function create(properties) {
+                  return new UpdateInstanceRequest(properties);
+                };
+                UpdateInstanceRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.updateMask != null && Object.hasOwnProperty.call(message, "updateMask")) $root.google.protobuf.FieldMask.encode(message.updateMask, writer.uint32(10).fork()).ldelim();
+                  if (message.instance != null && Object.hasOwnProperty.call(message, "instance")) $root.google.cloud.run.v2.Instance.encode(message.instance, writer.uint32(18).fork()).ldelim();
+                  if (message.validateOnly != null && Object.hasOwnProperty.call(message, "validateOnly")) writer.uint32(24).bool(message.validateOnly);
+                  if (message.allowMissing != null && Object.hasOwnProperty.call(message, "allowMissing")) writer.uint32(32).bool(message.allowMissing);
+                  return writer;
+                };
+                UpdateInstanceRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                UpdateInstanceRequest.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.UpdateInstanceRequest();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.updateMask = $root.google.protobuf.FieldMask.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 2: {
+                        message.instance = $root.google.cloud.run.v2.Instance.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 3: {
+                        message.validateOnly = reader.bool();
+                        break;
+                      }
+                      case 4: {
+                        message.allowMissing = reader.bool();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                UpdateInstanceRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                UpdateInstanceRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.updateMask != null && message.hasOwnProperty("updateMask")) {
+                    var error2 = $root.google.protobuf.FieldMask.verify(message.updateMask, long + 1);
+                    if (error2) return "updateMask." + error2;
+                  }
+                  if (message.instance != null && message.hasOwnProperty("instance")) {
+                    var error2 = $root.google.cloud.run.v2.Instance.verify(message.instance, long + 1);
+                    if (error2) return "instance." + error2;
+                  }
+                  if (message.validateOnly != null && message.hasOwnProperty("validateOnly")) {
+                    if (typeof message.validateOnly !== "boolean") return "validateOnly: boolean expected";
+                  }
+                  if (message.allowMissing != null && message.hasOwnProperty("allowMissing")) {
+                    if (typeof message.allowMissing !== "boolean") return "allowMissing: boolean expected";
+                  }
+                  return null;
+                };
+                UpdateInstanceRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.UpdateInstanceRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.UpdateInstanceRequest();
+                  if (object.updateMask != null) {
+                    if (typeof object.updateMask !== "object") throw TypeError(".google.cloud.run.v2.UpdateInstanceRequest.updateMask: object expected");
+                    message.updateMask = $root.google.protobuf.FieldMask.fromObject(object.updateMask, long + 1);
+                  }
+                  if (object.instance != null) {
+                    if (typeof object.instance !== "object") throw TypeError(".google.cloud.run.v2.UpdateInstanceRequest.instance: object expected");
+                    message.instance = $root.google.cloud.run.v2.Instance.fromObject(object.instance, long + 1);
+                  }
+                  if (object.validateOnly != null) message.validateOnly = Boolean(object.validateOnly);
+                  if (object.allowMissing != null) message.allowMissing = Boolean(object.allowMissing);
+                  return message;
+                };
+                UpdateInstanceRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.updateMask = null;
+                    object.instance = null;
+                    object.validateOnly = false;
+                    object.allowMissing = false;
+                  }
+                  if (message.updateMask != null && message.hasOwnProperty("updateMask")) object.updateMask = $root.google.protobuf.FieldMask.toObject(message.updateMask, options);
+                  if (message.instance != null && message.hasOwnProperty("instance")) object.instance = $root.google.cloud.run.v2.Instance.toObject(message.instance, options);
+                  if (message.validateOnly != null && message.hasOwnProperty("validateOnly")) object.validateOnly = message.validateOnly;
+                  if (message.allowMissing != null && message.hasOwnProperty("allowMissing")) object.allowMissing = message.allowMissing;
+                  return object;
+                };
+                UpdateInstanceRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                UpdateInstanceRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.UpdateInstanceRequest";
+                };
+                return UpdateInstanceRequest;
               })();
               v22.GetInstanceRequest = (function() {
                 function GetInstanceRequest(properties) {
@@ -155174,6 +157992,7 @@ var require_protos4 = __commonJS({
                 Instance.prototype.vpcAccess = null;
                 Instance.prototype.serviceAccount = "";
                 Instance.prototype.containers = $util.emptyArray;
+                Instance.prototype.sandboxes = null;
                 Instance.prototype.volumes = $util.emptyArray;
                 Instance.prototype.encryptionKey = "";
                 Instance.prototype.encryptionKeyRevocationAction = 0;
@@ -155182,7 +158001,10 @@ var require_protos4 = __commonJS({
                 Instance.prototype.gpuZonalRedundancyDisabled = null;
                 Instance.prototype.ingress = 0;
                 Instance.prototype.invokerIamDisabled = false;
+                Instance.prototype.defaultUriDisabled = false;
                 Instance.prototype.iapEnabled = false;
+                Instance.prototype.sshEnabled = null;
+                Instance.prototype.restartPolicy = 0;
                 Instance.prototype.observedGeneration = $util.Long ? $util.Long.fromBits(0, 0, false) : 0;
                 Instance.prototype.logUri = "";
                 Instance.prototype.terminalCondition = null;
@@ -155194,6 +158016,7 @@ var require_protos4 = __commonJS({
                 Instance.prototype.etag = "";
                 var $oneOfFields;
                 Object.defineProperty(Instance.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
+                Object.defineProperty(Instance.prototype, "_sshEnabled", { get: $util.oneOfGetter($oneOfFields = ["sshEnabled"]), set: $util.oneOfSetter($oneOfFields) });
                 Instance.create = function create(properties) {
                   return new Instance(properties);
                 };
@@ -155227,6 +158050,10 @@ var require_protos4 = __commonJS({
                   if (message.ingress != null && Object.hasOwnProperty.call(message, "ingress")) writer.uint32(224).int32(message.ingress);
                   if (message.invokerIamDisabled != null && Object.hasOwnProperty.call(message, "invokerIamDisabled")) writer.uint32(232).bool(message.invokerIamDisabled);
                   if (message.iapEnabled != null && Object.hasOwnProperty.call(message, "iapEnabled")) writer.uint32(240).bool(message.iapEnabled);
+                  if (message.sshEnabled != null && Object.hasOwnProperty.call(message, "sshEnabled")) writer.uint32(256).bool(message.sshEnabled);
+                  if (message.defaultUriDisabled != null && Object.hasOwnProperty.call(message, "defaultUriDisabled")) writer.uint32(264).bool(message.defaultUriDisabled);
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(274).fork()).ldelim();
+                  if (message.restartPolicy != null && Object.hasOwnProperty.call(message, "restartPolicy")) writer.uint32(280).int32(message.restartPolicy);
                   if (message.observedGeneration != null && Object.hasOwnProperty.call(message, "observedGeneration")) writer.uint32(320).int64(message.observedGeneration);
                   if (message.logUri != null && Object.hasOwnProperty.call(message, "logUri")) writer.uint32(330).string(message.logUri);
                   if (message.terminalCondition != null && Object.hasOwnProperty.call(message, "terminalCondition")) $root.google.cloud.run.v2.Condition.encode(message.terminalCondition, writer.uint32(338).fork()).ldelim();
@@ -155365,6 +158192,10 @@ var require_protos4 = __commonJS({
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
                         break;
                       }
+                      case 34: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 21: {
                         if (!(message.volumes && message.volumes.length)) message.volumes = [];
                         message.volumes.push($root.google.cloud.run.v2.Volume.decode(reader, reader.uint32(), void 0, long + 1));
@@ -155398,8 +158229,20 @@ var require_protos4 = __commonJS({
                         message.invokerIamDisabled = reader.bool();
                         break;
                       }
+                      case 33: {
+                        message.defaultUriDisabled = reader.bool();
+                        break;
+                      }
                       case 30: {
                         message.iapEnabled = reader.bool();
+                        break;
+                      }
+                      case 32: {
+                        message.sshEnabled = reader.bool();
+                        break;
+                      }
+                      case 35: {
+                        message.restartPolicy = reader.int32();
                         break;
                       }
                       case 40: {
@@ -155538,6 +158381,10 @@ var require_protos4 = __commonJS({
                       if (error2) return "containers." + error2;
                     }
                   }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
+                  }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
                     for (var i2 = 0; i2 < message.volumes.length; ++i2) {
@@ -155581,8 +158428,24 @@ var require_protos4 = __commonJS({
                   if (message.invokerIamDisabled != null && message.hasOwnProperty("invokerIamDisabled")) {
                     if (typeof message.invokerIamDisabled !== "boolean") return "invokerIamDisabled: boolean expected";
                   }
+                  if (message.defaultUriDisabled != null && message.hasOwnProperty("defaultUriDisabled")) {
+                    if (typeof message.defaultUriDisabled !== "boolean") return "defaultUriDisabled: boolean expected";
+                  }
                   if (message.iapEnabled != null && message.hasOwnProperty("iapEnabled")) {
                     if (typeof message.iapEnabled !== "boolean") return "iapEnabled: boolean expected";
+                  }
+                  if (message.sshEnabled != null && message.hasOwnProperty("sshEnabled")) {
+                    properties._sshEnabled = 1;
+                    if (typeof message.sshEnabled !== "boolean") return "sshEnabled: boolean expected";
+                  }
+                  if (message.restartPolicy != null && message.hasOwnProperty("restartPolicy")) switch (message.restartPolicy) {
+                    default:
+                      return "restartPolicy: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                    case 3:
+                      break;
                   }
                   if (message.observedGeneration != null && message.hasOwnProperty("observedGeneration")) {
                     if (!$util.isInteger(message.observedGeneration) && !(message.observedGeneration && $util.isInteger(message.observedGeneration.low) && $util.isInteger(message.observedGeneration.high))) return "observedGeneration: integer|Long expected";
@@ -155730,6 +158593,10 @@ var require_protos4 = __commonJS({
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
                   }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.Instance.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
+                  }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.Instance.volumes: array expected");
                     message.volumes = [];
@@ -155797,7 +158664,33 @@ var require_protos4 = __commonJS({
                       break;
                   }
                   if (object.invokerIamDisabled != null) message.invokerIamDisabled = Boolean(object.invokerIamDisabled);
+                  if (object.defaultUriDisabled != null) message.defaultUriDisabled = Boolean(object.defaultUriDisabled);
                   if (object.iapEnabled != null) message.iapEnabled = Boolean(object.iapEnabled);
+                  if (object.sshEnabled != null) message.sshEnabled = Boolean(object.sshEnabled);
+                  switch (object.restartPolicy) {
+                    default:
+                      if (typeof object.restartPolicy === "number") {
+                        message.restartPolicy = object.restartPolicy;
+                        break;
+                      }
+                      break;
+                    case "RESTART_POLICY_UNSPECIFIED":
+                    case 0:
+                      message.restartPolicy = 0;
+                      break;
+                    case "ALWAYS":
+                    case 1:
+                      message.restartPolicy = 1;
+                      break;
+                    case "ON_FAILURE":
+                    case 2:
+                      message.restartPolicy = 2;
+                      break;
+                    case "NEVER":
+                    case 3:
+                      message.restartPolicy = 3;
+                      break;
+                  }
                   if (object.observedGeneration != null) {
                     if ($util.Long) (message.observedGeneration = $util.Long.fromValue(object.observedGeneration)).unsigned = false;
                     else if (typeof object.observedGeneration === "string") message.observedGeneration = parseInt(object.observedGeneration, 10);
@@ -155876,6 +158769,9 @@ var require_protos4 = __commonJS({
                     object.ingress = options.enums === String ? "INGRESS_TRAFFIC_UNSPECIFIED" : 0;
                     object.invokerIamDisabled = false;
                     object.iapEnabled = false;
+                    object.defaultUriDisabled = false;
+                    object.sandboxes = null;
+                    object.restartPolicy = options.enums === String ? "RESTART_POLICY_UNSPECIFIED" : 0;
                     if ($util.Long) {
                       var long = new $util.Long(0, 0, false);
                       object.observedGeneration = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
@@ -155937,6 +158833,13 @@ var require_protos4 = __commonJS({
                   if (message.ingress != null && message.hasOwnProperty("ingress")) object.ingress = options.enums === String ? $root.google.cloud.run.v2.IngressTraffic[message.ingress] === void 0 ? message.ingress : $root.google.cloud.run.v2.IngressTraffic[message.ingress] : message.ingress;
                   if (message.invokerIamDisabled != null && message.hasOwnProperty("invokerIamDisabled")) object.invokerIamDisabled = message.invokerIamDisabled;
                   if (message.iapEnabled != null && message.hasOwnProperty("iapEnabled")) object.iapEnabled = message.iapEnabled;
+                  if (message.sshEnabled != null && message.hasOwnProperty("sshEnabled")) {
+                    object.sshEnabled = message.sshEnabled;
+                    if (options.oneofs) object._sshEnabled = "sshEnabled";
+                  }
+                  if (message.defaultUriDisabled != null && message.hasOwnProperty("defaultUriDisabled")) object.defaultUriDisabled = message.defaultUriDisabled;
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
+                  if (message.restartPolicy != null && message.hasOwnProperty("restartPolicy")) object.restartPolicy = options.enums === String ? $root.google.cloud.run.v2.Instance.RestartPolicy[message.restartPolicy] === void 0 ? message.restartPolicy : $root.google.cloud.run.v2.Instance.RestartPolicy[message.restartPolicy] : message.restartPolicy;
                   if (message.observedGeneration != null && message.hasOwnProperty("observedGeneration")) if (typeof message.observedGeneration === "number") object.observedGeneration = options.longs === String ? String(message.observedGeneration) : message.observedGeneration;
                   else object.observedGeneration = options.longs === String ? $util.Long.prototype.toString.call(message.observedGeneration) : options.longs === Number ? new $util.LongBits(message.observedGeneration.low >>> 0, message.observedGeneration.high >>> 0).toNumber() : message.observedGeneration;
                   if (message.logUri != null && message.hasOwnProperty("logUri")) object.logUri = message.logUri;
@@ -155967,6 +158870,14 @@ var require_protos4 = __commonJS({
                   }
                   return typeUrlPrefix + "/google.cloud.run.v2.Instance";
                 };
+                Instance.RestartPolicy = (function() {
+                  var valuesById = {}, values = Object.create(valuesById);
+                  values[valuesById[0] = "RESTART_POLICY_UNSPECIFIED"] = 0;
+                  values[valuesById[1] = "ALWAYS"] = 1;
+                  values[valuesById[2] = "ON_FAILURE"] = 2;
+                  values[valuesById[3] = "NEVER"] = 3;
+                  return values;
+                })();
                 return Instance;
               })();
               v22.InstanceSplit = (function() {
@@ -157020,6 +159931,9 @@ var require_protos4 = __commonJS({
                   Overrides.prototype.containerOverrides = $util.emptyArray;
                   Overrides.prototype.taskCount = 0;
                   Overrides.prototype.timeout = null;
+                  Overrides.prototype.delayExecution = null;
+                  var $oneOfFields;
+                  Object.defineProperty(Overrides.prototype, "_delayExecution", { get: $util.oneOfGetter($oneOfFields = ["delayExecution"]), set: $util.oneOfSetter($oneOfFields) });
                   Overrides.create = function create(properties) {
                     return new Overrides(properties);
                   };
@@ -157028,6 +159942,7 @@ var require_protos4 = __commonJS({
                     if (message.containerOverrides != null && message.containerOverrides.length) for (var i2 = 0; i2 < message.containerOverrides.length; ++i2) $root.google.cloud.run.v2.RunJobRequest.Overrides.ContainerOverride.encode(message.containerOverrides[i2], writer.uint32(10).fork()).ldelim();
                     if (message.taskCount != null && Object.hasOwnProperty.call(message, "taskCount")) writer.uint32(16).int32(message.taskCount);
                     if (message.timeout != null && Object.hasOwnProperty.call(message, "timeout")) $root.google.protobuf.Duration.encode(message.timeout, writer.uint32(34).fork()).ldelim();
+                    if (message.delayExecution != null && Object.hasOwnProperty.call(message, "delayExecution")) writer.uint32(48).bool(message.delayExecution);
                     return writer;
                   };
                   Overrides.encodeDelimited = function encodeDelimited(message, writer) {
@@ -157055,6 +159970,10 @@ var require_protos4 = __commonJS({
                           message.timeout = $root.google.protobuf.Duration.decode(reader, reader.uint32(), void 0, long + 1);
                           break;
                         }
+                        case 6: {
+                          message.delayExecution = reader.bool();
+                          break;
+                        }
                         default:
                           reader.skipType(tag & 7, long);
                           break;
@@ -157070,6 +159989,7 @@ var require_protos4 = __commonJS({
                     if (typeof message !== "object" || message === null) return "object expected";
                     if (long === void 0) long = 0;
                     if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                    var properties = {};
                     if (message.containerOverrides != null && message.hasOwnProperty("containerOverrides")) {
                       if (!Array.isArray(message.containerOverrides)) return "containerOverrides: array expected";
                       for (var i2 = 0; i2 < message.containerOverrides.length; ++i2) {
@@ -157083,6 +160003,10 @@ var require_protos4 = __commonJS({
                     if (message.timeout != null && message.hasOwnProperty("timeout")) {
                       var error2 = $root.google.protobuf.Duration.verify(message.timeout, long + 1);
                       if (error2) return "timeout." + error2;
+                    }
+                    if (message.delayExecution != null && message.hasOwnProperty("delayExecution")) {
+                      properties._delayExecution = 1;
+                      if (typeof message.delayExecution !== "boolean") return "delayExecution: boolean expected";
                     }
                     return null;
                   };
@@ -157104,6 +160028,7 @@ var require_protos4 = __commonJS({
                       if (typeof object.timeout !== "object") throw TypeError(".google.cloud.run.v2.RunJobRequest.Overrides.timeout: object expected");
                       message.timeout = $root.google.protobuf.Duration.fromObject(object.timeout, long + 1);
                     }
+                    if (object.delayExecution != null) message.delayExecution = Boolean(object.delayExecution);
                     return message;
                   };
                   Overrides.toObject = function toObject(message, options) {
@@ -157120,6 +160045,10 @@ var require_protos4 = __commonJS({
                     }
                     if (message.taskCount != null && message.hasOwnProperty("taskCount")) object.taskCount = message.taskCount;
                     if (message.timeout != null && message.hasOwnProperty("timeout")) object.timeout = $root.google.protobuf.Duration.toObject(message.timeout, options);
+                    if (message.delayExecution != null && message.hasOwnProperty("delayExecution")) {
+                      object.delayExecution = message.delayExecution;
+                      if (options.oneofs) object._delayExecution = "delayExecution";
+                    }
                     return object;
                   };
                   Overrides.prototype.toJSON = function toJSON() {
@@ -157312,6 +160241,7 @@ var require_protos4 = __commonJS({
                 Job.prototype.satisfiesPzs = false;
                 Job.prototype.startExecutionToken = null;
                 Job.prototype.runExecutionToken = null;
+                Job.prototype.functionalType = 0;
                 Job.prototype.etag = "";
                 var $oneOfFields;
                 Object.defineProperty(Job.prototype, "createExecution", { get: $util.oneOfGetter($oneOfFields = ["startExecutionToken", "runExecutionToken"]), set: $util.oneOfSetter($oneOfFields) });
@@ -157345,6 +160275,7 @@ var require_protos4 = __commonJS({
                   if (message.satisfiesPzs != null && Object.hasOwnProperty.call(message, "satisfiesPzs")) writer.uint32(200).bool(message.satisfiesPzs);
                   if (message.startExecutionToken != null && Object.hasOwnProperty.call(message, "startExecutionToken")) writer.uint32(210).string(message.startExecutionToken);
                   if (message.runExecutionToken != null && Object.hasOwnProperty.call(message, "runExecutionToken")) writer.uint32(218).string(message.runExecutionToken);
+                  if (message.functionalType != null && Object.hasOwnProperty.call(message, "functionalType")) writer.uint32(248).int32(message.functionalType);
                   if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(794).string(message.etag);
                   return writer;
                 };
@@ -157499,6 +160430,10 @@ var require_protos4 = __commonJS({
                         message.runExecutionToken = reader.string();
                         break;
                       }
+                      case 31: {
+                        message.functionalType = reader.int32();
+                        break;
+                      }
                       case 99: {
                         message.etag = reader.string();
                         break;
@@ -157622,6 +160557,14 @@ var require_protos4 = __commonJS({
                     if (properties.createExecution === 1) return "createExecution: multiple values";
                     properties.createExecution = 1;
                     if (!$util.isString(message.runExecutionToken)) return "runExecutionToken: string expected";
+                  }
+                  if (message.functionalType != null && message.hasOwnProperty("functionalType")) switch (message.functionalType) {
+                    default:
+                      return "functionalType: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                      break;
                   }
                   if (message.etag != null && message.hasOwnProperty("etag")) {
                     if (!$util.isString(message.etag)) return "etag: string expected";
@@ -157752,6 +160695,26 @@ var require_protos4 = __commonJS({
                   if (object.satisfiesPzs != null) message.satisfiesPzs = Boolean(object.satisfiesPzs);
                   if (object.startExecutionToken != null) message.startExecutionToken = String(object.startExecutionToken);
                   if (object.runExecutionToken != null) message.runExecutionToken = String(object.runExecutionToken);
+                  switch (object.functionalType) {
+                    default:
+                      if (typeof object.functionalType === "number") {
+                        message.functionalType = object.functionalType;
+                        break;
+                      }
+                      break;
+                    case "FUNCTIONAL_TYPE_UNSPECIFIED":
+                    case 0:
+                      message.functionalType = 0;
+                      break;
+                    case "FUNCTIONAL_TYPE_AGENT":
+                    case 1:
+                      message.functionalType = 1;
+                      break;
+                    case "FUNCTIONAL_TYPE_MCP_SERVER":
+                    case 2:
+                      message.functionalType = 2;
+                      break;
+                  }
                   if (object.etag != null) message.etag = String(object.etag);
                   return message;
                 };
@@ -157790,6 +160753,7 @@ var require_protos4 = __commonJS({
                     object.latestCreatedExecution = null;
                     object.reconciling = false;
                     object.satisfiesPzs = false;
+                    object.functionalType = options.enums === String ? "FUNCTIONAL_TYPE_UNSPECIFIED" : 0;
                     object.etag = "";
                   }
                   if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
@@ -157841,6 +160805,7 @@ var require_protos4 = __commonJS({
                     object.runExecutionToken = message.runExecutionToken;
                     if (options.oneofs) object.createExecution = "runExecutionToken";
                   }
+                  if (message.functionalType != null && message.hasOwnProperty("functionalType")) object.functionalType = options.enums === String ? $root.google.cloud.run.v2.FunctionalType[message.functionalType] === void 0 ? message.functionalType : $root.google.cloud.run.v2.FunctionalType[message.functionalType] : message.functionalType;
                   if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
                   return object;
                 };
@@ -158490,6 +161455,7 @@ var require_protos4 = __commonJS({
                 Revision.prototype.timeout = null;
                 Revision.prototype.serviceAccount = "";
                 Revision.prototype.containers = $util.emptyArray;
+                Revision.prototype.sandboxes = null;
                 Revision.prototype.volumes = $util.emptyArray;
                 Revision.prototype.executionEnvironment = 0;
                 Revision.prototype.encryptionKey = "";
@@ -158504,8 +161470,12 @@ var require_protos4 = __commonJS({
                 Revision.prototype.sessionAffinity = false;
                 Revision.prototype.scalingStatus = null;
                 Revision.prototype.nodeSelector = null;
+                Revision.prototype.workloadIdentityConfig = null;
                 Revision.prototype.gpuZonalRedundancyDisabled = null;
                 Revision.prototype.creator = "";
+                Revision.prototype.client = "";
+                Revision.prototype.clientVersion = "";
+                Revision.prototype.ambientNetworking = null;
                 Revision.prototype.etag = "";
                 var $oneOfFields;
                 Object.defineProperty(Revision.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
@@ -158547,6 +161517,11 @@ var require_protos4 = __commonJS({
                   if (message.nodeSelector != null && Object.hasOwnProperty.call(message, "nodeSelector")) $root.google.cloud.run.v2.NodeSelector.encode(message.nodeSelector, writer.uint32(322).fork()).ldelim();
                   if (message.gpuZonalRedundancyDisabled != null && Object.hasOwnProperty.call(message, "gpuZonalRedundancyDisabled")) writer.uint32(384).bool(message.gpuZonalRedundancyDisabled);
                   if (message.creator != null && Object.hasOwnProperty.call(message, "creator")) writer.uint32(394).string(message.creator);
+                  if (message.workloadIdentityConfig != null && Object.hasOwnProperty.call(message, "workloadIdentityConfig")) $root.google.cloud.run.v2.WorkloadIdentityConfig.encode(message.workloadIdentityConfig, writer.uint32(418).fork()).ldelim();
+                  if (message.client != null && Object.hasOwnProperty.call(message, "client")) writer.uint32(426).string(message.client);
+                  if (message.clientVersion != null && Object.hasOwnProperty.call(message, "clientVersion")) writer.uint32(434).string(message.clientVersion);
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(450).fork()).ldelim();
+                  if (message.ambientNetworking != null && Object.hasOwnProperty.call(message, "ambientNetworking")) $root.google.cloud.run.v2.AmbientNetworking.encode(message.ambientNetworking, writer.uint32(474).fork()).ldelim();
                   if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(794).string(message.etag);
                   return writer;
                 };
@@ -158669,6 +161644,10 @@ var require_protos4 = __commonJS({
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
                         break;
                       }
+                      case 56: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 18: {
                         if (!(message.volumes && message.volumes.length)) message.volumes = [];
                         message.volumes.push($root.google.cloud.run.v2.Volume.decode(reader, reader.uint32(), void 0, long + 1));
@@ -158727,12 +161706,28 @@ var require_protos4 = __commonJS({
                         message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 52: {
+                        message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 48: {
                         message.gpuZonalRedundancyDisabled = reader.bool();
                         break;
                       }
                       case 49: {
                         message.creator = reader.string();
+                        break;
+                      }
+                      case 53: {
+                        message.client = reader.string();
+                        break;
+                      }
+                      case 54: {
+                        message.clientVersion = reader.string();
+                        break;
+                      }
+                      case 59: {
+                        message.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
                       case 99: {
@@ -158831,6 +161826,10 @@ var require_protos4 = __commonJS({
                       if (error2) return "containers." + error2;
                     }
                   }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
+                  }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
                     for (var i2 = 0; i2 < message.volumes.length; ++i2) {
@@ -158895,12 +161894,26 @@ var require_protos4 = __commonJS({
                     var error2 = $root.google.cloud.run.v2.NodeSelector.verify(message.nodeSelector, long + 1);
                     if (error2) return "nodeSelector." + error2;
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) {
+                    var error2 = $root.google.cloud.run.v2.WorkloadIdentityConfig.verify(message.workloadIdentityConfig, long + 1);
+                    if (error2) return "workloadIdentityConfig." + error2;
+                  }
                   if (message.gpuZonalRedundancyDisabled != null && message.hasOwnProperty("gpuZonalRedundancyDisabled")) {
                     properties._gpuZonalRedundancyDisabled = 1;
                     if (typeof message.gpuZonalRedundancyDisabled !== "boolean") return "gpuZonalRedundancyDisabled: boolean expected";
                   }
                   if (message.creator != null && message.hasOwnProperty("creator")) {
                     if (!$util.isString(message.creator)) return "creator: string expected";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) {
+                    if (!$util.isString(message.client)) return "client: string expected";
+                  }
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) {
+                    if (!$util.isString(message.clientVersion)) return "clientVersion: string expected";
+                  }
+                  if (message.ambientNetworking != null && message.hasOwnProperty("ambientNetworking")) {
+                    var error2 = $root.google.cloud.run.v2.AmbientNetworking.verify(message.ambientNetworking, long + 1);
+                    if (error2) return "ambientNetworking." + error2;
                   }
                   if (message.etag != null && message.hasOwnProperty("etag")) {
                     if (!$util.isString(message.etag)) return "etag: string expected";
@@ -159015,6 +162028,10 @@ var require_protos4 = __commonJS({
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
                   }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.Revision.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
+                  }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.Revision.volumes: array expected");
                     message.volumes = [];
@@ -159098,8 +162115,18 @@ var require_protos4 = __commonJS({
                     if (typeof object.nodeSelector !== "object") throw TypeError(".google.cloud.run.v2.Revision.nodeSelector: object expected");
                     message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.fromObject(object.nodeSelector, long + 1);
                   }
+                  if (object.workloadIdentityConfig != null) {
+                    if (typeof object.workloadIdentityConfig !== "object") throw TypeError(".google.cloud.run.v2.Revision.workloadIdentityConfig: object expected");
+                    message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.fromObject(object.workloadIdentityConfig, long + 1);
+                  }
                   if (object.gpuZonalRedundancyDisabled != null) message.gpuZonalRedundancyDisabled = Boolean(object.gpuZonalRedundancyDisabled);
                   if (object.creator != null) message.creator = String(object.creator);
+                  if (object.client != null) message.client = String(object.client);
+                  if (object.clientVersion != null) message.clientVersion = String(object.clientVersion);
+                  if (object.ambientNetworking != null) {
+                    if (typeof object.ambientNetworking !== "object") throw TypeError(".google.cloud.run.v2.Revision.ambientNetworking: object expected");
+                    message.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.fromObject(object.ambientNetworking, long + 1);
+                  }
                   if (object.etag != null) message.etag = String(object.etag);
                   return message;
                 };
@@ -159149,6 +162176,11 @@ var require_protos4 = __commonJS({
                     object.scalingStatus = null;
                     object.nodeSelector = null;
                     object.creator = "";
+                    object.workloadIdentityConfig = null;
+                    object.client = "";
+                    object.clientVersion = "";
+                    object.sandboxes = null;
+                    object.ambientNetworking = null;
                     object.etag = "";
                   }
                   if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
@@ -159211,6 +162243,11 @@ var require_protos4 = __commonJS({
                     if (options.oneofs) object._gpuZonalRedundancyDisabled = "gpuZonalRedundancyDisabled";
                   }
                   if (message.creator != null && message.hasOwnProperty("creator")) object.creator = message.creator;
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) object.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.toObject(message.workloadIdentityConfig, options);
+                  if (message.client != null && message.hasOwnProperty("client")) object.client = message.client;
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) object.clientVersion = message.clientVersion;
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
+                  if (message.ambientNetworking != null && message.hasOwnProperty("ambientNetworking")) object.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.toObject(message.ambientNetworking, options);
                   if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
                   return object;
                 };
@@ -159320,6 +162357,7 @@ var require_protos4 = __commonJS({
                 RevisionTemplate.prototype.timeout = null;
                 RevisionTemplate.prototype.serviceAccount = "";
                 RevisionTemplate.prototype.containers = $util.emptyArray;
+                RevisionTemplate.prototype.sandboxes = null;
                 RevisionTemplate.prototype.volumes = $util.emptyArray;
                 RevisionTemplate.prototype.executionEnvironment = 0;
                 RevisionTemplate.prototype.encryptionKey = "";
@@ -159330,7 +162368,11 @@ var require_protos4 = __commonJS({
                 RevisionTemplate.prototype.sessionAffinity = false;
                 RevisionTemplate.prototype.healthCheckDisabled = false;
                 RevisionTemplate.prototype.nodeSelector = null;
+                RevisionTemplate.prototype.workloadIdentityConfig = null;
                 RevisionTemplate.prototype.gpuZonalRedundancyDisabled = null;
+                RevisionTemplate.prototype.client = "";
+                RevisionTemplate.prototype.clientVersion = "";
+                RevisionTemplate.prototype.ambientNetworking = null;
                 var $oneOfFields;
                 Object.defineProperty(RevisionTemplate.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
                 RevisionTemplate.create = function create(properties) {
@@ -159357,6 +162399,11 @@ var require_protos4 = __commonJS({
                   if (message.healthCheckDisabled != null && Object.hasOwnProperty.call(message, "healthCheckDisabled")) writer.uint32(160).bool(message.healthCheckDisabled);
                   if (message.nodeSelector != null && Object.hasOwnProperty.call(message, "nodeSelector")) $root.google.cloud.run.v2.NodeSelector.encode(message.nodeSelector, writer.uint32(170).fork()).ldelim();
                   if (message.gpuZonalRedundancyDisabled != null && Object.hasOwnProperty.call(message, "gpuZonalRedundancyDisabled")) writer.uint32(192).bool(message.gpuZonalRedundancyDisabled);
+                  if (message.workloadIdentityConfig != null && Object.hasOwnProperty.call(message, "workloadIdentityConfig")) $root.google.cloud.run.v2.WorkloadIdentityConfig.encode(message.workloadIdentityConfig, writer.uint32(218).fork()).ldelim();
+                  if (message.client != null && Object.hasOwnProperty.call(message, "client")) writer.uint32(226).string(message.client);
+                  if (message.clientVersion != null && Object.hasOwnProperty.call(message, "clientVersion")) writer.uint32(234).string(message.clientVersion);
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(250).fork()).ldelim();
+                  if (message.ambientNetworking != null && Object.hasOwnProperty.call(message, "ambientNetworking")) $root.google.cloud.run.v2.AmbientNetworking.encode(message.ambientNetworking, writer.uint32(266).fork()).ldelim();
                   return writer;
                 };
                 RevisionTemplate.encodeDelimited = function encodeDelimited(message, writer) {
@@ -159442,6 +162489,10 @@ var require_protos4 = __commonJS({
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
                         break;
                       }
+                      case 31: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 11: {
                         if (!(message.volumes && message.volumes.length)) message.volumes = [];
                         message.volumes.push($root.google.cloud.run.v2.Volume.decode(reader, reader.uint32(), void 0, long + 1));
@@ -159483,8 +162534,24 @@ var require_protos4 = __commonJS({
                         message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 27: {
+                        message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 24: {
                         message.gpuZonalRedundancyDisabled = reader.bool();
+                        break;
+                      }
+                      case 28: {
+                        message.client = reader.string();
+                        break;
+                      }
+                      case 29: {
+                        message.clientVersion = reader.string();
+                        break;
+                      }
+                      case 33: {
+                        message.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
                       default:
@@ -159538,6 +162605,10 @@ var require_protos4 = __commonJS({
                       if (error2) return "containers." + error2;
                     }
                   }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
+                  }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
                     for (var i2 = 0; i2 < message.volumes.length; ++i2) {
@@ -159585,9 +162656,23 @@ var require_protos4 = __commonJS({
                     var error2 = $root.google.cloud.run.v2.NodeSelector.verify(message.nodeSelector, long + 1);
                     if (error2) return "nodeSelector." + error2;
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) {
+                    var error2 = $root.google.cloud.run.v2.WorkloadIdentityConfig.verify(message.workloadIdentityConfig, long + 1);
+                    if (error2) return "workloadIdentityConfig." + error2;
+                  }
                   if (message.gpuZonalRedundancyDisabled != null && message.hasOwnProperty("gpuZonalRedundancyDisabled")) {
                     properties._gpuZonalRedundancyDisabled = 1;
                     if (typeof message.gpuZonalRedundancyDisabled !== "boolean") return "gpuZonalRedundancyDisabled: boolean expected";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) {
+                    if (!$util.isString(message.client)) return "client: string expected";
+                  }
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) {
+                    if (!$util.isString(message.clientVersion)) return "clientVersion: string expected";
+                  }
+                  if (message.ambientNetworking != null && message.hasOwnProperty("ambientNetworking")) {
+                    var error2 = $root.google.cloud.run.v2.AmbientNetworking.verify(message.ambientNetworking, long + 1);
+                    if (error2) return "ambientNetworking." + error2;
                   }
                   return null;
                 };
@@ -159633,6 +162718,10 @@ var require_protos4 = __commonJS({
                       if (typeof object.containers[i2] !== "object") throw TypeError(".google.cloud.run.v2.RevisionTemplate.containers: object expected");
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
+                  }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.RevisionTemplate.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
                   }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.RevisionTemplate.volumes: array expected");
@@ -159698,7 +162787,17 @@ var require_protos4 = __commonJS({
                     if (typeof object.nodeSelector !== "object") throw TypeError(".google.cloud.run.v2.RevisionTemplate.nodeSelector: object expected");
                     message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.fromObject(object.nodeSelector, long + 1);
                   }
+                  if (object.workloadIdentityConfig != null) {
+                    if (typeof object.workloadIdentityConfig !== "object") throw TypeError(".google.cloud.run.v2.RevisionTemplate.workloadIdentityConfig: object expected");
+                    message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.fromObject(object.workloadIdentityConfig, long + 1);
+                  }
                   if (object.gpuZonalRedundancyDisabled != null) message.gpuZonalRedundancyDisabled = Boolean(object.gpuZonalRedundancyDisabled);
+                  if (object.client != null) message.client = String(object.client);
+                  if (object.clientVersion != null) message.clientVersion = String(object.clientVersion);
+                  if (object.ambientNetworking != null) {
+                    if (typeof object.ambientNetworking !== "object") throw TypeError(".google.cloud.run.v2.RevisionTemplate.ambientNetworking: object expected");
+                    message.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.fromObject(object.ambientNetworking, long + 1);
+                  }
                   return message;
                 };
                 RevisionTemplate.toObject = function toObject(message, options) {
@@ -159727,6 +162826,11 @@ var require_protos4 = __commonJS({
                     object.sessionAffinity = false;
                     object.healthCheckDisabled = false;
                     object.nodeSelector = null;
+                    object.workloadIdentityConfig = null;
+                    object.client = "";
+                    object.clientVersion = "";
+                    object.sandboxes = null;
+                    object.ambientNetworking = null;
                   }
                   if (message.revision != null && message.hasOwnProperty("revision")) object.revision = message.revision;
                   var keys2;
@@ -159769,6 +162873,11 @@ var require_protos4 = __commonJS({
                     object.gpuZonalRedundancyDisabled = message.gpuZonalRedundancyDisabled;
                     if (options.oneofs) object._gpuZonalRedundancyDisabled = "gpuZonalRedundancyDisabled";
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) object.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.toObject(message.workloadIdentityConfig, options);
+                  if (message.client != null && message.hasOwnProperty("client")) object.client = message.client;
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) object.clientVersion = message.clientVersion;
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
+                  if (message.ambientNetworking != null && message.hasOwnProperty("ambientNetworking")) object.ambientNetworking = $root.google.cloud.run.v2.AmbientNetworking.toObject(message.ambientNetworking, options);
                   return object;
                 };
                 RevisionTemplate.prototype.toJSON = function toJSON() {
@@ -159945,6 +163054,7 @@ var require_protos4 = __commonJS({
                 UpdateServiceRequest.prototype.service = null;
                 UpdateServiceRequest.prototype.validateOnly = false;
                 UpdateServiceRequest.prototype.allowMissing = false;
+                UpdateServiceRequest.prototype.forceNewRevision = false;
                 UpdateServiceRequest.create = function create(properties) {
                   return new UpdateServiceRequest(properties);
                 };
@@ -159954,6 +163064,7 @@ var require_protos4 = __commonJS({
                   if (message.updateMask != null && Object.hasOwnProperty.call(message, "updateMask")) $root.google.protobuf.FieldMask.encode(message.updateMask, writer.uint32(18).fork()).ldelim();
                   if (message.validateOnly != null && Object.hasOwnProperty.call(message, "validateOnly")) writer.uint32(24).bool(message.validateOnly);
                   if (message.allowMissing != null && Object.hasOwnProperty.call(message, "allowMissing")) writer.uint32(32).bool(message.allowMissing);
+                  if (message.forceNewRevision != null && Object.hasOwnProperty.call(message, "forceNewRevision")) writer.uint32(40).bool(message.forceNewRevision);
                   return writer;
                 };
                 UpdateServiceRequest.encodeDelimited = function encodeDelimited(message, writer) {
@@ -159982,6 +163093,10 @@ var require_protos4 = __commonJS({
                       }
                       case 4: {
                         message.allowMissing = reader.bool();
+                        break;
+                      }
+                      case 5: {
+                        message.forceNewRevision = reader.bool();
                         break;
                       }
                       default:
@@ -160013,6 +163128,9 @@ var require_protos4 = __commonJS({
                   if (message.allowMissing != null && message.hasOwnProperty("allowMissing")) {
                     if (typeof message.allowMissing !== "boolean") return "allowMissing: boolean expected";
                   }
+                  if (message.forceNewRevision != null && message.hasOwnProperty("forceNewRevision")) {
+                    if (typeof message.forceNewRevision !== "boolean") return "forceNewRevision: boolean expected";
+                  }
                   return null;
                 };
                 UpdateServiceRequest.fromObject = function fromObject(object, long) {
@@ -160030,6 +163148,7 @@ var require_protos4 = __commonJS({
                   }
                   if (object.validateOnly != null) message.validateOnly = Boolean(object.validateOnly);
                   if (object.allowMissing != null) message.allowMissing = Boolean(object.allowMissing);
+                  if (object.forceNewRevision != null) message.forceNewRevision = Boolean(object.forceNewRevision);
                   return message;
                 };
                 UpdateServiceRequest.toObject = function toObject(message, options) {
@@ -160040,11 +163159,13 @@ var require_protos4 = __commonJS({
                     object.updateMask = null;
                     object.validateOnly = false;
                     object.allowMissing = false;
+                    object.forceNewRevision = false;
                   }
                   if (message.service != null && message.hasOwnProperty("service")) object.service = $root.google.cloud.run.v2.Service.toObject(message.service, options);
                   if (message.updateMask != null && message.hasOwnProperty("updateMask")) object.updateMask = $root.google.protobuf.FieldMask.toObject(message.updateMask, options);
                   if (message.validateOnly != null && message.hasOwnProperty("validateOnly")) object.validateOnly = message.validateOnly;
                   if (message.allowMissing != null && message.hasOwnProperty("allowMissing")) object.allowMissing = message.allowMissing;
+                  if (message.forceNewRevision != null && message.hasOwnProperty("forceNewRevision")) object.forceNewRevision = message.forceNewRevision;
                   return object;
                 };
                 UpdateServiceRequest.prototype.toJSON = function toJSON() {
@@ -160519,6 +163640,7 @@ var require_protos4 = __commonJS({
                 Service.prototype.defaultUriDisabled = false;
                 Service.prototype.urls = $util.emptyArray;
                 Service.prototype.iapEnabled = false;
+                Service.prototype.sshEnabled = null;
                 Service.prototype.multiRegionSettings = null;
                 Service.prototype.customAudiences = $util.emptyArray;
                 Service.prototype.observedGeneration = $util.Long ? $util.Long.fromBits(0, 0, false) : 0;
@@ -160531,8 +163653,11 @@ var require_protos4 = __commonJS({
                 Service.prototype.satisfiesPzs = false;
                 Service.prototype.threatDetectionEnabled = false;
                 Service.prototype.buildConfig = null;
+                Service.prototype.functionalType = 0;
                 Service.prototype.reconciling = false;
                 Service.prototype.etag = "";
+                var $oneOfFields;
+                Object.defineProperty(Service.prototype, "_sshEnabled", { get: $util.oneOfGetter($oneOfFields = ["sshEnabled"]), set: $util.oneOfSetter($oneOfFields) });
                 Service.create = function create(properties) {
                   return new Service(properties);
                 };
@@ -160563,6 +163688,7 @@ var require_protos4 = __commonJS({
                   if (message.urls != null && message.urls.length) for (var i2 = 0; i2 < message.urls.length; ++i2) writer.uint32(194).string(message.urls[i2]);
                   if (message.iapEnabled != null && Object.hasOwnProperty.call(message, "iapEnabled")) writer.uint32(200).bool(message.iapEnabled);
                   if (message.multiRegionSettings != null && Object.hasOwnProperty.call(message, "multiRegionSettings")) $root.google.cloud.run.v2.Service.MultiRegionSettings.encode(message.multiRegionSettings, writer.uint32(210).fork()).ldelim();
+                  if (message.sshEnabled != null && Object.hasOwnProperty.call(message, "sshEnabled")) writer.uint32(232).bool(message.sshEnabled);
                   if (message.observedGeneration != null && Object.hasOwnProperty.call(message, "observedGeneration")) writer.uint32(240).int64(message.observedGeneration);
                   if (message.terminalCondition != null && Object.hasOwnProperty.call(message, "terminalCondition")) $root.google.cloud.run.v2.Condition.encode(message.terminalCondition, writer.uint32(250).fork()).ldelim();
                   if (message.conditions != null && message.conditions.length) for (var i2 = 0; i2 < message.conditions.length; ++i2) $root.google.cloud.run.v2.Condition.encode(message.conditions[i2], writer.uint32(258).fork()).ldelim();
@@ -160574,6 +163700,7 @@ var require_protos4 = __commonJS({
                   if (message.satisfiesPzs != null && Object.hasOwnProperty.call(message, "satisfiesPzs")) writer.uint32(304).bool(message.satisfiesPzs);
                   if (message.threatDetectionEnabled != null && Object.hasOwnProperty.call(message, "threatDetectionEnabled")) writer.uint32(320).bool(message.threatDetectionEnabled);
                   if (message.buildConfig != null && Object.hasOwnProperty.call(message, "buildConfig")) $root.google.cloud.run.v2.BuildConfig.encode(message.buildConfig, writer.uint32(330).fork()).ldelim();
+                  if (message.functionalType != null && Object.hasOwnProperty.call(message, "functionalType")) writer.uint32(336).int32(message.functionalType);
                   if (message.reconciling != null && Object.hasOwnProperty.call(message, "reconciling")) writer.uint32(784).bool(message.reconciling);
                   if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(794).string(message.etag);
                   return writer;
@@ -160726,6 +163853,10 @@ var require_protos4 = __commonJS({
                         message.iapEnabled = reader.bool();
                         break;
                       }
+                      case 29: {
+                        message.sshEnabled = reader.bool();
+                        break;
+                      }
                       case 26: {
                         message.multiRegionSettings = $root.google.cloud.run.v2.Service.MultiRegionSettings.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
@@ -160777,6 +163908,10 @@ var require_protos4 = __commonJS({
                         message.buildConfig = $root.google.cloud.run.v2.BuildConfig.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 42: {
+                        message.functionalType = reader.int32();
+                        break;
+                      }
                       case 98: {
                         message.reconciling = reader.bool();
                         break;
@@ -160800,6 +163935,7 @@ var require_protos4 = __commonJS({
                   if (typeof message !== "object" || message === null) return "object expected";
                   if (long === void 0) long = 0;
                   if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
                   if (message.name != null && message.hasOwnProperty("name")) {
                     if (!$util.isString(message.name)) return "name: string expected";
                   }
@@ -160905,6 +164041,10 @@ var require_protos4 = __commonJS({
                   if (message.iapEnabled != null && message.hasOwnProperty("iapEnabled")) {
                     if (typeof message.iapEnabled !== "boolean") return "iapEnabled: boolean expected";
                   }
+                  if (message.sshEnabled != null && message.hasOwnProperty("sshEnabled")) {
+                    properties._sshEnabled = 1;
+                    if (typeof message.sshEnabled !== "boolean") return "sshEnabled: boolean expected";
+                  }
                   if (message.multiRegionSettings != null && message.hasOwnProperty("multiRegionSettings")) {
                     var error2 = $root.google.cloud.run.v2.Service.MultiRegionSettings.verify(message.multiRegionSettings, long + 1);
                     if (error2) return "multiRegionSettings." + error2;
@@ -160952,6 +164092,14 @@ var require_protos4 = __commonJS({
                   if (message.buildConfig != null && message.hasOwnProperty("buildConfig")) {
                     var error2 = $root.google.cloud.run.v2.BuildConfig.verify(message.buildConfig, long + 1);
                     if (error2) return "buildConfig." + error2;
+                  }
+                  if (message.functionalType != null && message.hasOwnProperty("functionalType")) switch (message.functionalType) {
+                    default:
+                      return "functionalType: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                      break;
                   }
                   if (message.reconciling != null && message.hasOwnProperty("reconciling")) {
                     if (typeof message.reconciling !== "boolean") return "reconciling: boolean expected";
@@ -161107,6 +164255,7 @@ var require_protos4 = __commonJS({
                     for (var i2 = 0; i2 < object.urls.length; ++i2) message.urls[i2] = String(object.urls[i2]);
                   }
                   if (object.iapEnabled != null) message.iapEnabled = Boolean(object.iapEnabled);
+                  if (object.sshEnabled != null) message.sshEnabled = Boolean(object.sshEnabled);
                   if (object.multiRegionSettings != null) {
                     if (typeof object.multiRegionSettings !== "object") throw TypeError(".google.cloud.run.v2.Service.multiRegionSettings: object expected");
                     message.multiRegionSettings = $root.google.cloud.run.v2.Service.MultiRegionSettings.fromObject(object.multiRegionSettings, long + 1);
@@ -161150,6 +164299,26 @@ var require_protos4 = __commonJS({
                   if (object.buildConfig != null) {
                     if (typeof object.buildConfig !== "object") throw TypeError(".google.cloud.run.v2.Service.buildConfig: object expected");
                     message.buildConfig = $root.google.cloud.run.v2.BuildConfig.fromObject(object.buildConfig, long + 1);
+                  }
+                  switch (object.functionalType) {
+                    default:
+                      if (typeof object.functionalType === "number") {
+                        message.functionalType = object.functionalType;
+                        break;
+                      }
+                      break;
+                    case "FUNCTIONAL_TYPE_UNSPECIFIED":
+                    case 0:
+                      message.functionalType = 0;
+                      break;
+                    case "FUNCTIONAL_TYPE_AGENT":
+                    case 1:
+                      message.functionalType = 1;
+                      break;
+                    case "FUNCTIONAL_TYPE_MCP_SERVER":
+                    case 2:
+                      message.functionalType = 2;
+                      break;
                   }
                   if (object.reconciling != null) message.reconciling = Boolean(object.reconciling);
                   if (object.etag != null) message.etag = String(object.etag);
@@ -161205,6 +164374,7 @@ var require_protos4 = __commonJS({
                     object.satisfiesPzs = false;
                     object.threatDetectionEnabled = false;
                     object.buildConfig = null;
+                    object.functionalType = options.enums === String ? "FUNCTIONAL_TYPE_UNSPECIFIED" : 0;
                     object.reconciling = false;
                     object.etag = "";
                   }
@@ -161253,6 +164423,10 @@ var require_protos4 = __commonJS({
                   }
                   if (message.iapEnabled != null && message.hasOwnProperty("iapEnabled")) object.iapEnabled = message.iapEnabled;
                   if (message.multiRegionSettings != null && message.hasOwnProperty("multiRegionSettings")) object.multiRegionSettings = $root.google.cloud.run.v2.Service.MultiRegionSettings.toObject(message.multiRegionSettings, options);
+                  if (message.sshEnabled != null && message.hasOwnProperty("sshEnabled")) {
+                    object.sshEnabled = message.sshEnabled;
+                    if (options.oneofs) object._sshEnabled = "sshEnabled";
+                  }
                   if (message.observedGeneration != null && message.hasOwnProperty("observedGeneration")) if (typeof message.observedGeneration === "number") object.observedGeneration = options.longs === String ? String(message.observedGeneration) : message.observedGeneration;
                   else object.observedGeneration = options.longs === String ? $util.Long.prototype.toString.call(message.observedGeneration) : options.longs === Number ? new $util.LongBits(message.observedGeneration.low >>> 0, message.observedGeneration.high >>> 0).toNumber() : message.observedGeneration;
                   if (message.terminalCondition != null && message.hasOwnProperty("terminalCondition")) object.terminalCondition = $root.google.cloud.run.v2.Condition.toObject(message.terminalCondition, options);
@@ -161274,6 +164448,7 @@ var require_protos4 = __commonJS({
                   if (message.satisfiesPzs != null && message.hasOwnProperty("satisfiesPzs")) object.satisfiesPzs = message.satisfiesPzs;
                   if (message.threatDetectionEnabled != null && message.hasOwnProperty("threatDetectionEnabled")) object.threatDetectionEnabled = message.threatDetectionEnabled;
                   if (message.buildConfig != null && message.hasOwnProperty("buildConfig")) object.buildConfig = $root.google.cloud.run.v2.BuildConfig.toObject(message.buildConfig, options);
+                  if (message.functionalType != null && message.hasOwnProperty("functionalType")) object.functionalType = options.enums === String ? $root.google.cloud.run.v2.FunctionalType[message.functionalType] === void 0 ? message.functionalType : $root.google.cloud.run.v2.FunctionalType[message.functionalType] : message.functionalType;
                   if (message.reconciling != null && message.hasOwnProperty("reconciling")) object.reconciling = message.reconciling;
                   if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
                   return object;
@@ -161685,6 +164860,195 @@ var require_protos4 = __commonJS({
                 values[valuesById[2] = "TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION"] = 2;
                 return values;
               })();
+              v22.SourceUpload = (function() {
+                function SourceUpload(rpcImpl, requestDelimited, responseDelimited) {
+                  $protobuf.rpc.Service.call(this, rpcImpl, requestDelimited, responseDelimited);
+                }
+                (SourceUpload.prototype = Object.create($protobuf.rpc.Service.prototype)).constructor = SourceUpload;
+                SourceUpload.create = function create(rpcImpl, requestDelimited, responseDelimited) {
+                  return new this(rpcImpl, requestDelimited, responseDelimited);
+                };
+                Object.defineProperty(SourceUpload.prototype.uploadSource = function uploadSource(request, callback) {
+                  return this.rpcCall(uploadSource, $root.google.cloud.run.v2.UploadSourceRequest, $root.google.cloud.run.v2.UploadSourceResponse, request, callback);
+                }, "name", { value: "UploadSource" });
+                return SourceUpload;
+              })();
+              v22.UploadSourceRequest = (function() {
+                function UploadSourceRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                UploadSourceRequest.prototype.parent = "";
+                UploadSourceRequest.prototype.service = null;
+                var $oneOfFields;
+                Object.defineProperty(UploadSourceRequest.prototype, "target", { get: $util.oneOfGetter($oneOfFields = ["service"]), set: $util.oneOfSetter($oneOfFields) });
+                UploadSourceRequest.create = function create(properties) {
+                  return new UploadSourceRequest(properties);
+                };
+                UploadSourceRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.parent != null && Object.hasOwnProperty.call(message, "parent")) writer.uint32(10).string(message.parent);
+                  if (message.service != null && Object.hasOwnProperty.call(message, "service")) writer.uint32(18).string(message.service);
+                  return writer;
+                };
+                UploadSourceRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                UploadSourceRequest.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.UploadSourceRequest();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.parent = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.service = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                UploadSourceRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                UploadSourceRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  var properties = {};
+                  if (message.parent != null && message.hasOwnProperty("parent")) {
+                    if (!$util.isString(message.parent)) return "parent: string expected";
+                  }
+                  if (message.service != null && message.hasOwnProperty("service")) {
+                    properties.target = 1;
+                    if (!$util.isString(message.service)) return "service: string expected";
+                  }
+                  return null;
+                };
+                UploadSourceRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.UploadSourceRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.UploadSourceRequest();
+                  if (object.parent != null) message.parent = String(object.parent);
+                  if (object.service != null) message.service = String(object.service);
+                  return message;
+                };
+                UploadSourceRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) object.parent = "";
+                  if (message.parent != null && message.hasOwnProperty("parent")) object.parent = message.parent;
+                  if (message.service != null && message.hasOwnProperty("service")) {
+                    object.service = message.service;
+                    if (options.oneofs) object.target = "service";
+                  }
+                  return object;
+                };
+                UploadSourceRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                UploadSourceRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.UploadSourceRequest";
+                };
+                return UploadSourceRequest;
+              })();
+              v22.UploadSourceResponse = (function() {
+                function UploadSourceResponse(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i2 = 0; i2 < keys.length; ++i2) if (properties[keys[i2]] != null && keys[i2] !== "__proto__") this[keys[i2]] = properties[keys[i2]];
+                  }
+                }
+                UploadSourceResponse.prototype.cloudStorageSource = null;
+                UploadSourceResponse.create = function create(properties) {
+                  return new UploadSourceResponse(properties);
+                };
+                UploadSourceResponse.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.cloudStorageSource != null && Object.hasOwnProperty.call(message, "cloudStorageSource")) $root.google.cloud.run.v2.SourceCode.CloudStorageSource.encode(message.cloudStorageSource, writer.uint32(26).fork()).ldelim();
+                  return writer;
+                };
+                UploadSourceResponse.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                UploadSourceResponse.decode = function decode(reader, length, error2, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.run.v2.UploadSourceResponse();
+                  while (reader.pos < end) {
+                    var tag = reader.uint32();
+                    if (tag === error2) break;
+                    switch (tag >>> 3) {
+                      case 3: {
+                        message.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                UploadSourceResponse.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                UploadSourceResponse.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.cloudStorageSource != null && message.hasOwnProperty("cloudStorageSource")) {
+                    var error2 = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.verify(message.cloudStorageSource, long + 1);
+                    if (error2) return "cloudStorageSource." + error2;
+                  }
+                  return null;
+                };
+                UploadSourceResponse.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.run.v2.UploadSourceResponse) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.run.v2.UploadSourceResponse();
+                  if (object.cloudStorageSource != null) {
+                    if (typeof object.cloudStorageSource !== "object") throw TypeError(".google.cloud.run.v2.UploadSourceResponse.cloudStorageSource: object expected");
+                    message.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.fromObject(object.cloudStorageSource, long + 1);
+                  }
+                  return message;
+                };
+                UploadSourceResponse.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) object.cloudStorageSource = null;
+                  if (message.cloudStorageSource != null && message.hasOwnProperty("cloudStorageSource")) object.cloudStorageSource = $root.google.cloud.run.v2.SourceCode.CloudStorageSource.toObject(message.cloudStorageSource, options);
+                  return object;
+                };
+                UploadSourceResponse.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                UploadSourceResponse.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.run.v2.UploadSourceResponse";
+                };
+                return UploadSourceResponse;
+              })();
               v22.Tasks = (function() {
                 function Tasks(rpcImpl, requestDelimited, responseDelimited) {
                   $protobuf.rpc.Service.call(this, rpcImpl, requestDelimited, responseDelimited);
@@ -162024,6 +165388,7 @@ var require_protos4 = __commonJS({
                 Task.prototype.job = "";
                 Task.prototype.execution = "";
                 Task.prototype.containers = $util.emptyArray;
+                Task.prototype.sandboxes = null;
                 Task.prototype.volumes = $util.emptyArray;
                 Task.prototype.maxRetries = 0;
                 Task.prototype.timeout = null;
@@ -162041,6 +165406,7 @@ var require_protos4 = __commonJS({
                 Task.prototype.satisfiesPzs = false;
                 Task.prototype.nodeSelector = null;
                 Task.prototype.gpuZonalRedundancyDisabled = null;
+                Task.prototype.workloadIdentityConfig = null;
                 Task.prototype.etag = "";
                 var $oneOfFields;
                 Object.defineProperty(Task.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
@@ -162081,6 +165447,8 @@ var require_protos4 = __commonJS({
                   if (message.scheduledTime != null && Object.hasOwnProperty.call(message, "scheduledTime")) $root.google.protobuf.Timestamp.encode(message.scheduledTime, writer.uint32(274).fork()).ldelim();
                   if (message.nodeSelector != null && Object.hasOwnProperty.call(message, "nodeSelector")) $root.google.cloud.run.v2.NodeSelector.encode(message.nodeSelector, writer.uint32(290).fork()).ldelim();
                   if (message.gpuZonalRedundancyDisabled != null && Object.hasOwnProperty.call(message, "gpuZonalRedundancyDisabled")) writer.uint32(296).bool(message.gpuZonalRedundancyDisabled);
+                  if (message.workloadIdentityConfig != null && Object.hasOwnProperty.call(message, "workloadIdentityConfig")) $root.google.cloud.run.v2.WorkloadIdentityConfig.encode(message.workloadIdentityConfig, writer.uint32(306).fork()).ldelim();
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(322).fork()).ldelim();
                   if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(794).string(message.etag);
                   return writer;
                 };
@@ -162195,6 +165563,10 @@ var require_protos4 = __commonJS({
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
                         break;
                       }
+                      case 40: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 15: {
                         if (!(message.volumes && message.volumes.length)) message.volumes = [];
                         message.volumes.push($root.google.cloud.run.v2.Volume.decode(reader, reader.uint32(), void 0, long + 1));
@@ -162263,6 +165635,10 @@ var require_protos4 = __commonJS({
                       }
                       case 37: {
                         message.gpuZonalRedundancyDisabled = reader.bool();
+                        break;
+                      }
+                      case 38: {
+                        message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
                       case 99: {
@@ -162345,6 +165721,10 @@ var require_protos4 = __commonJS({
                       if (error2) return "containers." + error2;
                     }
                   }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
+                  }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
                     for (var i2 = 0; i2 < message.volumes.length; ++i2) {
@@ -162413,6 +165793,10 @@ var require_protos4 = __commonJS({
                   if (message.gpuZonalRedundancyDisabled != null && message.hasOwnProperty("gpuZonalRedundancyDisabled")) {
                     properties._gpuZonalRedundancyDisabled = 1;
                     if (typeof message.gpuZonalRedundancyDisabled !== "boolean") return "gpuZonalRedundancyDisabled: boolean expected";
+                  }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) {
+                    var error2 = $root.google.cloud.run.v2.WorkloadIdentityConfig.verify(message.workloadIdentityConfig, long + 1);
+                    if (error2) return "workloadIdentityConfig." + error2;
                   }
                   if (message.etag != null && message.hasOwnProperty("etag")) {
                     if (!$util.isString(message.etag)) return "etag: string expected";
@@ -162486,6 +165870,10 @@ var require_protos4 = __commonJS({
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
                   }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.Task.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
+                  }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.Task.volumes: array expected");
                     message.volumes = [];
@@ -162553,6 +165941,10 @@ var require_protos4 = __commonJS({
                     message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.fromObject(object.nodeSelector, long + 1);
                   }
                   if (object.gpuZonalRedundancyDisabled != null) message.gpuZonalRedundancyDisabled = Boolean(object.gpuZonalRedundancyDisabled);
+                  if (object.workloadIdentityConfig != null) {
+                    if (typeof object.workloadIdentityConfig !== "object") throw TypeError(".google.cloud.run.v2.Task.workloadIdentityConfig: object expected");
+                    message.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.fromObject(object.workloadIdentityConfig, long + 1);
+                  }
                   if (object.etag != null) message.etag = String(object.etag);
                   return message;
                 };
@@ -162601,6 +165993,8 @@ var require_protos4 = __commonJS({
                     object.satisfiesPzs = false;
                     object.scheduledTime = null;
                     object.nodeSelector = null;
+                    object.workloadIdentityConfig = null;
+                    object.sandboxes = null;
                     object.etag = "";
                   }
                   if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
@@ -162662,6 +166056,8 @@ var require_protos4 = __commonJS({
                     object.gpuZonalRedundancyDisabled = message.gpuZonalRedundancyDisabled;
                     if (options.oneofs) object._gpuZonalRedundancyDisabled = "gpuZonalRedundancyDisabled";
                   }
+                  if (message.workloadIdentityConfig != null && message.hasOwnProperty("workloadIdentityConfig")) object.workloadIdentityConfig = $root.google.cloud.run.v2.WorkloadIdentityConfig.toObject(message.workloadIdentityConfig, options);
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
                   if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
                   return object;
                 };
@@ -164146,6 +167542,7 @@ var require_protos4 = __commonJS({
                 WorkerPoolRevisionTemplate.prototype.vpcAccess = null;
                 WorkerPoolRevisionTemplate.prototype.serviceAccount = "";
                 WorkerPoolRevisionTemplate.prototype.containers = $util.emptyArray;
+                WorkerPoolRevisionTemplate.prototype.sandboxes = null;
                 WorkerPoolRevisionTemplate.prototype.volumes = $util.emptyArray;
                 WorkerPoolRevisionTemplate.prototype.encryptionKey = "";
                 WorkerPoolRevisionTemplate.prototype.serviceMesh = null;
@@ -164153,6 +167550,8 @@ var require_protos4 = __commonJS({
                 WorkerPoolRevisionTemplate.prototype.encryptionKeyShutdownDuration = null;
                 WorkerPoolRevisionTemplate.prototype.nodeSelector = null;
                 WorkerPoolRevisionTemplate.prototype.gpuZonalRedundancyDisabled = null;
+                WorkerPoolRevisionTemplate.prototype.client = "";
+                WorkerPoolRevisionTemplate.prototype.clientVersion = "";
                 var $oneOfFields;
                 Object.defineProperty(WorkerPoolRevisionTemplate.prototype, "_gpuZonalRedundancyDisabled", { get: $util.oneOfGetter($oneOfFields = ["gpuZonalRedundancyDisabled"]), set: $util.oneOfSetter($oneOfFields) });
                 WorkerPoolRevisionTemplate.create = function create(properties) {
@@ -164173,6 +167572,9 @@ var require_protos4 = __commonJS({
                   if (message.encryptionKeyShutdownDuration != null && Object.hasOwnProperty.call(message, "encryptionKeyShutdownDuration")) $root.google.protobuf.Duration.encode(message.encryptionKeyShutdownDuration, writer.uint32(90).fork()).ldelim();
                   if (message.nodeSelector != null && Object.hasOwnProperty.call(message, "nodeSelector")) $root.google.cloud.run.v2.NodeSelector.encode(message.nodeSelector, writer.uint32(106).fork()).ldelim();
                   if (message.gpuZonalRedundancyDisabled != null && Object.hasOwnProperty.call(message, "gpuZonalRedundancyDisabled")) writer.uint32(128).bool(message.gpuZonalRedundancyDisabled);
+                  if (message.client != null && Object.hasOwnProperty.call(message, "client")) writer.uint32(138).string(message.client);
+                  if (message.clientVersion != null && Object.hasOwnProperty.call(message, "clientVersion")) writer.uint32(146).string(message.clientVersion);
+                  if (message.sandboxes != null && Object.hasOwnProperty.call(message, "sandboxes")) $root.google.cloud.run.v2.SandboxConfiguration.encode(message.sandboxes, writer.uint32(154).fork()).ldelim();
                   return writer;
                 };
                 WorkerPoolRevisionTemplate.encodeDelimited = function encodeDelimited(message, writer) {
@@ -164250,6 +167652,10 @@ var require_protos4 = __commonJS({
                         message.containers.push($root.google.cloud.run.v2.Container.decode(reader, reader.uint32(), void 0, long + 1));
                         break;
                       }
+                      case 19: {
+                        message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
                       case 7: {
                         if (!(message.volumes && message.volumes.length)) message.volumes = [];
                         message.volumes.push($root.google.cloud.run.v2.Volume.decode(reader, reader.uint32(), void 0, long + 1));
@@ -164277,6 +167683,14 @@ var require_protos4 = __commonJS({
                       }
                       case 16: {
                         message.gpuZonalRedundancyDisabled = reader.bool();
+                        break;
+                      }
+                      case 17: {
+                        message.client = reader.string();
+                        break;
+                      }
+                      case 18: {
+                        message.clientVersion = reader.string();
                         break;
                       }
                       default:
@@ -164322,6 +167736,10 @@ var require_protos4 = __commonJS({
                       if (error2) return "containers." + error2;
                     }
                   }
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) {
+                    var error2 = $root.google.cloud.run.v2.SandboxConfiguration.verify(message.sandboxes, long + 1);
+                    if (error2) return "sandboxes." + error2;
+                  }
                   if (message.volumes != null && message.hasOwnProperty("volumes")) {
                     if (!Array.isArray(message.volumes)) return "volumes: array expected";
                     for (var i2 = 0; i2 < message.volumes.length; ++i2) {
@@ -164355,6 +167773,12 @@ var require_protos4 = __commonJS({
                   if (message.gpuZonalRedundancyDisabled != null && message.hasOwnProperty("gpuZonalRedundancyDisabled")) {
                     properties._gpuZonalRedundancyDisabled = 1;
                     if (typeof message.gpuZonalRedundancyDisabled !== "boolean") return "gpuZonalRedundancyDisabled: boolean expected";
+                  }
+                  if (message.client != null && message.hasOwnProperty("client")) {
+                    if (!$util.isString(message.client)) return "client: string expected";
+                  }
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) {
+                    if (!$util.isString(message.clientVersion)) return "clientVersion: string expected";
                   }
                   return null;
                 };
@@ -164392,6 +167816,10 @@ var require_protos4 = __commonJS({
                       if (typeof object.containers[i2] !== "object") throw TypeError(".google.cloud.run.v2.WorkerPoolRevisionTemplate.containers: object expected");
                       message.containers[i2] = $root.google.cloud.run.v2.Container.fromObject(object.containers[i2], long + 1);
                     }
+                  }
+                  if (object.sandboxes != null) {
+                    if (typeof object.sandboxes !== "object") throw TypeError(".google.cloud.run.v2.WorkerPoolRevisionTemplate.sandboxes: object expected");
+                    message.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.fromObject(object.sandboxes, long + 1);
                   }
                   if (object.volumes) {
                     if (!Array.isArray(object.volumes)) throw TypeError(".google.cloud.run.v2.WorkerPoolRevisionTemplate.volumes: array expected");
@@ -164435,6 +167863,8 @@ var require_protos4 = __commonJS({
                     message.nodeSelector = $root.google.cloud.run.v2.NodeSelector.fromObject(object.nodeSelector, long + 1);
                   }
                   if (object.gpuZonalRedundancyDisabled != null) message.gpuZonalRedundancyDisabled = Boolean(object.gpuZonalRedundancyDisabled);
+                  if (object.client != null) message.client = String(object.client);
+                  if (object.clientVersion != null) message.clientVersion = String(object.clientVersion);
                   return message;
                 };
                 WorkerPoolRevisionTemplate.toObject = function toObject(message, options) {
@@ -164457,6 +167887,9 @@ var require_protos4 = __commonJS({
                     object.encryptionKeyRevocationAction = options.enums === String ? "ENCRYPTION_KEY_REVOCATION_ACTION_UNSPECIFIED" : 0;
                     object.encryptionKeyShutdownDuration = null;
                     object.nodeSelector = null;
+                    object.client = "";
+                    object.clientVersion = "";
+                    object.sandboxes = null;
                   }
                   if (message.revision != null && message.hasOwnProperty("revision")) object.revision = message.revision;
                   var keys2;
@@ -164493,6 +167926,9 @@ var require_protos4 = __commonJS({
                     object.gpuZonalRedundancyDisabled = message.gpuZonalRedundancyDisabled;
                     if (options.oneofs) object._gpuZonalRedundancyDisabled = "gpuZonalRedundancyDisabled";
                   }
+                  if (message.client != null && message.hasOwnProperty("client")) object.client = message.client;
+                  if (message.clientVersion != null && message.hasOwnProperty("clientVersion")) object.clientVersion = message.clientVersion;
+                  if (message.sandboxes != null && message.hasOwnProperty("sandboxes")) object.sandboxes = $root.google.cloud.run.v2.SandboxConfiguration.toObject(message.sandboxes, options);
                   return object;
                 };
                 WorkerPoolRevisionTemplate.prototype.toJSON = function toJSON() {
@@ -177948,7 +181384,7 @@ var require_src12 = __commonJS({
   "node_modules/@google-cloud/run/build/src/index.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.protos = exports2.WorkerPoolsClient = exports2.TasksClient = exports2.ServicesClient = exports2.RevisionsClient = exports2.JobsClient = exports2.InstancesClient = exports2.ExecutionsClient = exports2.BuildsClient = exports2.v2 = void 0;
+    exports2.protos = exports2.WorkerPoolsClient = exports2.TasksClient = exports2.SourceUploadClient = exports2.ServicesClient = exports2.RevisionsClient = exports2.JobsClient = exports2.InstancesClient = exports2.ExecutionsClient = exports2.BuildsClient = exports2.v2 = void 0;
     var v22 = require_v2();
     exports2.v2 = v22;
     var BuildsClient = v22.BuildsClient;
@@ -177963,11 +181399,13 @@ var require_src12 = __commonJS({
     exports2.RevisionsClient = RevisionsClient2;
     var ServicesClient2 = v22.ServicesClient;
     exports2.ServicesClient = ServicesClient2;
+    var SourceUploadClient = v22.SourceUploadClient;
+    exports2.SourceUploadClient = SourceUploadClient;
     var TasksClient = v22.TasksClient;
     exports2.TasksClient = TasksClient;
     var WorkerPoolsClient = v22.WorkerPoolsClient;
     exports2.WorkerPoolsClient = WorkerPoolsClient;
-    exports2.default = { v2: v22, BuildsClient, ExecutionsClient: ExecutionsClient2, InstancesClient, JobsClient: JobsClient2, RevisionsClient: RevisionsClient2, ServicesClient: ServicesClient2, TasksClient, WorkerPoolsClient };
+    exports2.default = { v2: v22, BuildsClient, ExecutionsClient: ExecutionsClient2, InstancesClient, JobsClient: JobsClient2, RevisionsClient: RevisionsClient2, ServicesClient: ServicesClient2, SourceUploadClient, TasksClient, WorkerPoolsClient };
     var protos = require_protos4();
     exports2.protos = protos;
   }
