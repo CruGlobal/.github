@@ -86,6 +86,15 @@ on:
           commit, and is the head of no branch, before that deploy is
           skipped. Unset leaves the ordinary message, and deploys such a
           candidate with a warning.
+      # Optional, so a caller that does not pass it keeps working: an app
+      # whose app-info names a post-deploy workflow then gets a warning, and
+      # its deploy is not affected.
+      post-deploy-token:
+        required: false
+        description: >-
+          GitHub token that can start workflows (actions write) in the
+          repositories app-info's PostDeployDispatch names. Unset skips the
+          post-deploy dispatch with a warning.
 
 jobs:
   # app-info: per-app metadata, read straight from the CruApplicationInfo
@@ -118,6 +127,8 @@ jobs:
       # (stage-less — run VerifyCommand inside the candidate image instead).
       rc-mode: ${{ steps.app-info.outputs.rc-mode }}
       verify-command: ${{ steps.app-info.outputs.verify-command }}
+      # The workflow to start after a stage deploy, as compact JSON, or empty.
+      post-deploy-dispatch: ${{ steps.app-info.outputs.post-deploy-dispatch }}
     steps:
       # GitHubDeployECS regardless of the app's provider: this runs before the
       # provider/type fan-out, and the role's trust is cru-deploy-repo-scoped,
@@ -175,6 +186,24 @@ jobs:
           # VerifyCommand is a DynamoDB list of strings; flatten to a compact
           # JSON array so it survives a job output, and to [] when absent.
           verify_command=$(echo "$item" | jq -c '[.VerifyCommand.L[]?.S // empty]')
+          # PostDeployDispatch is optional: the workflow an app wants started
+          # after each stage deploy, such as an end-to-end test suite. Absent
+          # means nothing is started. It is only read here; the deploy job
+          # checks it, and nothing about it can fail the deploy. A setting that
+          # is not a map of strings is ignored with a warning, so its owner
+          # can see why nothing ran.
+          post_deploy_dispatch=""
+          if [ "$(echo "$item" | jq 'has("PostDeployDispatch")')" = true ]; then
+            post_deploy_dispatch=$(echo "$item" | jq -c '.PostDeployDispatch.M
+              | select(type == "object")
+              | select(all(.Repository, .Workflow, .Ref; . == null or has("S")))
+              | select((.Inputs // {M: {}}) | has("M") and (.M | all(has("S"))))
+              | {repository: (.Repository.S // ""), workflow: (.Workflow.S // ""), ref: (.Ref.S // ""),
+                 inputs: ((.Inputs.M // {}) | map_values(.S))}' 2>/dev/null) || post_deploy_dispatch=""
+            if [ -z "$post_deploy_dispatch" ]; then
+              echo "::warning title=PostDeployDispatch ignored::$PROJECT_NAME's PostDeployDispatch is not a map of string values (Repository, Workflow, optional Ref, and Inputs as a map of strings), so no workflow will start after this deploy."
+            fi
+          fi
           case "$provider" in
             gcp|aws) ;;
             *) echo "::error::unsupported provider '$provider' for $PROJECT_NAME (expected gcp or aws)"; exit 1 ;;
@@ -249,6 +278,7 @@ jobs:
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "rc-mode=$rc_mode" >> "$GITHUB_OUTPUT"
           echo "verify-command=$verify_command" >> "$GITHUB_OUTPUT"
+          echo "post-deploy-dispatch=$post_deploy_dispatch" >> "$GITHUB_OUTPUT"
           echo "::notice::app-info $PROJECT_NAME/$V2_ENV -> provider=$provider type=$type project=$project_id rc-mode=$rc_mode"
 
   deploy-candidate-gcp:
@@ -864,6 +894,78 @@ jobs:
             -d "$payload") || { echo "::warning title=Slack notify failed::post failed (non-blocking)"; exit 0; }
           echo "$response" | jq -e '.ok' >/dev/null || { echo "::warning title=Slack notify failed::$(echo "$response" | jq -r '.error // "post failed"') (non-blocking)"; }
 
+      # The workflow app-info's PostDeployDispatch names, started once the
+      # candidate is on stage, such as an end-to-end suite that tests it. Only
+      # after a real deploy: a no-op or a skipped older candidate starts
+      # nothing. The repository must be in this organization and cannot be
+      # the one that runs deploys, so a typo cannot start a promote. Ref
+      # defaults to main. An input value may use {sha}, {tag}, {project} and
+      # {app-url}. Nothing here can fail the deploy: a bad setting, no token
+      # or a refused dispatch is a warning.
+      - name: Plan the post-deploy dispatch
+        id: post-deploy
+        if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.post-deploy-dispatch != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISPATCH: ${{ needs.lookup.outputs.post-deploy-dispatch }}
+          OWNER: ${{ github.repository_owner }}
+          HAS_TOKEN: ${{ secrets.post-deploy-token != '' }}
+          TAG: ${{ inputs.tag }}
+          TAGS: ${{ steps.resolve.outputs.tags }}
+          APP_URL: ${{ needs.lookup.outputs.app-url }}
+        run: |
+          skip() { echo "::warning title=Post-deploy dispatch skipped::$1 The deploy is not affected."; exit 0; }
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          repo=$(echo "$DISPATCH" | jq -r '.repository')
+          workflow=$(echo "$DISPATCH" | jq -r '.workflow')
+          [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || skip "PostDeployDispatch has no repository in owner/name form."
+          [[ "$workflow" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || skip "PostDeployDispatch has no workflow file name (such as e2e.yml)."
+          [ "$(lower "${repo%%/*}")" = "$(lower "$OWNER")" ] || skip "PostDeployDispatch names a repository outside $OWNER."
+          [ "$(lower "$repo")" != "$(lower "$GITHUB_REPOSITORY")" ] || skip "PostDeployDispatch may not name $GITHUB_REPOSITORY, the repository that runs deploys."
+          ref=$(echo "$DISPATCH" | jq -r '.ref | if . == "" then "main" else . end')
+          git check-ref-format --allow-onelevel "$ref" || skip "PostDeployDispatch's ref is not a valid branch or tag name."
+          [ "$HAS_TOKEN" = true ] || skip "No post-deploy-token was passed, so $repo's $workflow was not started."
+          shas=$(echo "$TAGS" | tr ',' '\n' | grep -E '^sha-[0-9a-f]{40}$' | sed 's/^sha-//' | sort -u || true)
+          sha=""
+          if [ "$(printf '%s\n' "$shas" | grep -c .)" = 1 ]; then sha=$shas; fi
+          if [ -z "$sha" ] && echo "$DISPATCH" | jq -e '.inputs | any(contains("{sha}"))' > /dev/null; then
+            skip "The candidate's image does not name exactly one commit, so {sha} has no value and $repo's $workflow was not started."
+          fi
+          # One pass, so a value filled in is never read for a placeholder again.
+          inputs=$(echo "$DISPATCH" | jq -c \
+            --arg sha "$sha" --arg tag "$TAG" --arg project "$PROJECT_NAME" --arg url "$APP_URL" \
+            '{sha: $sha, tag: $tag, project: $project, "app-url": $url} as $v
+             | .inputs | map_values(gsub("\\{(?<k>sha|tag|project|app-url)\\}"; $v[.k]))')
+          {
+            echo "repo=$repo"
+            echo "workflow=$workflow"
+            echo "ref=$ref"
+            echo "inputs-json=$inputs"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start the post-deploy workflow
+        id: post-deploy-start
+        if: steps.noop.outputs.skip != 'true' && steps.post-deploy.outputs.workflow != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./cru-github-actions/actions/dispatch
+        with:
+          github-token: ${{ secrets.post-deploy-token }}
+          repo: ${{ steps.post-deploy.outputs.repo }}
+          workflow: ${{ steps.post-deploy.outputs.workflow }}
+          ref: ${{ steps.post-deploy.outputs.ref }}
+          inputs-json: ${{ steps.post-deploy.outputs.inputs-json }}
+
+      # The dispatch action marks its step failed when GitHub refuses the
+      # dispatch. The deploy worked, so this says so in a warning.
+      - name: Say a refused post-deploy dispatch did not affect the deploy
+        if: steps.noop.outputs.skip != 'true' && steps.post-deploy-start.outcome == 'failure'
+        env:
+          REPO: ${{ steps.post-deploy.outputs.repo }}
+          WORKFLOW: ${{ steps.post-deploy.outputs.workflow }}
+        run: echo "::warning title=Post-deploy dispatch refused::GitHub did not start $REPO's $WORKFLOW (see the step above). The deploy is not affected."
+
       # Notify Slack (failure) -- the mirror of the success notify above: same
       # SlackChannel destination, same "channel OR token unset ⇒ silent no-op",
       # same continue-on-error (a notification must NEVER change a run's
@@ -1477,6 +1579,78 @@ jobs:
             -H "Content-Type: application/json; charset=utf-8" \
             -d "$payload") || { echo "::warning title=Slack notify failed::post failed (non-blocking)"; exit 0; }
           echo "$response" | jq -e '.ok' >/dev/null || { echo "::warning title=Slack notify failed::$(echo "$response" | jq -r '.error // "post failed"') (non-blocking)"; }
+
+      # The workflow app-info's PostDeployDispatch names, started once the
+      # candidate is on stage, such as an end-to-end suite that tests it. Only
+      # after a real deploy: a no-op or a skipped older candidate starts
+      # nothing. The repository must be in this organization and cannot be
+      # the one that runs deploys, so a typo cannot start a promote. Ref
+      # defaults to main. An input value may use {sha}, {tag}, {project} and
+      # {app-url}. Nothing here can fail the deploy: a bad setting, no token
+      # or a refused dispatch is a warning.
+      - name: Plan the post-deploy dispatch
+        id: post-deploy
+        if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.post-deploy-dispatch != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          DISPATCH: ${{ needs.lookup.outputs.post-deploy-dispatch }}
+          OWNER: ${{ github.repository_owner }}
+          HAS_TOKEN: ${{ secrets.post-deploy-token != '' }}
+          TAG: ${{ inputs.tag }}
+          TAGS: ${{ steps.resolve.outputs.tags }}
+          APP_URL: ${{ needs.lookup.outputs.app-url }}
+        run: |
+          skip() { echo "::warning title=Post-deploy dispatch skipped::$1 The deploy is not affected."; exit 0; }
+          lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+          repo=$(echo "$DISPATCH" | jq -r '.repository')
+          workflow=$(echo "$DISPATCH" | jq -r '.workflow')
+          [[ "$repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || skip "PostDeployDispatch has no repository in owner/name form."
+          [[ "$workflow" =~ ^[A-Za-z0-9_.-]+\.ya?ml$ ]] || skip "PostDeployDispatch has no workflow file name (such as e2e.yml)."
+          [ "$(lower "${repo%%/*}")" = "$(lower "$OWNER")" ] || skip "PostDeployDispatch names a repository outside $OWNER."
+          [ "$(lower "$repo")" != "$(lower "$GITHUB_REPOSITORY")" ] || skip "PostDeployDispatch may not name $GITHUB_REPOSITORY, the repository that runs deploys."
+          ref=$(echo "$DISPATCH" | jq -r '.ref | if . == "" then "main" else . end')
+          git check-ref-format --allow-onelevel "$ref" || skip "PostDeployDispatch's ref is not a valid branch or tag name."
+          [ "$HAS_TOKEN" = true ] || skip "No post-deploy-token was passed, so $repo's $workflow was not started."
+          shas=$(echo "$TAGS" | tr ',' '\n' | grep -E '^sha-[0-9a-f]{40}$' | sed 's/^sha-//' | sort -u || true)
+          sha=""
+          if [ "$(printf '%s\n' "$shas" | grep -c .)" = 1 ]; then sha=$shas; fi
+          if [ -z "$sha" ] && echo "$DISPATCH" | jq -e '.inputs | any(contains("{sha}"))' > /dev/null; then
+            skip "The candidate's image does not name exactly one commit, so {sha} has no value and $repo's $workflow was not started."
+          fi
+          # One pass, so a value filled in is never read for a placeholder again.
+          inputs=$(echo "$DISPATCH" | jq -c \
+            --arg sha "$sha" --arg tag "$TAG" --arg project "$PROJECT_NAME" --arg url "$APP_URL" \
+            '{sha: $sha, tag: $tag, project: $project, "app-url": $url} as $v
+             | .inputs | map_values(gsub("\\{(?<k>sha|tag|project|app-url)\\}"; $v[.k]))')
+          {
+            echo "repo=$repo"
+            echo "workflow=$workflow"
+            echo "ref=$ref"
+            echo "inputs-json=$inputs"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Start the post-deploy workflow
+        id: post-deploy-start
+        if: steps.noop.outputs.skip != 'true' && steps.post-deploy.outputs.workflow != ''
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: ./cru-github-actions/actions/dispatch
+        with:
+          github-token: ${{ secrets.post-deploy-token }}
+          repo: ${{ steps.post-deploy.outputs.repo }}
+          workflow: ${{ steps.post-deploy.outputs.workflow }}
+          ref: ${{ steps.post-deploy.outputs.ref }}
+          inputs-json: ${{ steps.post-deploy.outputs.inputs-json }}
+
+      # The dispatch action marks its step failed when GitHub refuses the
+      # dispatch. The deploy worked, so this says so in a warning.
+      - name: Say a refused post-deploy dispatch did not affect the deploy
+        if: steps.noop.outputs.skip != 'true' && steps.post-deploy-start.outcome == 'failure'
+        env:
+          REPO: ${{ steps.post-deploy.outputs.repo }}
+          WORKFLOW: ${{ steps.post-deploy.outputs.workflow }}
+        run: echo "::warning title=Post-deploy dispatch refused::GitHub did not start $REPO's $WORKFLOW (see the step above). The deploy is not affected."
 
       # Notify Slack (failure) -- the mirror of the success notify above: same
       # SlackChannel destination, same "channel OR token unset ⇒ silent no-op",
