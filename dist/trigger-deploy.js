@@ -1,4 +1,4 @@
-/*! cruglobal-dot-github v2.25.1 | MIT */
+/*! cruglobal-dot-github v2.26.0 | MIT */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
