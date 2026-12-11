@@ -119,6 +119,9 @@ jobs:
       workflow-ref: v2
 ```
 
+To set up these checks along with hooks, CODEOWNERS, branch rules and AI review in one day, follow
+[Adopt the guardrails kit in a day](docs/adopt-the-kit.md).
+
 ## Actions
 The following actions are primarily used to build and deploy CruGlobal apps, but may be beneficial elsewhere.
 Actions must be public to be called from other repo workflows.
