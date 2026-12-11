@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.26.0](https://github.com/CruGlobal/.github/compare/v2.25.1...v2.26.0) (2026-12-11)
+
+
+### Features
+
+* **v2:** start an app's workflow after each stage deploy ([#599](https://github.com/CruGlobal/.github/issues/599)) ([e68ce73](https://github.com/CruGlobal/.github/commit/e68ce73fe465a9ab9dc4e201521760e7ad44a654))
+
 ## [2.25.1](https://github.com/CruGlobal/.github/compare/v2.25.0...v2.25.1) (2026-12-01)
 
 
