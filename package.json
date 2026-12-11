@@ -1,6 +1,6 @@
 {
   "name": "cruglobal-dot-github",
-  "version": "2.25.1",
+  "version": "2.26.0",
   "description": "Cru Actions and Workflows",
   "private": true,
   "sideEffects": false,
