@@ -22,6 +22,7 @@ const handlerMap = {
     './src/entry/authorize-actor.js': 'authorize-actor',
     './src/entry/verify-deploy-run.js': 'verify-deploy-run',
     './src/entry/hotfix.js': 'hotfix',
+    './src/entry/select-commit.js': 'select-commit',
     // pull request checks
     './src/entry/pr-guard.js': 'pr-guard',
     './src/entry/changed-coverage.js': 'changed-coverage'

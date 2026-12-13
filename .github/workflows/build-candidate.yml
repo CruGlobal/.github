@@ -9,6 +9,13 @@ name: Build Candidate
 # branch (hotfix/<release tag>) that holds only cherry-picks of default-branch
 # commits on top of the release production runs now; see `setup`.
 #
+# A caller can build an older commit of the default branch instead, with the
+# `sha` input: the one its CI check picked (the select-commit action picks
+# the newest commit whose CI has finished and passed, so a build never
+# starts on a commit still being tested). `setup` settles the commit once,
+# and every step below builds, tags and reads that one commit. Nothing reads
+# the branch again later in the run.
+#
 # Candidates are prod-bound, so the build runs in the app's `production` GitHub
 # environment and uses its build identity. A PRE-RELEASE app (stage-only: a
 # release candidate exists, production does not yet) has no production
@@ -34,6 +41,18 @@ on:
         required: false
         default: ''
         description: Project name (shared-registry repo/image). Defaults to the repository name.
+      sha:
+        type: string
+        required: false
+        default: ''
+        description: >-
+          The commit to build, 40 hex characters. It must be the triggering
+          commit or one before it on the default branch's history, so the
+          select-commit action's `sha` output fits. Empty builds the
+          triggering commit, as before. Needs `contents: read`, which the
+          build already does. This workflow checks only that the commit is on
+          that history, not that its CI passed: that is the caller's check,
+          so pass a sha only from one.
       deploy-gate-url:
         type: string
         required: false
@@ -50,6 +69,9 @@ on:
       project-name:
         description: Project name (defaults to the repository name).
         value: ${{ jobs.setup.outputs.project-name }}
+      sha:
+        description: The commit the candidate was built from.
+        value: ${{ jobs.setup.outputs.sha }}
       build-number:
         description: Build number of the candidate.
         value: ${{ jobs.build-cloudrun.outputs.build-number || jobs.build-ecs.outputs.build-number || jobs.build-lambda.outputs.build-number }}
@@ -75,6 +97,9 @@ jobs:
     timeout-minutes: 15
     outputs:
       project-name: ${{ steps.info.outputs.project-name }}
+      # The commit every build step uses: the `sha` input once it is checked,
+      # or the triggering commit. See the "Resolve the commit to build" step.
+      sha: ${{ steps.commit.outputs.sha }}
       # GitHub Actions environment the runtime build job runs in -- "production"
       # for every launched app, "staging" for a pre-release one. See the
       # "Determine build environment" step.
@@ -138,6 +163,60 @@ jobs:
           echo "project-name=$project_name" >> "$GITHUB_OUTPUT"
           echo "::notice title=Build Candidate::project=$project_name type=$TYPE"
 
+      # The commit to build is settled here, once, and every build step reads
+      # it from this job's `sha` output. With no `sha` input it is the
+      # triggering commit, exactly as before, and nothing is asked of GitHub.
+      #
+      # A `sha` input names another commit, the one the caller's CI check
+      # picked. A candidate is promotable, so it gets the same care as the ref
+      # above: the commit must be on the default branch's history. "On the
+      # history" is checked against the triggering commit, which the step
+      # above showed is the default branch's head when the run started: GitHub
+      # compares the two, and only `ahead` (the triggering commit holds it) or
+      # `identical` passes. So a commit from another branch, or one that
+      # landed after the run started, is refused. Whether its CI passed is the
+      # caller's check, as it always was; this step does not look.
+      #
+      # On a hotfix branch only the triggering commit builds: the hotfix check
+      # below reads that commit, and an older one would not be the hotfix.
+      #
+      # Fails closed. A sha that is not 40 hex characters is refused before
+      # it goes into a URL, and a comparison GitHub does not answer is a
+      # refusal, not a build.
+      - name: Resolve the commit to build
+        id: commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_SHA: ${{ inputs.sha }}
+          HOTFIX: ${{ steps.ref.outputs.hotfix }}
+        run: |
+          if [ -z "$INPUT_SHA" ] || [ "$INPUT_SHA" = "$GITHUB_SHA" ]; then
+            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! [[ "$INPUT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error title=Build Candidate::the sha input is not a 40-character commit sha, so nothing is built."
+            exit 1
+          fi
+          if [ "$HOTFIX" = "true" ]; then
+            echo "::error title=Build Candidate::a hotfix branch builds its own head only -- the sha input names $INPUT_SHA, not $GITHUB_SHA."
+            exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$INPUT_SHA...$GITHUB_SHA?per_page=1" | jq -r '.status // empty')" || status=""
+          case "$status" in
+            ahead|identical) ;;
+            behind|diverged)
+              echo "::error title=Build Candidate::candidates build from the default branch only -- $INPUT_SHA is not on the history of $GITHUB_SHA, the commit this run started on."
+              exit 1
+              ;;
+            *)
+              echo "::error title=Build Candidate::could not check that $INPUT_SHA is on the history of $GITHUB_SHA (GitHub did not answer the comparison), so nothing is built. Run it again."
+              exit 1
+              ;;
+          esac
+          echo "sha=$INPUT_SHA" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Build Candidate::building $INPUT_SHA, a commit before $GITHUB_SHA on the default branch."
+
       # --- Hotfix branches ---------------------------------------------------
       # A hotfix branch is promotable too, so the pipeline's hotfix path builds
       # it only when it holds the release production runs now plus clean
@@ -172,8 +251,9 @@ jobs:
       # the app's pipeline-v2.yml can only ship that way: a hotfix branch
       # builds with the release's own copy of it.
       #
-      # It checks github.sha, the commit the build jobs below check out, not
-      # the branch's current tip. Anything that fails is refused with the
+      # It checks github.sha, the commit the build jobs below check out (the
+      # step above lets a hotfix branch build no other), not the branch's
+      # current tip. Anything that fails is refused with the
       # default-branch refusal above, plus the reason. Fails closed: a ledger
       # that cannot be read is a refusal. These steps run only on a ref the
       # step above matched as a hotfix branch, so a default-branch build is
@@ -364,7 +444,7 @@ jobs:
           type: cloudrun
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
           missing-ok: 'true'
 
       - name: Reuse existing candidate
@@ -372,10 +452,11 @@ jobs:
         id: existing
         env:
           TAGS: ${{ steps.guard.outputs.tags }}
+          BUILD_SHA: ${{ needs.setup.outputs.sha }}
         run: |
           candidate=$(echo "$TAGS" | tr ',' '\n' | grep -E '^candidate-([0-9]{4}-[0-9]{2}-[0-9]{2}-)?[0-9]+$' | head -n1 || true)
           if [ -z "$candidate" ]; then
-            echo "::error::sha-$GITHUB_SHA already exists but carries no candidate-<n> tag; cannot reuse."
+            echo "::error::sha-$BUILD_SHA already exists but carries no candidate-<n> tag; cannot reuse."
             exit 1
           fi
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
@@ -509,7 +590,7 @@ jobs:
         if: steps.guard.outputs.found != 'true'
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.setup.outputs.sha }}
           path: project
 
       - name: Run build.sh
@@ -532,9 +613,9 @@ jobs:
             --builder ${{ steps.buildx.outputs.name }}
             --provenance=false
             --build-arg VERSION=${{ steps.built.outputs.version }}
-            --build-arg GIT_SHA=${{ github.sha }}
+            --build-arg GIT_SHA=${{ needs.setup.outputs.sha }}
             --tag us-central1-docker.pkg.dev/cru-shared-artifacts/${{ needs.setup.outputs.project-name }}/${{ needs.setup.outputs.project-name }}:${{ steps.built.outputs.candidate }}
-            --tag us-central1-docker.pkg.dev/cru-shared-artifacts/${{ needs.setup.outputs.project-name }}/${{ needs.setup.outputs.project-name }}:sha-${{ github.sha }}
+            --tag us-central1-docker.pkg.dev/cru-shared-artifacts/${{ needs.setup.outputs.project-name }}/${{ needs.setup.outputs.project-name }}:sha-${{ needs.setup.outputs.sha }}
             --push
 
       - name: Resolve pushed digest
@@ -545,7 +626,7 @@ jobs:
           type: cloudrun
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
 
       - name: Notify success
         env:
@@ -629,7 +710,7 @@ jobs:
           type: ecs
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
           missing-ok: 'true'
 
       - name: Reuse existing candidate
@@ -637,10 +718,11 @@ jobs:
         id: existing
         env:
           TAGS: ${{ steps.guard.outputs.tags }}
+          BUILD_SHA: ${{ needs.setup.outputs.sha }}
         run: |
           candidate=$(echo "$TAGS" | tr ',' '\n' | grep -E '^candidate-([0-9]{4}-[0-9]{2}-[0-9]{2}-)?[0-9]+$' | head -n1 || true)
           if [ -z "$candidate" ]; then
-            echo "::error::sha-$GITHUB_SHA already exists but carries no candidate-<n> tag; cannot reuse."
+            echo "::error::sha-$BUILD_SHA already exists but carries no candidate-<n> tag; cannot reuse."
             exit 1
           fi
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
@@ -757,7 +839,7 @@ jobs:
         if: steps.guard.outputs.found != 'true'
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.setup.outputs.sha }}
           path: project
 
       - name: Run build.sh
@@ -773,9 +855,9 @@ jobs:
             --builder ${{ steps.buildx.outputs.name }}
             --provenance=false
             --build-arg VERSION=${{ steps.built.outputs.version }}
-            --build-arg GIT_SHA=${{ github.sha }}
+            --build-arg GIT_SHA=${{ needs.setup.outputs.sha }}
             --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:${{ steps.built.outputs.candidate }}
-            --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:sha-${{ github.sha }}
+            --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:sha-${{ needs.setup.outputs.sha }}
             --push
 
       - name: Resolve pushed digest
@@ -786,7 +868,7 @@ jobs:
           type: ecs
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
 
       - name: Notify success
         env:
@@ -861,7 +943,7 @@ jobs:
           type: lambda
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
           missing-ok: 'true'
 
       - name: Reuse existing candidate
@@ -869,10 +951,11 @@ jobs:
         id: existing
         env:
           TAGS: ${{ steps.guard.outputs.tags }}
+          BUILD_SHA: ${{ needs.setup.outputs.sha }}
         run: |
           candidate=$(echo "$TAGS" | tr ',' '\n' | grep -E '^candidate-([0-9]{4}-[0-9]{2}-[0-9]{2}-)?[0-9]+$' | head -n1 || true)
           if [ -z "$candidate" ]; then
-            echo "::error::sha-$GITHUB_SHA already exists but carries no candidate-<n> tag; cannot reuse."
+            echo "::error::sha-$BUILD_SHA already exists but carries no candidate-<n> tag; cannot reuse."
             exit 1
           fi
           echo "candidate=$candidate" >> "$GITHUB_OUTPUT"
@@ -989,7 +1072,7 @@ jobs:
         if: steps.guard.outputs.found != 'true'
         uses: actions/checkout@v7
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.setup.outputs.sha }}
           path: project
 
       - name: Run build.sh
@@ -1018,9 +1101,9 @@ jobs:
             --builder ${{ steps.buildx.outputs.name }}
             --provenance=false
             --build-arg VERSION=${{ steps.built.outputs.version }}
-            --build-arg GIT_SHA=${{ github.sha }}
+            --build-arg GIT_SHA=${{ needs.setup.outputs.sha }}
             --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:${{ steps.built.outputs.candidate }}
-            --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:sha-${{ github.sha }}
+            --tag 056154071827.dkr.ecr.us-east-1.amazonaws.com/${{ needs.setup.outputs.project-name }}:sha-${{ needs.setup.outputs.sha }}
             --push
 
       - name: Resolve pushed digest
@@ -1031,7 +1114,7 @@ jobs:
           type: lambda
           project-name: ${{ needs.setup.outputs.project-name }}
           mode: tag
-          tag: sha-${{ github.sha }}
+          tag: sha-${{ needs.setup.outputs.sha }}
 
       - name: Notify success
         env:

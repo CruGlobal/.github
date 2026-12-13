@@ -1,0 +1,70 @@
+name: Select Commit
+description: >-
+  Pipeline v2: pick the commit a run builds. Walks back from the commit the
+  run started on, along the default branch's first-parent history, to the
+  newest commit whose required CI checks have finished. If they passed, it is
+  the commit to build. If they failed, the step fails. A commit whose CI is
+  still running, or whose CI run was replaced before it started, is walked
+  past. The job needs permissions contents: read, actions: read and
+  pull-requests: read, and no checkout.
+inputs:
+  required-checks:
+    description: >-
+      The CI jobs that must pass, by the name GitHub shows for each, one per
+      line or separated by commas. Each must be a job with `runs-on` in the
+      CI workflow (not one that calls a reusable workflow, and not a matrix
+      job). This list is the whole check: a job that is not on it does not
+      hold a build back.
+    required: true
+  workflow:
+    description: File name of the workflow that runs CI on a push to the branch.
+    required: false
+    default: ci.yml
+  sha:
+    description: >-
+      Build exactly this commit (40 hex characters) instead of the newest
+      finished one. It must be on the branch's history and its required
+      checks must have passed; anything else fails the step. Empty walks back
+      from head-sha.
+    required: false
+    default: ''
+  fallback-must-run:
+    description: >-
+      Required checks that must have really run, not been skipped, when a
+      commit is judged by its pull request's CI run. That happens only for a
+      commit GitHub auto-merge pushed as github-actions[bot], whose push
+      starts no CI run. Same format as required-checks, and each name must
+      be in it.
+    required: false
+    default: ''
+  max-commits:
+    description: How many commits to walk back at most, 1 to 100.
+    required: false
+    default: '20'
+  branch:
+    description: The branch the pipeline builds from. Defaults to the repository's default branch.
+    required: false
+    default: ${{ github.event.repository.default_branch }}
+  head-sha:
+    description: The commit to start walking back from. Defaults to the commit the run started on.
+    required: false
+    default: ${{ github.sha }}
+  repository:
+    description: The app repo in owner/name form.
+    required: false
+    default: ${{ github.repository }}
+  github-token:
+    description: Token that can read the repo's commits, workflow runs and pull requests.
+    required: false
+    default: ${{ github.token }}
+outputs:
+  ready:
+    description: >-
+      true when a commit was picked. false when no commit has finished CI yet
+      and one is still running, so nothing should be built; the step passes.
+      Unset when the step fails.
+  sha:
+    description: The commit to build, for build-candidate.yml's `sha` input. Empty unless ready is true.
+runs:
+  using: 'node24'
+  main: '../../dist/select-commit.js'
