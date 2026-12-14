@@ -58,12 +58,15 @@ const LOCKED = lockedBranchNote('main')
 // How every workflow_change refusal starts, after saying why: the normal
 // release first, then the hotfix by hand.
 const FIRST = (fix) => normalReleaseFirst({ fix, branch: BRANCH, defaultBranch: 'main' })
+// What a branch_not_clean refusal of the cut offers before LOCKED: the way
+// past it that needs no one to push by hand.
+const FRESH_WAY = (fx) => `To drop what is on it instead and start it again from ${fx.release.slice(0, 12)}, the commit production runs, run this workflow again with start-fresh.`
 
 // Run cutHotfix from a fresh full-history clone, as hotfix.yml does.
-async function cut (fx, { commit = fx.fix, expectedRelease = RELEASE, ledger } = {}) {
+async function cut (fx, { commit = fx.fix, expectedRelease = RELEASE, ledger, startFresh = false } = {}) {
   const fake = ledger ?? fakeLedger([ledgerRow(RELEASE, fx.release)])
   const runner = fx.clone()
-  const result = await cutHotfix({ git: gitIn(runner), project: PROJECT, commit, expectedRelease, readLedger: fake.readLedger })
+  const result = await cutHotfix({ git: gitIn(runner), project: PROJECT, commit, expectedRelease, readLedger: fake.readLedger, startFresh })
   return { result, runner, calls: fake.calls }
 }
 
@@ -795,7 +798,7 @@ describe('cutHotfix', () => {
     const error = await refusal(cut(fx, { commit: code }))
     expect(error.reason).toBe(REASONS.branchNotClean)
     expect(error.message).toMatch(/A person needs to look at it; build-candidate refuses to build it as it is\. To build it, /)
-    expect(error.message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped. Once the branch builds, run this workflow again for ${code.slice(0, 12)}. ${LOCKED}`)).toBe(true)
+    expect(error.message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped. Once the branch builds, run this workflow again for ${code.slice(0, 12)}. ${FRESH_WAY(fx)} ${LOCKED}`)).toBe(true)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -886,7 +889,7 @@ describe('cutHotfix', () => {
     expect(error.message).toMatch(/already exists and is not a branch this workflow would cut: .* is not a cherry-pick/)
     expect(error.message).toMatch(/left as it is, and nothing was pushed/)
     // A person can't fix the branch on a repo that locks it to the App.
-    expect(error.message.endsWith(`A person needs to look at it; build-candidate refuses to build it as it is. ${LOCKED}`)).toBe(true)
+    expect(error.message.endsWith(`A person needs to look at it; build-candidate refuses to build it as it is. ${FRESH_WAY(fx)} ${LOCKED}`)).toBe(true)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -995,6 +998,169 @@ describe('cutHotfix', () => {
     const { result } = await cut(fx)
     expect(result.pushed).toBe(true)
     expect(result.warnings).toEqual([expect.stringMatching(/calls build-candidate\.yml@v2\.10\.0\. A build-candidate release older than the one that added hotfix builds refuses hotfix branches/)])
+  })
+})
+
+describe('cutHotfix with start-fresh', () => {
+  // A second fix on main, on a line the first fix does not touch, so it
+  // picks cleanly onto the release with or without the first.
+  function otherFix (fx) {
+    const sha = fx.commit('fix: line 11', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0' }) })
+    fx.push('main')
+    return sha
+  }
+  const parentsOf = (fx, sha) => fx.originGit(['rev-list', '--parents', '-n', '1', sha]).split(' ').slice(1)
+
+  it('changes nothing when the branch does not exist: the branch is cut from the release as usual', async () => {
+    const fx = app()
+    const before = fx.refs()
+    const { result, calls } = await cut(fx, { startFresh: true })
+    expect(result).toMatchObject({ branch: BRANCH, base: fx.release, commit: fx.fix, pushed: true, alreadyApplied: false, startFresh: { outcome: 'no_branch', from: '', dropped: [] } })
+    expect(fx.refs()).toEqual({ ...before, [BRANCH_REF]: result.head })
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
+    expect(calls).toHaveLength(2)
+  })
+
+  it('has nothing to drop when the branch is at the commit production runs, and picks the fix onto it', async () => {
+    const fx = app()
+    fx.push(`${fx.release}:${BRANCH_REF}`)
+    const { result } = await cut(fx, { startFresh: true })
+    expect(result).toMatchObject({ pushed: true, alreadyApplied: false, startFresh: { outcome: 'at_base', from: fx.release, dropped: [] } })
+    expect(fx.refs()[BRANCH_REF]).toBe(result.head)
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
+  })
+
+  it('drops the picks already on the branch, says which, and starts it again from the commit production runs', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    const first = await cut(fx, { commit: other })
+    const { result, calls } = await cut(fx, { startFresh: true })
+    expect(result).toMatchObject({ pushed: true, alreadyApplied: false, appliedAs: result.head })
+    expect(result.startFresh).toEqual({ outcome: 'replaced', from: first.result.head, dropped: [{ sha: first.result.head, subject: 'fix: line 11' }] })
+    // The branch is the release plus this fix, and nothing else.
+    expect(fx.refs()[BRANCH_REF]).toBe(result.head)
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
+    expect(show(fx, result.head, 'app.js')).toContain('const line8 = 8 + 1')
+    expect(show(fx, result.head, 'app.js')).toContain('const line11 = 11\n')
+    expect((await verify(fx)).commits.map((c) => c.source)).toEqual([fx.fix])
+    // Production was still read twice: at the start and right before the push.
+    expect(calls).toHaveLength(2)
+  })
+
+  it('picks the fix again onto the release when it is on the branch among other picks', async () => {
+    const fx = app()
+    const first = await cut(fx)
+    const other = otherFix(fx)
+    const second = await cut(fx, { commit: other })
+    const { result } = await cut(fx, { startFresh: true })
+    expect(result).toMatchObject({ pushed: true, alreadyApplied: false })
+    expect(result.startFresh.dropped.map(({ sha }) => sha)).toEqual([first.result.head, second.result.head])
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
+    expect((await verify(fx)).commits.map((c) => c.source)).toEqual([fx.fix])
+  })
+
+  it('adds the fix on top of the picks already there without start-fresh, as before', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    const first = await cut(fx, { commit: other })
+    const { result } = await cut(fx, { startFresh: false })
+    expect(result).toMatchObject({ pushed: true, startFresh: null })
+    expect(parentsOf(fx, result.head)).toEqual([first.result.head])
+    expect((await verify(fx)).commits.map((c) => c.source)).toEqual([other, fx.fix])
+  })
+
+  it('pushes nothing on a re-run of a start-fresh run that pushed', async () => {
+    const fx = app()
+    await cut(fx, { commit: otherFix(fx) })
+    const first = await cut(fx, { startFresh: true })
+    const after = fx.refs()
+    const again = await cut(fx, { startFresh: true })
+    expect(again.result).toMatchObject({ pushed: false, alreadyApplied: true, head: first.result.head, appliedAs: first.result.head })
+    expect(again.result.startFresh).toEqual({ outcome: 'only_this_fix', from: first.result.head, dropped: [] })
+    expect(fx.refs()).toEqual(after)
+    expect(again.calls).toHaveLength(1)
+  })
+
+  it('drops a branch the cut refuses as branch_not_clean, which no one can reset by hand on a locked repo', async () => {
+    const fx = app()
+    fx.git(['checkout', '--quiet', '-b', 'hand', fx.release])
+    const tweak = fx.commit('quick tweak', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 12: 'const line12 = 0' }) })
+    fx.push(`hand:${BRANCH_REF}`)
+    expect((await refusal(cut(fx))).reason).toBe(REASONS.branchNotClean)
+    const { result } = await cut(fx, { startFresh: true })
+    expect(result.startFresh).toEqual({ outcome: 'replaced', from: tweak, dropped: [{ sha: tweak, subject: 'quick tweak' }] })
+    expect((await verify(fx)).commits.map((c) => c.source)).toEqual([fx.fix])
+  })
+
+  // The lease is on the branch's head as the run read it, so a branch that
+  // moved is refused even when the push would be a fast-forward of where it
+  // went (back to the release).
+  it.each([
+    ['someone picks another fix onto it', (fx, other) => {
+      fx.git(['checkout', '--quiet', '-b', 'racer', fx.release])
+      fx.git(['cherry-pick', '-x', other])
+      return fx.git(['rev-parse', 'HEAD'])
+    }],
+    ['someone moves it back to the release', (fx) => fx.release]
+  ])('refuses as branch_moved when %s before the push, and keeps that change', async (_label, race) => {
+    const fx = app()
+    const other = otherFix(fx)
+    await cut(fx, { commit: other })
+    let raced = ''
+    const ledger = fakeLedger([ledgerRow(RELEASE, fx.release)], () => {
+      raced = race(fx, other)
+      fx.push(`+${raced}:${BRANCH_REF}`)
+      return [ledgerRow(RELEASE, fx.release)]
+    })
+    const error = await refusal(cut(fx, { ledger, startFresh: true }))
+    expect(error.reason).toBe(REASONS.branchMoved)
+    expect(error.message).toBe(`${BRANCH} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Look at what is on it now before running the hotfix again: with start-fresh, the next run drops that too, and without it, the next run adds the fix on top of it`)
+    expect(fx.refs()[BRANCH_REF]).toBe(raced)
+  })
+
+  it('refuses as push_refused, naming force pushes, when a ruleset blocks the force push', async () => {
+    const fx = app()
+    await cut(fx, { commit: otherFix(fx) })
+    // A ruleset that lets the branch be created and moved forward, but not
+    // force-pushed.
+    const hook = path.join(fx.origin, 'hooks', 'pre-receive')
+    writeFileSync(hook, '#!/bin/sh\nwhile read old new ref; do\n  if [ "$old" != 0000000000000000000000000000000000000000 ] && ! git merge-base --is-ancestor "$old" "$new" 2>/dev/null; then\n    echo "error: GH013: Repository rule violations found for $ref. Cannot force-push to this branch" >&2\n    exit 1\n  fi\ndone\n')
+    chmodSync(hook, 0o755)
+    const before = fx.refs()
+    const error = await refusal(cut(fx, { startFresh: true }))
+    expect(error.reason).toBe(REASONS.pushRefused)
+    expect(error.message).toMatch(/^the app repo refused the push of .*\. This run started the branch again \(start-fresh\), and that push is a force push, so no ruleset may block force pushes to hotfix\/\* branches for the App or account that pushes them$/)
+    expect(fx.refs()).toEqual(before)
+    // Without start-fresh the same fix goes on top, which that ruleset lets
+    // through.
+    expect((await cut(fx)).result.pushed).toBe(true)
+  })
+
+  it('gives by-hand steps for a workflow-changing fix that start the branch again too', async () => {
+    const fx = app()
+    await cut(fx)
+    const ci = fx.commit('ci: tweak', { '.github/workflows/ci.yml': 'on: push\n' })
+    fx.push('main')
+    const before = fx.refs()
+    const error = await refusal(cut(fx, { commit: ci, startFresh: true }))
+    expect(error.reason).toBe(REASONS.workflowChange)
+    expect(error.message).toContain(`cherry-picking ${ci.slice(0, 12)} onto ${RELEASE} changes .github/workflows/ci.yml.`)
+    expect(error.message).toContain(`${FIRST(ci)} By hand: check out ${BRANCH} and reset it to ${fx.release} (the commit production runs for ${RELEASE}), dropping what is on it, as start-fresh asked, run git cherry-pick -x ${ci}, push the branch with a token that has the workflow scope as a force push, since it moved back, then run`)
+    expect(fx.refs()).toEqual(before)
+  })
+
+  it('refuses a fix that conflicts with the release once the picks it builds on are dropped, and pushes nothing', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    await cut(fx, { commit: other })
+    // Changes the line the dropped pick changed, so it applies only on top of it.
+    const onTop = fx.commit('fix: line 11 again', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 1' }) })
+    fx.push('main')
+    const before = fx.refs()
+    const error = await refusal(cut(fx, { commit: onTop, startFresh: true }))
+    expect(error.reason).toBe(REASONS.conflict)
+    expect(error.message).toContain(`cherry-picking ${onTop.slice(0, 12)} onto ${RELEASE} conflicts in app.js`)
+    expect(fx.refs()).toEqual(before)
   })
 })
 

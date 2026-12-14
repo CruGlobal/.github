@@ -38,7 +38,7 @@ vi.mock('@actions/github', () => ({
   getOctokit: () => octokit.current
 }))
 
-import { run, buildRefusal, pushCredential } from '../src/hotfix.js'
+import { run, buildRefusal, pushCredential, startFreshFlag, startFreshNotice } from '../src/hotfix.js'
 import { lockedBranchNote } from '../src/v2/hotfix.js'
 import { AUTHORIZED_ATTEMPT_MARKER } from '../src/v2/attempt-guard.js'
 
@@ -194,6 +194,53 @@ describe('mode cut (hotfix.yml)', () => {
     })
     expect(summary.text).toContain(`## Hotfix for ${RELEASE}`)
     expect(summary.text).toContain(`Pushed \`hotfix/${RELEASE}\` at \`${head.slice(0, 12)}\``)
+    // Without start-fresh, nothing about it.
+    expect(core.notice.mock.calls.map(([, props]) => props?.title)).toEqual(['Hotfix branch'])
+    expect(summary.text).not.toContain('start-fresh')
+  })
+
+  it('starts the branch again with start-fresh, naming what it dropped in a notice, the log and the summary', async () => {
+    const fx = app()
+    const readLedger = fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger
+    const other = fx.commit('fix: line 11 [see *notes*]', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0' }) })
+    fx.push('main')
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: other, 'expected-release': RELEASE })
+    await run({ env: authorized, readLedger })
+    const dropped = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    summary.text = ''
+    core.notice.mockReset()
+    Object.assign(inputs, { path: fx.clone(), commit: fx.fix, 'start-fresh': 'true' })
+    await run({ env: authorized, readLedger })
+    expect(errors()).toEqual([])
+    expect(core.setFailed).not.toHaveBeenCalled()
+    const head = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    expect(fx.originGit(['rev-parse', `${head}^`])).toBe(fx.release)
+    expect(outputs).toMatchObject({ pushed: 'true', 'already-applied': 'false', 'head-sha': head })
+    const short = (sha) => sha.slice(0, 12)
+    expect(core.notice).toHaveBeenCalledWith(`start-fresh: hotfix/${RELEASE} was at ${short(dropped)} and was started again from ${short(fx.release)}, the commit production runs for ${RELEASE}, dropping 1 commit: ${short(dropped)} fix: line 11 [see *notes*]`, { title: 'Hotfix start-fresh' })
+    expect(core.notice).toHaveBeenCalledWith(expect.stringMatching(/and pushed the branch, replacing it with a force push \(start-fresh\)$/), { title: 'Hotfix branch' })
+    expect(core.info).toHaveBeenCalledWith(`start-fresh dropped ${dropped} fix: line 11 [see *notes*]`)
+    expect(summary.text).toContain(`- start-fresh: the branch was at \`${short(dropped)}\`. It was started again from the commit production runs, dropping 1 commit:\n  - \`${short(dropped)}\` fix: line 11 \\[see \\*notes\\*\\]\n`)
+  })
+
+  it('says start-fresh had nothing to drop when the branch does not exist', async () => {
+    const fx = app()
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: fx.fix, 'expected-release': RELEASE, 'start-fresh': 'true' })
+    await run({ env: authorized, readLedger: fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger })
+    expect(errors()).toEqual([])
+    expect(outputs).toMatchObject({ pushed: 'true' })
+    expect(core.notice).toHaveBeenCalledWith(`start-fresh: hotfix/${RELEASE} did not exist, so there was nothing to drop; it was cut from ${fx.release.slice(0, 12)}, the commit production runs for ${RELEASE}, as usual`, { title: 'Hotfix start-fresh' })
+    expect(summary.text).toContain('- start-fresh: there was nothing on the branch to drop.')
+  })
+
+  it.each(['yes', '1', 'true\nfalse'])('refuses start-fresh %j as invalid_input, before reading anything', async (value) => {
+    const ledger = fakeLedger(new Error('must not be read'))
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: '/nonexistent', commit: 'a'.repeat(40), 'expected-release': RELEASE, 'start-fresh': value })
+    await run({ env: authorized, readLedger: ledger.readLedger })
+    expect(process.exitCode).toBe(1)
+    expect(errors()).toEqual([{ title: 'invalid_input', message: expect.stringMatching(/^start-fresh must be true or false, not '.*'; refusing to cut a hotfix\. Nothing was pushed$/) }])
+    expect(ledger.calls).toEqual([])
+    expect(outputs).toEqual({})
   })
 
   it('says a re-run found a cherry-pick of the fix on the branch, not that the fix is still there', async () => {
@@ -266,6 +313,44 @@ describe('mode cut (hotfix.yml)', () => {
     await run({ env: { GITHUB_RUN_ATTEMPT: '1' }, readLedger: fakeLedger(new Error('must not be read')).readLedger })
     expect(errors().map(({ title }) => title)).toEqual(['actor_not_allowed'])
     expect(core.setSecret).not.toHaveBeenCalled()
+  })
+})
+
+describe('startFreshFlag', () => {
+  it.each([
+    ['', false],
+    ['false', false],
+    [' FALSE ', false],
+    ['true', true],
+    ['True\n', true]
+  ])('reads %j as %s', (value, startFresh) => {
+    expect(startFreshFlag(value)).toEqual({ startFresh })
+  })
+})
+
+describe('startFreshNotice', () => {
+  const base = { release: RELEASE, branch: `hotfix/${RELEASE}`, base: 'b'.repeat(40), commit: 'c'.repeat(40) }
+  const at = `bbbbbbbbbbbb, the commit production runs for ${RELEASE}`
+
+  it('says nothing without start-fresh', () => {
+    expect(startFreshNotice({ ...base, startFresh: null })).toBe('')
+  })
+
+  it('says there was nothing to drop when the branch was at the release or held only this fix', () => {
+    expect(startFreshNotice({ ...base, startFresh: { outcome: 'at_base', from: base.base, dropped: [] } })).toBe(`start-fresh: hotfix/${RELEASE} was already at ${at}, so there was nothing to drop`)
+    expect(startFreshNotice({ ...base, startFresh: { outcome: 'only_this_fix', from: 'd'.repeat(40), dropped: [] } })).toBe(`start-fresh: hotfix/${RELEASE} already held only a cherry-pick of cccccccccccc on top of ${at}, so there was nothing to drop`)
+  })
+
+  it('names the first ten dropped commits, then how many more', () => {
+    const dropped = Array.from({ length: 12 }, (_, i) => ({ sha: String(i).padStart(2, '0').repeat(20), subject: `fix ${i}` }))
+    const notice = startFreshNotice({ ...base, startFresh: { outcome: 'replaced', from: 'e'.repeat(40), dropped } })
+    expect(notice).toMatch(new RegExp(`^start-fresh: hotfix/${RELEASE} was at eeeeeeeeeeee and was started again from ${at}, dropping 12 commits: 000000000000 fix 0; `))
+    expect(notice).toMatch(/; 090909090909 fix 9; and 2 more \(see the log\)$/)
+    expect(notice).not.toContain('fix 10')
+  })
+
+  it('says so when the branch it replaced held nothing the release does not', () => {
+    expect(startFreshNotice({ ...base, startFresh: { outcome: 'replaced', from: 'e'.repeat(40), dropped: [] } })).toBe(`start-fresh: hotfix/${RELEASE} was at eeeeeeeeeeee, which holds no commit that ${RELEASE} does not, and was started again from ${at}`)
   })
 })
 

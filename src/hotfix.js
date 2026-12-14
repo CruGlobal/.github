@@ -33,7 +33,8 @@ import {
 //                 check passed earlier in the same job, because the push is
 //                 made with a token that can write to every app repo, or
 //                 with a GitHub App's token (push-token) when the caller
-//                 named one.
+//                 named one. With start-fresh, it starts the branch again
+//                 from the commit production runs and says what it dropped.
 //   report        hotfix.yml, after the build is dispatched: say in the run
 //                 summary whether the app's own CI ran on the hotfix branch.
 //                 Never fails the run.
@@ -127,6 +128,66 @@ export function pushCredential ({ asApp, token }) {
   return { token }
 }
 
+// start-fresh as hotfix.yml passes it, from a boolean input: "true" or
+// "false", or empty from a caller that does not pass it. Anything else is
+// refused before anything is read, rather than read as false, which would
+// quietly add the fix on top of a branch the caller asked to start again.
+export function startFreshFlag (value) {
+  const flag = String(value ?? '').trim().toLowerCase()
+  if (flag === 'true') return { startFresh: true }
+  if (flag === '' || flag === 'false') return { startFresh: false }
+  return { refusal: `start-fresh must be true or false, not '${oneLine(value)}'; refusing to cut a hotfix. Nothing was pushed` }
+}
+
+// The run summary is Markdown, and a commit subject is text anyone who can
+// push to the app repo wrote, so every ASCII punctuation mark Markdown could
+// read is escaped with a backslash, which Markdown shows as the mark itself.
+const markdownText = (text) => String(text ?? '').replace(/[\\`*_{}[\]()<>#+\-.!|~&]/g, (mark) => `\\${mark}`)
+
+// How many dropped commits the notice names, and the summary lists, before
+// "and N more". The log lists every one.
+const NOTICE_DROPPED = 10
+const SUMMARY_DROPPED = 50
+
+// What start-fresh did, in one line for the notice, or '' when it was not
+// asked for.
+export function startFreshNotice ({ release, branch, base, commit, startFresh }) {
+  if (!startFresh) return ''
+  const at = `${short(base)}, the commit production runs for ${release}`
+  switch (startFresh.outcome) {
+    case 'no_branch':
+      return `start-fresh: ${branch} did not exist, so there was nothing to drop; it was cut from ${at}, as usual`
+    case 'at_base':
+      return `start-fresh: ${branch} was already at ${at}, so there was nothing to drop`
+    case 'only_this_fix':
+      return `start-fresh: ${branch} already held only a cherry-pick of ${short(commit)} on top of ${at}, so there was nothing to drop`
+    default: {
+      const { dropped } = startFresh
+      if (dropped.length === 0) {
+        return `start-fresh: ${branch} was at ${short(startFresh.from)}, which holds no commit that ${release} does not, and was started again from ${at}`
+      }
+      const listed = dropped.slice(0, NOTICE_DROPPED).map(({ sha, subject }) => `${short(sha)} ${subject}`).join('; ')
+      const more = dropped.length > NOTICE_DROPPED ? `; and ${dropped.length - NOTICE_DROPPED} more (see the log)` : ''
+      return `start-fresh: ${branch} was at ${short(startFresh.from)} and was started again from ${at}, dropping ${dropped.length} ${dropped.length === 1 ? 'commit' : 'commits'}: ${listed}${more}`
+    }
+  }
+}
+
+// The run summary's lines for start-fresh, or none when it was not asked
+// for.
+function startFreshSummary ({ startFresh }) {
+  if (!startFresh) return []
+  if (startFresh.outcome !== 'replaced') return ['- start-fresh: there was nothing on the branch to drop.']
+  const { dropped } = startFresh
+  if (dropped.length === 0) return [`- start-fresh: the branch was at \`${short(startFresh.from)}\`, which holds nothing the release does not. It was started again from the commit production runs.`]
+  const more = dropped.length > SUMMARY_DROPPED ? [`  - and ${dropped.length - SUMMARY_DROPPED} more (see the log)`] : []
+  return [
+    `- start-fresh: the branch was at \`${short(startFresh.from)}\`. It was started again from the commit production runs, dropping ${dropped.length} ${dropped.length === 1 ? 'commit' : 'commits'}:`,
+    ...dropped.slice(0, SUMMARY_DROPPED).map(({ sha, subject }) => `  - \`${short(sha)}\` ${markdownText(subject)}`),
+    ...more
+  ]
+}
+
 async function runCut ({ env, readLedger }) {
   try {
     assertAttemptAuthorized('push a hotfix branch', env)
@@ -138,6 +199,11 @@ async function runCut ({ env, readLedger }) {
   const { token: pushToken, refusal } = pushCredential({ asApp: core.getInput('push-as-app'), token: core.getInput('push-token') })
   if (refusal) {
     refuse(refusal, 'push_app_failed')
+    return
+  }
+  const fresh = startFreshFlag(core.getInput('start-fresh'))
+  if (fresh.refusal) {
+    refuse(fresh.refusal, REASONS.invalidInput)
     return
   }
   if (pushToken) {
@@ -155,7 +221,8 @@ async function runCut ({ env, readLedger }) {
       commit: core.getInput('commit'),
       expectedRelease: core.getInput('expected-release'),
       readLedger,
-      pushToken
+      pushToken,
+      startFresh: fresh.startFresh
     })
     core.setOutput('release', result.release)
     core.setOutput('branch', result.branch)
@@ -165,18 +232,23 @@ async function runCut ({ env, readLedger }) {
     core.setOutput('pushed', String(result.pushed))
     core.setOutput('already-applied', String(result.alreadyApplied))
     for (const warning of result.warnings) core.warning(warning, { title: 'Hotfix build may not run' })
+    // Every dropped commit goes in the log; the notice names the first few.
+    for (const { sha, subject } of result.startFresh?.dropped ?? []) core.info(`start-fresh dropped ${sha} ${subject}`)
+    const freshNotice = startFreshNotice(result)
+    if (freshNotice) core.notice(freshNotice, { title: 'Hotfix start-fresh' })
 
     // "Already has a cherry-pick of" is what the run knows: the pick is on
     // the branch. A later pick of a revert could have undone its change.
     const what = result.alreadyApplied
       ? `${result.branch} already has a cherry-pick of ${short(result.commit)} (${short(result.appliedAs)}), so nothing new was pushed. The build is dispatched again; it reuses the candidate when this commit was already built`
-      : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}`
+      : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}${result.startFresh?.outcome === 'replaced' ? ', replacing it with a force push (start-fresh)' : ''}`
     core.notice(what, { title: 'Hotfix branch' })
     await writeSummary([
       `## Hotfix for ${result.release}`,
       '',
       `- Production runs \`${result.release}\`, commit \`${short(result.base)}\`. The hotfix branch starts there, not at the tip of \`${result.defaultBranch}\`.`,
       `- Fix: \`${short(result.commit)}\` from \`${result.defaultBranch}\`, cherry-picked with \`-x\`.`,
+      ...startFreshSummary(result),
       result.alreadyApplied
         ? `- \`${result.branch}\` already has a cherry-pick of this fix (\`${short(result.appliedAs)}\`). Nothing new was pushed.`
         : `- Pushed \`${result.branch}\` at \`${short(result.head)}\`${pushedAs}.`,

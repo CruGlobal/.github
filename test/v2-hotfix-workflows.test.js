@@ -144,7 +144,7 @@ describe('hotfix.yml', () => {
 
   it('takes the inputs the wrapper passes, with defaults that change nothing for others', () => {
     const { inputs, secrets } = workflow.on.workflow_call
-    expect(Object.keys(inputs).sort()).toEqual(['allow-push-access', 'break-glass-team', 'commit', 'expected-release', 'gate-actor-id', 'gate-audience', 'gate-claim-audience', 'gate-claim-url', 'gate-issuer', 'gate-public-keys', 'project-name', 'push-app-client-id', 'push-app-key-role-arn', 'push-app-key-secret-id', 'refused-actor-ids', 'signed-request', 'trusted-automation-actor-ids', 'workflow-ref'])
+    expect(Object.keys(inputs).sort()).toEqual(['allow-push-access', 'break-glass-team', 'commit', 'expected-release', 'gate-actor-id', 'gate-audience', 'gate-claim-audience', 'gate-claim-url', 'gate-issuer', 'gate-public-keys', 'project-name', 'push-app-client-id', 'push-app-key-role-arn', 'push-app-key-secret-id', 'refused-actor-ids', 'signed-request', 'start-fresh', 'trusted-automation-actor-ids', 'workflow-ref'])
     for (const name of ['commit', 'expected-release', 'project-name']) expect(inputs[name].required, name).toBe(true)
     expect(inputs['trusted-automation-actor-ids']).toMatchObject({ required: false, default: '' })
     expect(inputs['refused-actor-ids']).toMatchObject({ type: 'string', required: false, default: '' })
@@ -159,6 +159,8 @@ describe('hotfix.yml', () => {
     for (const name of ['push-app-client-id', 'push-app-key-secret-id', 'push-app-key-role-arn']) {
       expect(inputs[name], name).toMatchObject({ type: 'string', required: false, default: '' })
     }
+    // false adds the fix on top of the branch, as before.
+    expect(inputs['start-fresh']).toMatchObject({ type: 'boolean', required: false, default: false })
     expect(inputs['workflow-ref']).toMatchObject({ required: false, default: 'main' })
     expect(secrets).toEqual({ 'authz-token': expect.objectContaining({ required: true }) })
   })
@@ -180,6 +182,7 @@ describe('hotfix.yml', () => {
       'Checkout Cru Actions & Workflows',
       'Authorize actor',
       'Checkout the app repo',
+      'Check the hotfix action can start the branch again',
       'Choose who pushes the hotfix branch',
       "Assume the role that reads the push App's key",
       "Explain a failed assume of the push App's role",
@@ -222,6 +225,7 @@ describe('hotfix.yml', () => {
         'project-name': '${{ inputs.project-name }}',
         commit: '${{ inputs.commit }}',
         'expected-release': '${{ inputs.expected-release }}',
+        'start-fresh': '${{ inputs.start-fresh }}',
         'push-as-app': '${{ steps.push-app.outputs.enabled }}',
         'push-token': '${{ steps.push-token.outputs.token }}'
       }
@@ -281,6 +285,66 @@ describe('hotfix.yml', () => {
     })
     expect(result.status).toBe(1)
     expect(result.stdout).toMatch(/^::error title=dispatch_failed::hotfix\/release-2026-10-20-10140 is on CruGlobal\/example-app, but dispatching its pipeline-v2\.yml failed/m)
+  })
+})
+
+describe('hotfix.yml: start-fresh', () => {
+  const workflow = loadYaml('.github/workflows/hotfix.yml')
+  const names = workflow.jobs.hotfix.steps.map((s) => s.name)
+  const CHECK = 'Check the hotfix action can start the branch again'
+  const step = findStep(workflow, 'hotfix', CHECK)
+
+  // The job's workspace, with this repo where the job checks CruGlobal/.github
+  // out, or with a hotfix action from before start-fresh there.
+  const workspaces = []
+  afterAll(() => { for (const dir of workspaces) rmSync(dir, { recursive: true, force: true }) })
+  function workspace ({ olderAction = false } = {}) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'hotfix-workspace-'))
+    workspaces.push(dir)
+    if (olderAction) {
+      const actionDir = path.join(dir, 'cru-github-actions', 'actions', 'hotfix')
+      mkdirSync(actionDir, { recursive: true })
+      writeFileSync(path.join(actionDir, 'action.yml'), "name: Hotfix\ninputs:\n  mode:\n    required: true\n  push-as-app:\n    default: 'false'\nruns:\n  using: 'node24'\n  main: '../../dist/hotfix.js'\n")
+    } else {
+      symlinkSync(root, path.join(dir, 'cru-github-actions'))
+    }
+    return dir
+  }
+  const check = ({ olderAction = false } = {}) => runShellStep(step, {
+    context: { 'inputs.workflow-ref': 'v2', 'inputs.project-name': 'example-app' },
+    runnerEnv: { GITHUB_WORKSPACE: workspace({ olderAction }) }
+  })
+
+  it('checks the hotfix action takes start-fresh only when it is set, before the App is set up or anything is cut', () => {
+    expect(step.step.if).toBe('inputs.start-fresh')
+    expect(names.indexOf(CHECK)).toBeGreaterThan(names.indexOf('Authorize actor'))
+    expect(names.indexOf(CHECK)).toBeLessThan(names.indexOf('Choose who pushes the hotfix branch'))
+    expect(step.step['continue-on-error']).toBeUndefined()
+    // Only a script that reads a file: it never pushes.
+    expect(step.step.run).not.toMatch(/git\s/)
+  })
+
+  it('passes when the hotfix action at workflow-ref takes start-fresh', async () => {
+    const result = await check()
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    expect(result.stdout).not.toMatch(/::error/)
+  })
+
+  it('refuses a hotfix action from before start-fresh, which would add the fix on top instead', async () => {
+    const result = await check({ olderAction: true })
+    expect(result.status).toBe(1)
+    expect(result.stdout.split('\n').filter((line) => line.startsWith('::error'))).toEqual([
+      "::error title=invalid_input::start-fresh is true, but the hotfix action at workflow-ref v2 takes no start-fresh input, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one; refusing to cut a hotfix. Nothing was pushed"
+    ])
+  })
+
+  it('passes start-fresh to the cut, and documents it in the header and the input', () => {
+    expect(findStep(workflow, 'hotfix', 'Cut the hotfix branch').step.with['start-fresh']).toBe('${{ inputs.start-fresh }}')
+    expect(hotfixAction.inputs['start-fresh']).toMatchObject({ required: false, default: 'false' })
+    const text = readFileSync(path.join(root, '.github/workflows/hotfix.yml'), 'utf8')
+    expect(text).toMatch(/# Starting the branch again \(start-fresh\)\./)
+    expect(text).toMatch(/a fix was cut onto the branch but never promoted/)
+    expect(text).toMatch(/production was rolled back past a hotfix of this release/)
   })
 })
 

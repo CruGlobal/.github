@@ -68,6 +68,16 @@ inputs:
       or empty leaves push-token optional. cut.
     required: false
     default: 'false'
+  start-fresh:
+    description: >-
+      true starts the hotfix branch again from the commit production runs,
+      dropping every commit on it, picks the fix onto that, and replaces the
+      branch with a force push that carries a lease on the branch's head as
+      the run read it. The run lists what it dropped. false or empty adds the
+      fix on top of the branch, as before. Anything else refuses the run
+      (invalid_input) before anything is read. cut.
+    required: false
+    default: 'false'
   github-token:
     description: >-
       Token that can read the app repo's branches, commits and workflow runs.
