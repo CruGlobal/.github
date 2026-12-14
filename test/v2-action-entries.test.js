@@ -41,6 +41,10 @@ const ACTIONS = {
   hotfix: {
     inputs: { MODE: 'cut', 'PROJECT-NAME': 'example-app', COMMIT: 'a'.repeat(40), 'EXPECTED-RELEASE': 'release-2026-10-20-10140' },
     error: '::error title=actor_not_allowed::refusing to push a hotfix branch: no authorize-actor check passed earlier in this job'
+  },
+  'select-commit': {
+    inputs: { REPOSITORY: 'example-org/example-app', BRANCH: 'main', 'HEAD-SHA': 'a'.repeat(40), 'REQUIRED-CHECKS': 'test' },
+    error: '::error::Refusing to build: no github-token was given, so no CI run can be read.'
   }
 }
 

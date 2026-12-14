@@ -120,9 +120,18 @@ describe('build-candidate', () => {
       sha: '${{ github.sha }}',
       'default-branch': '${{ github.event.repository.default_branch }}'
     })
+    // The build jobs build the commit setup settled. On a hotfix branch that
+    // is github.sha and nothing else: the step that settles it refuses any
+    // other sha there (v2-build-candidate-sha.test.js), and it runs before
+    // this check.
+    expect(workflow.jobs.setup.outputs.sha).toBe('${{ steps.commit.outputs.sha }}')
+    const { step: commit } = findStep(workflow, 'setup', 'Resolve the commit to build')
+    expect(commit.id).toBe('commit')
+    expect(commit.if).toBeUndefined()
+    expect(commit.env.HOTFIX).toBe('${{ steps.ref.outputs.hotfix }}')
     for (const job of ['build-cloudrun', 'build-ecs', 'build-lambda']) {
       const build = workflow.jobs[job].steps.find((step) => step.name === 'Checkout project')
-      expect(build.with.ref, job).toBe('${{ github.sha }}')
+      expect(build.with.ref, job).toBe('${{ needs.setup.outputs.sha }}')
     }
   })
 })

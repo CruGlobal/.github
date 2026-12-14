@@ -256,6 +256,116 @@ input needs a `workflow-ref` at or after the release that added it, like `v2`.
 ```
 
 
+### select-commit [link](https://github.com/CruGlobal/.github/tree/main/actions/select-commit)
+Picks the commit a pipeline v2 run builds, so a build never starts on a commit whose CI is still running. It walks
+back from the commit the run started on, along the default branch's first-parent history, and judges each commit by
+its own push run of the CI workflow:
+
+- **Passed** (every required check passed): this is the commit to build. `ready` is `true` and `sha` names it.
+- **Failed** (a required check ran and did not pass, or the run finished without it, or the run was cancelled after
+  a job started): the step fails. It never steps back past a failed commit to an older one that passed.
+- **Still running**: walked past.
+- **No result of its own** (its CI run was cancelled before any job reached a runner, which is what GitHub leaves
+  when a newer commit replaces a run that was waiting its turn, or it never had a run): walked past. Its code is
+  tested as part of a newer commit.
+
+So the answer is the newest commit whose CI has finished. If nothing it reaches has finished and CI is still running,
+the step passes with `ready` `false` and nothing should be built. If nothing it reaches has a CI run at all, the step
+fails, because that means CI isn't running on the branch under the `workflow` name.
+
+Commits that land after the run started aren't looked at. Pass `sha` to `build-candidate.yml`'s `sha` input and the
+whole run builds that one commit. A commit that was already built is reused, so a run with no newer passing commit
+changes nothing.
+
+A commit GitHub auto-merge pushed as `github-actions[bot]` has no push run, because a push made with the built-in
+token starts no workflow. It is judged by the pull request's own CI run instead: the one merged pull request whose
+merge made that commit. `fallback-must-run` names checks that must have really run there, not been skipped.
+
+Only jobs with `runs-on` count as checks, matched by exact name:
+- A required check that calls a reusable workflow is never found and fails the build.
+- A matrix leg is named `job (value)`, so the job's bare name is never found either. Point `required-checks` at a
+  plain job that `needs` the matrix and fails when a leg did (`if: always()` plus a check of `needs.*.result`).
+- When several jobs share a name, every one of them has to pass.
+- A skipped job passes, as it does for a branch ruleset, but only in a run where no job failed or was cancelled.
+  GitHub also skips a job when one it `needs` failed, and that skip must not pass.
+
+Hotfix branches: the action judges the default branch only, and fails on any other ref. An app whose pipeline also
+runs on `hotfix/release-…` branches has to leave this step out there and decide for itself what such a build needs.
+`build-candidate.yml` still makes its own check of a hotfix branch.
+
+The job needs `permissions: contents: read, actions: read, pull-requests: read`. It needs no checkout and no cloud
+credentials.
+
+One push run at a time: to stop paying for a full CI run on every commit of a busy branch, an app can put its push
+runs in one concurrency group with `cancel-in-progress: false`. A run that started always finishes, one more waits,
+and a newer commit replaces the waiting one. Change the app's pipeline to this action first: a check that reads only
+the newest commit would fail on a replaced run.
+
+#### Inputs
+| Name              | Required | Description                                                                                              |
+|-------------------|----------|----------------------------------------------------------------------------------------------------------|
+| required-checks   | [x]      | The CI jobs that must pass, by name, one per line or separated by commas.                                 |
+| workflow          | [ ]      | File name of the workflow that runs CI on a push to the branch. Defaults to `ci.yml`.                     |
+| sha               | [ ]      | Build exactly this commit instead. It must be on the branch's history and have passed, or the step fails. |
+| fallback-must-run | [ ]      | Required checks that must have really run when a commit is judged by its pull request's CI run.           |
+| max-commits       | [ ]      | How many commits to walk back at most, 1 to 100. Defaults to `20`.                                        |
+| branch            | [ ]      | The branch the pipeline builds from. Defaults to the repository's default branch.                         |
+| head-sha          | [ ]      | The commit to start from. Defaults to the commit the run started on.                                      |
+| repository        | [ ]      | The app repo, `owner/name`. Defaults to the repo the workflow runs in.                                    |
+| github-token      | [ ]      | Token that can read the repo's commits, workflow runs and pull requests. Defaults to the job's token.     |
+
+#### Outputs
+| Name  | Description                                                                                     |
+|-------|-------------------------------------------------------------------------------------------------|
+| ready | `true` when a commit was picked, `false` when CI hasn't finished anywhere yet. Unset on failure. |
+| sha   | The commit to build. Empty unless `ready` is `true`.                                            |
+
+#### Example
+```yaml
+# .github/workflows/pipeline-v2.yml
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Build this commit instead of the newest one that passed CI.
+        required: false
+...
+  select:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      ready: ${{ steps.select.outputs.ready }}
+      sha: ${{ steps.select.outputs.sha }}
+    steps:
+      - uses: CruGlobal/.github/actions/select-commit@v2
+        id: select
+        with:
+          sha: ${{ inputs.sha }}
+          required-checks: |
+            lint
+            test
+
+  build:
+    needs: select
+    if: needs.select.outputs.ready == 'true'
+    uses: CruGlobal/.github/.github/workflows/build-candidate.yml@v2
+    permissions:
+      id-token: write
+      contents: read
+    with:
+      workflow-ref: v2
+      type: ecs
+      sha: ${{ needs.select.outputs.sha }}
+    secrets: inherit
+```
+
+
 ### flightdeck-sourcemaps [link](https://github.com/CruGlobal/.github/tree/main/actions/flightdeck-sourcemaps)
 Uploads the browser source maps in a directory of built files to Flightdeck, so a minified stack frame from the
 browser shows the original source. It is for apps that build and deploy in their own workflow, for example a build
