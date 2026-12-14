@@ -13,6 +13,7 @@ import {
 } from './aws'
 
 import {
+  assertNotPipelineV2,
   ecrImageTag,
   ecsCluster,
   environmentNickname,
@@ -46,6 +47,13 @@ async function run () {
       [projectName, environment, buildNumber].every(isDefined),
       'Missing required input or environment value. Has "setup-env" action been run?'
     )
+
+    // Pipeline v2 deploys these same services. A v1 deploy would put back an
+    // image v2 never released: in production past v2's authorization and lock,
+    // and in staging as the candidate the next promote ships. Refused before
+    // anything changes. This code loads at workflow-ref, v1 by default, so a
+    // re-run of an earlier v1 deploy is checked too.
+    await assertNotPipelineV2(projectName, environment)
 
     // Secrets are the same for every service and scheduled task — memoize so
     // the run fetches them at most once, and not at all when there is

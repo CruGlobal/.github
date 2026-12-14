@@ -50847,7 +50847,7 @@ var require_dist_cjs19 = __commonJS({
     };
     var ExportTableToPointInTimeCommand = class extends command5(_ep8, _mw05, "ExportTableToPointInTime", ExportTableToPointInTime$) {
     };
-    var GetItemCommand = class extends command5(_ep2, _mw05, "GetItem", GetItem$) {
+    var GetItemCommand2 = class extends command5(_ep2, _mw05, "GetItem", GetItem$) {
     };
     var GetResourcePolicyCommand = class extends command5(_ep5, _mw05, "GetResourcePolicy", GetResourcePolicy$) {
     };
@@ -51159,7 +51159,7 @@ var require_dist_cjs19 = __commonJS({
       ExecuteStatementCommand,
       ExecuteTransactionCommand,
       ExportTableToPointInTimeCommand,
-      GetItemCommand,
+      GetItemCommand: GetItemCommand2,
       GetResourcePolicyCommand,
       ImportTableCommand,
       ListBackupsCommand,
@@ -51640,7 +51640,7 @@ var require_dist_cjs19 = __commonJS({
     exports2.FailureException$ = FailureException$;
     exports2.Get$ = Get$;
     exports2.GetItem$ = GetItem$;
-    exports2.GetItemCommand = GetItemCommand;
+    exports2.GetItemCommand = GetItemCommand2;
     exports2.GetItemInput$ = GetItemInput$;
     exports2.GetItemOutput$ = GetItemOutput$;
     exports2.GetResourcePolicy$ = GetResourcePolicy$;

@@ -16,6 +16,7 @@ import {
 
 import {
   DynamoDBClient,
+  GetItemCommand,
   UpdateItemCommand
 } from '@aws-sdk/client-dynamodb'
 
@@ -129,6 +130,16 @@ export async function ecsBuildNumber (projectName) {
     UpdateExpression: 'SET #buildNumber = if_not_exists(#buildNumber, :base) + :num',
     ReturnValues: 'UPDATED_NEW'
   }))).Attributes.BuildNumber.N
+}
+
+export async function appInfoPipelineVersion (projectName, environment) {
+  const client = new DynamoDBClient({...RETRY_CONFIG})
+  const { Item } = await client.send(new GetItemCommand({
+    TableName: 'CruApplicationInfo',
+    Key: { Project: { 'S': projectName }, Environment: { 'S': environment } },
+    ProjectionExpression: 'PipelineVersion'
+  }))
+  return Item?.PipelineVersion?.S
 }
 
 export async function eventBridgeListRules (prefix) {
