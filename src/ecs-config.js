@@ -1,4 +1,5 @@
 import {
+  appInfoPipelineVersion,
   ecrGetImageDigest,
   ssmParameters
 } from './aws'
@@ -58,6 +59,38 @@ export function ecsCluster (environment) {
       return 'lab'
     default:
       return 'stage'
+  }
+}
+
+// Pipeline v2 deploys only staging and production, and app info is keyed by
+// their long names. Any other environment stays with v1, so it is not checked.
+export function pipelineV2Environment (environment) {
+  switch (environment) {
+    case 'production':
+    case 'prod':
+      return 'production'
+    case 'staging':
+    case 'stage':
+      return 'staging'
+    default:
+      return null
+  }
+}
+
+// An app's v2 module writes PipelineVersion "2" on its app info row. A row
+// without it, or no row at all, is an app v1 still deploys.
+export async function assertNotPipelineV2 (projectName, environment) {
+  const appInfoEnvironment = pipelineV2Environment(environment)
+  if (!appInfoEnvironment) return
+
+  let version
+  try {
+    version = await appInfoPipelineVersion(projectName, appInfoEnvironment)
+  } catch (error) {
+    throw new Error(`Could not read the CruApplicationInfo row for ${projectName} (${appInfoEnvironment}), so this deploy cannot tell whether pipeline v2 deploys the app: ${error.message}. Nothing was deployed. Re-run the job, and if it fails again, check that the deploy role can read that table.`, { cause: error })
+  }
+  if (version === '2') {
+    throw new Error(`${projectName} deploys through pipeline v2 in ${appInfoEnvironment}, so the v1 deploy refuses it. Nothing was deployed. Deploy it through pipeline v2.`)
   }
 }
 
