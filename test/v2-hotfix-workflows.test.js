@@ -1,8 +1,9 @@
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import { generateKeyPairSync, createPrivateKey, verify } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import * as esbuild from 'esbuild'
 import { root, loadYaml, findStep, runShellStep, removeFakes, workflowAndActionFiles } from './support/workflow-steps.js'
 import { MODES } from '../src/hotfix.js'
 
@@ -293,27 +294,49 @@ describe('hotfix.yml: start-fresh', () => {
   const names = workflow.jobs.hotfix.steps.map((s) => s.name)
   const CHECK = 'Check the hotfix action can start the branch again'
   const step = findStep(workflow, 'hotfix', CHECK)
+  // The text the check looks for in the action's built code.
+  const MARKER = step.step.run.match(/grep -Fq '([^']+)' "\$GITHUB_WORKSPACE\/cru-github-actions\/dist\/hotfix\.js"/)?.[1]
+  const OLD_DIST = "// a hotfix action from before start-fresh\nrun()\n"
 
-  // The job's workspace, with this repo where the job checks CruGlobal/.github
-  // out, or with a hotfix action from before start-fresh there.
+  // The hotfix action's code as esbuild.config.mjs builds it from this
+  // checkout, so the check is run against the real dist/hotfix.js, which the
+  // repo only gets once a bot rebuilds it after the merge.
+  let built = ''
+  beforeAll(async () => {
+    const result = await esbuild.build({
+      entryPoints: [path.join(root, 'src/entry/hotfix.js')],
+      bundle: true,
+      platform: 'node',
+      target: 'node24',
+      write: false,
+      logLevel: 'silent'
+    })
+    built = result.outputFiles[0].text
+  }, 120000)
+
+  // The job's workspace, with the hotfix action where the job checks
+  // CruGlobal/.github out: its action.yml as it is in this checkout, or from
+  // before start-fresh, and its dist/hotfix.js as built from this checkout,
+  // or from before start-fresh.
   const workspaces = []
   afterAll(() => { for (const dir of workspaces) rmSync(dir, { recursive: true, force: true }) })
-  function workspace ({ olderAction = false } = {}) {
+  function workspace ({ action, dist }) {
     const dir = mkdtempSync(path.join(tmpdir(), 'hotfix-workspace-'))
     workspaces.push(dir)
-    if (olderAction) {
-      const actionDir = path.join(dir, 'cru-github-actions', 'actions', 'hotfix')
-      mkdirSync(actionDir, { recursive: true })
-      writeFileSync(path.join(actionDir, 'action.yml'), "name: Hotfix\ninputs:\n  mode:\n    required: true\n  push-as-app:\n    default: 'false'\nruns:\n  using: 'node24'\n  main: '../../dist/hotfix.js'\n")
-    } else {
-      symlinkSync(root, path.join(dir, 'cru-github-actions'))
-    }
+    const actions = path.join(dir, 'cru-github-actions')
+    mkdirSync(path.join(actions, 'actions', 'hotfix'), { recursive: true })
+    mkdirSync(path.join(actions, 'dist'), { recursive: true })
+    writeFileSync(path.join(actions, 'actions', 'hotfix', 'action.yml'), action)
+    if (dist !== null) writeFileSync(path.join(actions, 'dist', 'hotfix.js'), dist)
     return dir
   }
-  const check = ({ olderAction = false } = {}) => runShellStep(step, {
+  const NEW_ACTION = readFileSync(path.join(root, 'actions/hotfix/action.yml'), 'utf8')
+  const OLD_ACTION = "name: Hotfix\ninputs:\n  mode:\n    required: true\n  push-as-app:\n    default: 'false'\nruns:\n  using: 'node24'\n  main: '../../dist/hotfix.js'\n"
+  const check = (files) => runShellStep(step, {
     context: { 'inputs.workflow-ref': 'v2', 'inputs.project-name': 'example-app' },
-    runnerEnv: { GITHUB_WORKSPACE: workspace({ olderAction }) }
+    runnerEnv: { GITHUB_WORKSPACE: workspace(files) }
   })
+  const REFUSAL = "::error title=invalid_input::start-fresh is true, but the hotfix action's built code (dist/hotfix.js) at workflow-ref v2 has no start-fresh, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one (a branch's dist/ is rebuilt only once it merges); refusing to cut a hotfix. Nothing was pushed"
 
   it('checks the hotfix action takes start-fresh only when it is set, before the App is set up or anything is cut', () => {
     expect(step.step.if).toBe('inputs.start-fresh')
@@ -324,18 +347,29 @@ describe('hotfix.yml: start-fresh', () => {
     expect(step.step.run).not.toMatch(/git\s/)
   })
 
-  it('passes when the hotfix action at workflow-ref takes start-fresh', async () => {
-    const result = await check()
+  // The code that runs is dist/hotfix.js; action.yml says nothing about it.
+  it('looks for text only the start-fresh code has, in the built code, not in action.yml', () => {
+    expect(MARKER).toBe('start-fresh must be true or false')
+    expect(step.step.run).not.toContain('action.yml')
+    expect(built).toContain(MARKER)
+    expect(readFileSync(path.join(root, 'src/hotfix.js'), 'utf8')).toContain(`return { refusal: \`${MARKER}, not '`)
+  })
+
+  it('passes when the hotfix action at workflow-ref has the start-fresh code', async () => {
+    const result = await check({ action: NEW_ACTION, dist: built })
     expect(result.status, result.stdout + result.stderr).toBe(0)
     expect(result.stdout).not.toMatch(/::error/)
   })
 
-  it('refuses a hotfix action from before start-fresh, which would add the fix on top instead', async () => {
-    const result = await check({ olderAction: true })
+  it.each([
+    ['an action from before start-fresh', { action: OLD_ACTION, dist: OLD_DIST }],
+    // A ref whose dist/ the bot has not rebuilt yet: an unmerged branch.
+    ['an action.yml that takes start-fresh with a dist/hotfix.js from before it', { action: NEW_ACTION, dist: OLD_DIST }],
+    ['no dist/hotfix.js at all', { action: NEW_ACTION, dist: null }]
+  ])('refuses %s, which would add the fix on top instead', async (_label, files) => {
+    const result = await check(files)
     expect(result.status).toBe(1)
-    expect(result.stdout.split('\n').filter((line) => line.startsWith('::error'))).toEqual([
-      "::error title=invalid_input::start-fresh is true, but the hotfix action at workflow-ref v2 takes no start-fresh input, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one; refusing to cut a hotfix. Nothing was pushed"
-    ])
+    expect(result.stdout.split('\n').filter((line) => line.startsWith('::error'))).toEqual([REFUSAL])
   })
 
   it('passes start-fresh to the cut, and documents it in the header and the input', () => {
@@ -345,6 +379,18 @@ describe('hotfix.yml: start-fresh', () => {
     expect(text).toMatch(/# Starting the branch again \(start-fresh\)\./)
     expect(text).toMatch(/a fix was cut onto the branch but never promoted/)
     expect(text).toMatch(/production was rolled back past a hotfix of this release/)
+    // Only a push that replaces a branch is forced.
+    expect(text).toContain('#      start-fresh and no branch yet, or a branch already at the release\'s\n#      commit, the push is a plain one.')
+    // What start-fresh cannot stop, in the header and the input.
+    expect(text).toContain("# What start-fresh cannot stop: a candidate already built from a dropped\n# commit stays on release-candidate, and can be promoted, until the new\n# hotfix's candidate replaces it there. If the new hotfix's build fails,\n# nothing replaces it. So don't promote a candidate built before a\n# start-fresh run.")
+    const description = workflow.on.workflow_call.inputs['start-fresh'].description
+    expect(description).toContain("It cannot stop a candidate already built from a dropped commit: that one can still be promoted until the new hotfix's candidate replaces it on release-candidate, or for as long as it stays there if the new build fails, so don't promote a candidate built before the run.")
+    // Every line of the input's description is wrapped like the rest.
+    const lines = text.split('\n')
+    const from = lines.indexOf('      start-fresh:')
+    const block = lines.slice(from + 1, lines.findIndex((line, i) => i > from && /^ {6}\S/.test(line)))
+    expect(block.length).toBeGreaterThan(10)
+    for (const line of block) expect(line.length, line).toBeLessThanOrEqual(80)
   })
 })
 

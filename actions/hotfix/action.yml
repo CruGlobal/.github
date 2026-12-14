@@ -71,10 +71,13 @@ inputs:
   start-fresh:
     description: >-
       true starts the hotfix branch again from the commit production runs,
-      dropping every commit on it, picks the fix onto that, and replaces the
-      branch with a force push that carries a lease on the branch's head as
-      the run read it. The run lists what it dropped. false or empty adds the
-      fix on top of the branch, as before. Anything else refuses the run
+      dropping every commit on it, and picks the fix onto that. A branch that
+      exists and is not at that commit is replaced with a force push that
+      carries a lease on its head as the run read it; otherwise the push is a
+      plain one. The run lists what it dropped. A re-run (a run attempt
+      after the first) keeps a branch that starts with a pick of the fix,
+      with what was added on top since. false or empty adds the fix on top
+      of the branch, as before. Anything else refuses the run
       (invalid_input) before anything is read. cut.
     required: false
     default: 'false'

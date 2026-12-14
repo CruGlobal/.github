@@ -63,10 +63,10 @@ const FIRST = (fix) => normalReleaseFirst({ fix, branch: BRANCH, defaultBranch: 
 const FRESH_WAY = (fx) => `To drop what is on it instead and start it again from ${fx.release.slice(0, 12)}, the commit production runs, run this workflow again with start-fresh.`
 
 // Run cutHotfix from a fresh full-history clone, as hotfix.yml does.
-async function cut (fx, { commit = fx.fix, expectedRelease = RELEASE, ledger, startFresh = false } = {}) {
+async function cut (fx, { commit = fx.fix, expectedRelease = RELEASE, ledger, startFresh = false, rerun = false, git } = {}) {
   const fake = ledger ?? fakeLedger([ledgerRow(RELEASE, fx.release)])
   const runner = fx.clone()
-  const result = await cutHotfix({ git: gitIn(runner), project: PROJECT, commit, expectedRelease, readLedger: fake.readLedger, startFresh })
+  const result = await cutHotfix({ git: (git ?? gitIn)(runner), project: PROJECT, commit, expectedRelease, readLedger: fake.readLedger, startFresh, rerun })
   return { result, runner, calls: fake.calls }
 }
 
@@ -1036,7 +1036,7 @@ describe('cutHotfix with start-fresh', () => {
     const first = await cut(fx, { commit: other })
     const { result, calls } = await cut(fx, { startFresh: true })
     expect(result).toMatchObject({ pushed: true, alreadyApplied: false, appliedAs: result.head })
-    expect(result.startFresh).toEqual({ outcome: 'replaced', from: first.result.head, dropped: [{ sha: first.result.head, subject: 'fix: line 11' }] })
+    expect(result.startFresh).toEqual({ outcome: 'replaced', from: first.result.head, dropped: [{ sha: first.result.head, subject: 'fix: line 11' }], later: [], released: [], releasedUnknown: '' })
     // The branch is the release plus this fix, and nothing else.
     expect(fx.refs()[BRANCH_REF]).toBe(result.head)
     expect(parentsOf(fx, result.head)).toEqual([fx.release])
@@ -1076,9 +1076,102 @@ describe('cutHotfix with start-fresh', () => {
     const after = fx.refs()
     const again = await cut(fx, { startFresh: true })
     expect(again.result).toMatchObject({ pushed: false, alreadyApplied: true, head: first.result.head, appliedAs: first.result.head })
-    expect(again.result.startFresh).toEqual({ outcome: 'only_this_fix', from: first.result.head, dropped: [] })
+    expect(again.result.startFresh).toEqual({ outcome: 'only_this_fix', from: first.result.head, dropped: [], later: [], released: [], releasedUnknown: '' })
     expect(fx.refs()).toEqual(after)
     expect(again.calls).toHaveLength(1)
+  })
+
+  // Run 1 (start-fresh, this fix) pushes, then fails at the build dispatch.
+  // Run 2 (another fix, without start-fresh) adds its pick on top. A re-run
+  // of run 1 must not drop run 2's pick.
+  it('keeps a pick another run added on a re-run of a start-fresh run that pushed, and pushes nothing', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    await cut(fx, { commit: other })
+    const first = await cut(fx, { startFresh: true })
+    const second = await cut(fx, { commit: other })
+    expect(parentsOf(fx, second.result.head)).toEqual([first.result.head])
+    const after = fx.refs()
+    const again = await cut(fx, { startFresh: true, rerun: true })
+    expect(again.result).toMatchObject({ pushed: false, alreadyApplied: true, head: second.result.head, appliedAs: first.result.head })
+    expect(again.result.startFresh).toEqual({ outcome: 'rerun_kept', from: second.result.head, dropped: [], later: [{ sha: second.result.head, subject: 'fix: line 11' }], released: [], releasedUnknown: '' })
+    expect(fx.refs()).toEqual(after)
+    expect(again.calls).toHaveLength(1)
+    // A new run, not a re-run, starts the branch again as asked.
+    const fresh = await cut(fx, { startFresh: true })
+    expect(fresh.result.startFresh.dropped.map(({ sha }) => sha)).toEqual([first.result.head, second.result.head])
+    expect(parentsOf(fx, fresh.result.head)).toEqual([fx.release])
+  })
+
+  it('still starts the branch again on a re-run when the first commit on it is not a pick of this fix', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    const first = await cut(fx, { commit: other })
+    const second = await cut(fx)
+    const { result } = await cut(fx, { startFresh: true, rerun: true })
+    expect(result.startFresh).toMatchObject({ outcome: 'replaced', dropped: [{ sha: first.result.head, subject: 'fix: line 11' }, { sha: second.result.head, subject: 'fix: line 8 is off by one' }] })
+    expect(result.pushed).toBe(true)
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
+  })
+
+  it('refuses as branch_not_clean on a re-run that keeps a branch build-candidate would refuse, and says a new run drops it', async () => {
+    const fx = app()
+    const first = await cut(fx, { startFresh: true })
+    fx.git(['fetch', '--quiet', 'origin'])
+    fx.git(['checkout', '--quiet', '-b', 'hand', first.result.head])
+    fx.commit('quick tweak', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 8: 'const line8 = 8 + 1', 12: 'const line12 = 0' }) })
+    fx.push(`hand:${BRANCH_REF}`)
+    const before = fx.refs()
+    const error = await refusal(cut(fx, { startFresh: true, rerun: true }))
+    expect(error.reason).toBe(REASONS.branchNotClean)
+    expect(error.message).toMatch(/already exists and is not a branch this workflow would cut: .* is not a cherry-pick/)
+    expect(error.message.endsWith(`A person needs to look at it; build-candidate refuses to build it as it is. To drop what is on it instead and start it again from ${fx.release.slice(0, 12)}, the commit production runs, start a new run of this workflow with start-fresh; a re-run of this one keeps the branch, since it starts with a cherry-pick of ${fx.fix.slice(0, 12)}. ${LOCKED}`)).toBe(true)
+    expect(fx.refs()).toEqual(before)
+  })
+
+  // Promote's GitHub Release tags the commit it promotes, so a release tag
+  // on a dropped commit says production ran it once.
+  it('names the release tags on the commits it drops, lightweight or annotated, and only those', async () => {
+    const fx = app()
+    const other = otherFix(fx)
+    const first = await cut(fx)
+    const second = await cut(fx, { commit: other })
+    fx.git(['tag', '--annotate', '--message', 'a release', NEWER_RELEASE, first.result.head], fx.origin)
+    fx.originGit(['tag', 'release-2026-10-23-10160', second.result.head])
+    fx.originGit(['tag', 'release-10170', second.result.head])
+    // Not a release tag, and a release tag on a commit it keeps.
+    fx.originGit(['tag', 'v1.2.3', second.result.head])
+    fx.originGit(['tag', RELEASE, fx.release])
+    const { result } = await cut(fx, { startFresh: true })
+    expect(result.pushed).toBe(true)
+    expect(result.startFresh).toMatchObject({
+      outcome: 'replaced',
+      released: [{ sha: first.result.head, tags: [NEWER_RELEASE] }, { sha: second.result.head, tags: ['release-10170', 'release-2026-10-23-10160'] }],
+      releasedUnknown: ''
+    })
+  })
+
+  it('still pushes, saying why, when the release tags cannot be read', async () => {
+    const fx = app()
+    await cut(fx, { commit: otherFix(fx) })
+    const noTags = (dir) => {
+      const git = gitIn(dir)
+      return (args, opts) => args[0] === 'ls-remote' && args.includes('--tags')
+        ? Promise.resolve({ code: 128, stdout: '', stderr: 'fatal: unable to access the remote\n' })
+        : git(args, opts)
+    }
+    const { result } = await cut(fx, { startFresh: true, git: noTags })
+    expect(result.pushed).toBe(true)
+    expect(result.startFresh).toMatchObject({ outcome: 'replaced', released: [], releasedUnknown: 'listing the release tags failed (git exit 128: fatal: unable to access the remote)' })
+  })
+
+  it('starts a branch behind the release again with a lease, dropping nothing', async () => {
+    const fx = app()
+    fx.push(`${fx.initial}:${BRANCH_REF}`)
+    const { result } = await cut(fx, { startFresh: true })
+    expect(result).toMatchObject({ pushed: true, startFresh: { outcome: 'replaced', from: fx.initial, dropped: [] } })
+    expect(fx.refs()[BRANCH_REF]).toBe(result.head)
+    expect(parentsOf(fx, result.head)).toEqual([fx.release])
   })
 
   it('drops a branch the cut refuses as branch_not_clean, which no one can reset by hand on a locked repo', async () => {
@@ -1088,7 +1181,7 @@ describe('cutHotfix with start-fresh', () => {
     fx.push(`hand:${BRANCH_REF}`)
     expect((await refusal(cut(fx))).reason).toBe(REASONS.branchNotClean)
     const { result } = await cut(fx, { startFresh: true })
-    expect(result.startFresh).toEqual({ outcome: 'replaced', from: tweak, dropped: [{ sha: tweak, subject: 'quick tweak' }] })
+    expect(result.startFresh).toEqual({ outcome: 'replaced', from: tweak, dropped: [{ sha: tweak, subject: 'quick tweak' }], later: [], released: [], releasedUnknown: '' })
     expect((await verify(fx)).commits.map((c) => c.source)).toEqual([fx.fix])
   })
 
@@ -1115,6 +1208,42 @@ describe('cutHotfix with start-fresh', () => {
     const error = await refusal(cut(fx, { ledger, startFresh: true }))
     expect(error.reason).toBe(REASONS.branchMoved)
     expect(error.message).toBe(`${BRANCH} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Look at what is on it now before running the hotfix again: with start-fresh, the next run drops that too, and without it, the next run adds the fix on top of it`)
+    expect(fx.refs()[BRANCH_REF]).toBe(raced)
+  })
+
+  it('refuses as branch_moved, and does not make the branch again, when it is deleted before the push', async () => {
+    const fx = app()
+    await cut(fx, { commit: otherFix(fx) })
+    const ledger = fakeLedger([ledgerRow(RELEASE, fx.release)], () => {
+      fx.push(`:${BRANCH_REF}`)
+      return [ledgerRow(RELEASE, fx.release)]
+    })
+    const error = await refusal(cut(fx, { ledger, startFresh: true }))
+    expect(error.reason).toBe(REASONS.branchMoved)
+    expect(fx.refs()[BRANCH_REF]).toBeUndefined()
+  })
+
+  // The lease is on the sha the run read, not on what it fetched after.
+  it('refuses as branch_moved when the branch is force-pushed between reading it and fetching it', async () => {
+    const fx = app()
+    await cut(fx, { commit: otherFix(fx) })
+    let raced = ''
+    const racing = (dir) => {
+      const git = gitIn(dir)
+      let done = false
+      return async (args, opts) => {
+        const result = await git(args, opts)
+        if (!done && args[0] === 'ls-remote' && args.includes('--heads')) {
+          done = true
+          fx.git(['checkout', '--quiet', '-b', 'racer', fx.release])
+          raced = fx.commit('someone else', { 'other.txt': 'x\n' })
+          fx.push(`+racer:${BRANCH_REF}`)
+        }
+        return result
+      }
+    }
+    const error = await refusal(cut(fx, { startFresh: true, git: racing }))
+    expect(error.reason).toBe(REASONS.branchMoved)
     expect(fx.refs()[BRANCH_REF]).toBe(raced)
   })
 

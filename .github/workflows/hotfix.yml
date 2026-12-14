@@ -37,15 +37,16 @@ name: Hotfix
 #      pick that changes a file under .github/workflows (see below); nothing
 #      is pushed.
 #   6. Read the ledger again, then push the branch. A plain push, never
-#      forced, and only to hotfix/<release tag>. The one exception is
-#      start-fresh, whose push replaces the branch: a force push with a lease
-#      on the branch's head as the run read it, so a branch that moved in the
-#      meantime is refused (branch_moved), not overwritten. This workflow
-#      never pushes to the default branch and never deletes a branch. It
-#      pushes as the GitHub App the caller names in push-app-client-id, with
-#      a token for the app repo alone and contents: write alone (see
-#      "Pushing as a GitHub App" below), or with authz-token when the caller
-#      names none.
+#      forced, and only to hotfix/<release tag>. The one exception is a
+#      start-fresh run that replaces a branch that exists: a force push with
+#      a lease on the branch's head as the run read it, so a branch that
+#      moved in the meantime is refused (branch_moved), not overwritten. With
+#      start-fresh and no branch yet, or a branch already at the release's
+#      commit, the push is a plain one. This workflow never pushes to the
+#      default branch and never deletes a branch. It pushes as the GitHub App
+#      the caller names in push-app-client-id, with a token for the app repo
+#      alone and contents: write alone (see "Pushing as a GitHub App" below),
+#      or with authz-token when the caller names none.
 #   7. Dispatch the app's .github/workflows/pipeline-v2.yml on the branch. It
 #      builds a candidate with build-candidate.yml, whose hotfix check accepts
 #      only the live release plus clean cherry-picks of default-branch
@@ -94,19 +95,38 @@ name: Hotfix
 #
 # The run then starts the branch again from the commit production runs (the
 # commit a new branch starts at), picks the fix onto it, and replaces the
-# branch with a force push. The push carries a lease on the branch's head as
+# branch with a force push. That push carries a lease on the branch's head as
 # the run read it, so a branch that moved in the meantime is refused
 # (branch_moved), never overwritten. Every other check runs as before. The
 # run's notice and summary list the commits it dropped, by short sha and
-# subject, and its log lists every one. When the branch does not exist,
-# start-fresh changes nothing. When it is already at the commit production
-# runs, or holds only a cherry-pick of this same fix on top of it, there is
-# nothing to drop and the run says so; that is also how a re-run of a
-# start-fresh run that pushed finds it, so the re-run pushes nothing. To keep
-# one of the dropped fixes, run the hotfix for it again afterwards, without
-# start-fresh. A branch the cut refuses as branch_not_clean can be dropped
-# the same way. Where a ruleset guards hotfix/* branches, it must let the
-# pusher force-push them too, or the push is refused (push_refused).
+# subject, and its log lists every one. A dropped commit with a release tag
+# gets a warning: production ran it once. After a rollback past that
+# release, dropping it is what start-fresh is for, but if the deployment
+# ledger missed a write, production may run it now, and the next promote
+# takes that fix out of production.
+#
+# When the branch does not exist, start-fresh changes nothing, and the push
+# is a plain one. When it is already at the commit production runs, or holds
+# only a cherry-pick of this same fix on top of it, there is nothing to drop
+# and the run says so; a branch at that commit gets a plain push too, and one
+# that holds the pick gets none. That is also how a re-run of a start-fresh
+# run that pushed finds it, so the re-run pushes nothing. A re-run (a run
+# attempt after the first) also keeps a branch whose first commit after the
+# release is a cherry-pick of this same fix with more on top: its first
+# attempt most likely pushed and then failed, and another run added its fix
+# since, which starting again would drop. The run says what it kept; a new
+# run with start-fresh drops it.
+#
+# To keep one of the dropped fixes, run the hotfix for it again afterwards,
+# without start-fresh. A branch the cut refuses as branch_not_clean can be
+# dropped the same way. Where a ruleset guards hotfix/* branches, it must let
+# the pusher force-push them too, or the push is refused (push_refused).
+#
+# What start-fresh cannot stop: a candidate already built from a dropped
+# commit stays on release-candidate, and can be promoted, until the new
+# hotfix's candidate replaces it there. If the new hotfix's build fails,
+# nothing replaces it. So don't promote a candidate built before a
+# start-fresh run.
 #
 # Production can move after the push. A hotfix only ever ships on top of the
 # release production runs: build-candidate refuses to build a hotfix branch
@@ -249,11 +269,15 @@ on:
           should not ship, or when production was rolled back past a hotfix
           of this release. The run lists the commits it dropped. With no
           branch, or a branch with nothing to drop, the run does what it
-          would without start-fresh. false, the default, adds the fix on top
-          of the branch as before, so several fixes can ship in one promote. The hotfix action checked out at
-          workflow-ref must take the start-fresh input (the release that
-          added this input, or later); with an older one, true refuses the
-          run (invalid_input).
+          would without start-fresh. It cannot stop a candidate already
+          built from a dropped commit: that one can still be promoted until
+          the new hotfix's candidate replaces it on release-candidate, or for
+          as long as it stays there if the new build fails, so don't promote
+          a candidate built before the run. false, the default, adds the fix
+          on top of the branch as before, so several fixes can ship in one
+          promote. The hotfix action checked out at workflow-ref must have
+          the start-fresh code (the release that added this input, or
+          later); with an older one, true refuses the run (invalid_input).
       trusted-automation-actor-ids:
         type: string
         required: false
@@ -639,16 +663,20 @@ jobs:
           path: app
 
       # The hotfix action comes from workflow-ref, which can be an older
-      # release than this file. One that does not take start-fresh would
-      # ignore it, with only a warning, and add the fix on top of the branch
-      # the caller asked to start again.
+      # release than this file. One without the start-fresh code would ignore
+      # the input and add the fix on top of the branch the caller asked to
+      # start again. The code that runs is the action's dist/hotfix.js, not
+      # its action.yml, and a bot rebuilds dist/ only after a merge, so a ref
+      # whose action.yml takes start-fresh can still run code from before it.
+      # So the check looks in dist/hotfix.js for text only the start-fresh
+      # code has: its refusal of a start-fresh that is not true or false.
       - name: Check the hotfix action can start the branch again
         if: inputs.start-fresh
         env:
           WORKFLOW_REF: ${{ inputs.workflow-ref }}
         run: |
-          if ! grep -Eq '^  start-fresh:' "$GITHUB_WORKSPACE/cru-github-actions/actions/hotfix/action.yml"; then
-            echo "::error title=invalid_input::start-fresh is true, but the hotfix action at workflow-ref ${WORKFLOW_REF//[$'\r\n']/ } takes no start-fresh input, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one; refusing to cut a hotfix. Nothing was pushed"
+          if ! grep -Fq 'start-fresh must be true or false' "$GITHUB_WORKSPACE/cru-github-actions/dist/hotfix.js"; then
+            echo "::error title=invalid_input::start-fresh is true, but the hotfix action's built code (dist/hotfix.js) at workflow-ref ${WORKFLOW_REF//[$'\r\n']/ } has no start-fresh, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one (a branch's dist/ is rebuilt only once it merges); refusing to cut a hotfix. Nothing was pushed"
             exit 1
           fi
 

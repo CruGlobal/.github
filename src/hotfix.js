@@ -1,7 +1,8 @@
 import * as core from '@actions/core'
 import { getOctokit } from '@actions/github'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { AttemptNotAuthorized, assertAttemptAuthorized } from './v2/attempt-guard.js'
+import { AttemptNotAuthorized, assertAttemptAuthorized, currentRunAttempt } from './v2/attempt-guard.js'
 import { shaFromTags } from './flightdeck-release-event.js'
 import {
   HotfixRefusal,
@@ -149,6 +150,24 @@ const markdownText = (text) => String(text ?? '').replace(/[\\`*_{}[\]()<>#+\-.!
 const NOTICE_DROPPED = 10
 const SUMMARY_DROPPED = 50
 
+const commits = (count) => `${count} ${count === 1 ? 'commit' : 'commits'}`
+
+// The first few of `list` ({ sha, subject }) for a notice, by short sha and
+// subject, then how many more.
+function noticeList (list) {
+  const listed = list.slice(0, NOTICE_DROPPED).map(({ sha, subject }) => `${short(sha)} ${subject}`).join('; ')
+  return list.length > NOTICE_DROPPED ? `${listed}; and ${list.length - NOTICE_DROPPED} more (see the log)` : listed
+}
+
+// The same for the run summary, as Markdown list items under a line.
+function summaryList (list) {
+  const more = list.length > SUMMARY_DROPPED ? [`  - and ${list.length - SUMMARY_DROPPED} more (see the log)`] : []
+  return [...list.slice(0, SUMMARY_DROPPED).map(({ sha, subject }) => `  - \`${short(sha)}\` ${markdownText(subject)}`), ...more]
+}
+
+// What start-fresh cannot undo, said wherever it says what it dropped.
+const OLDER_CANDIDATE = "A candidate already built from a dropped commit can still be promoted until this hotfix's candidate replaces it on release-candidate, and if this hotfix's build fails, nothing replaces it. Don't promote a candidate built before this run"
+
 // What start-fresh did, in one line for the notice, or '' when it was not
 // asked for.
 export function startFreshNotice ({ release, branch, base, commit, startFresh }) {
@@ -161,31 +180,76 @@ export function startFreshNotice ({ release, branch, base, commit, startFresh })
       return `start-fresh: ${branch} was already at ${at}, so there was nothing to drop`
     case 'only_this_fix':
       return `start-fresh: ${branch} already held only a cherry-pick of ${short(commit)} on top of ${at}, so there was nothing to drop`
+    case 'rerun_kept': {
+      const { later } = startFresh
+      const them = later.length === 1 ? 'it' : 'them'
+      return `start-fresh: this is a re-run, and ${branch} already starts with a cherry-pick of ${short(commit)} on top of ${at}, as an earlier attempt of this run leaves it. So it was not started again, and the ${commits(later.length)} after that pick, which another run may have added since, ${later.length === 1 ? 'was' : 'were'} kept: ${noticeList(later)}. To drop ${them}, start a new run with start-fresh; a re-run keeps ${them}`
+    }
     default: {
       const { dropped } = startFresh
       if (dropped.length === 0) {
         return `start-fresh: ${branch} was at ${short(startFresh.from)}, which holds no commit that ${release} does not, and was started again from ${at}`
       }
-      const listed = dropped.slice(0, NOTICE_DROPPED).map(({ sha, subject }) => `${short(sha)} ${subject}`).join('; ')
-      const more = dropped.length > NOTICE_DROPPED ? `; and ${dropped.length - NOTICE_DROPPED} more (see the log)` : ''
-      return `start-fresh: ${branch} was at ${short(startFresh.from)} and was started again from ${at}, dropping ${dropped.length} ${dropped.length === 1 ? 'commit' : 'commits'}: ${listed}${more}`
+      return `start-fresh: ${branch} was at ${short(startFresh.from)} and was started again from ${at}, dropping ${commits(dropped.length)}: ${noticeList(dropped)}. ${OLDER_CANDIDATE}`
     }
   }
+}
+
+// A warning when start-fresh dropped a commit with a release tag, which
+// production ran at some point, or could not tell; '' otherwise. A rollback
+// past that release is what start-fresh is for, so this never refuses: it
+// only says what it means if the ledger is wrong.
+export function startFreshWarning ({ release, startFresh }) {
+  if (startFresh?.outcome !== 'replaced' || startFresh.dropped.length === 0) return ''
+  if (startFresh.releasedUnknown) {
+    return `start-fresh could not read the app repo's release tags (${startFresh.releasedUnknown}), so it could not tell whether production ever ran a commit it dropped. If one has a release-* tag and the deployment ledger missed a write, production may run that release now, and then the next promote takes that fix out of production`
+  }
+  const { released } = startFresh
+  if (released.length === 0) return ''
+  const tags = released.flatMap(({ tags }) => tags)
+  const one = tags.length === 1
+  const those = one ? tags[0] : 'those releases'
+  const named = released.map(({ sha, tags }) => `${short(sha)} (${tags.join(', ')})`).join(', ')
+  return `start-fresh dropped ${released.length === 1 ? 'a commit' : 'commits'} with a release tag, so production ran ${one ? 'that release' : 'those releases'} at some point: ${named}. The deployment ledger says production runs ${release} now. After a rollback past ${those}, dropping ${released.length === 1 ? 'it' : 'them'} is what start-fresh is for. But if the ledger missed a write, production may run ${those} now, and then the next promote takes ${released.length === 1 ? 'that fix' : 'those fixes'} out of production`
 }
 
 // The run summary's lines for start-fresh, or none when it was not asked
 // for.
 function startFreshSummary ({ startFresh }) {
   if (!startFresh) return []
+  if (startFresh.outcome === 'rerun_kept') {
+    const { later } = startFresh
+    const them = later.length === 1 ? 'it' : 'them'
+    return [
+      `- start-fresh: this is a re-run, and the branch already starts with a cherry-pick of this fix on top of the commit production runs, so it was not started again. The ${commits(later.length)} after that pick ${later.length === 1 ? 'was' : 'were'} kept. To drop ${them}, start a new run with start-fresh; a re-run keeps ${them}:`,
+      ...summaryList(later)
+    ]
+  }
   if (startFresh.outcome !== 'replaced') return ['- start-fresh: there was nothing on the branch to drop.']
   const { dropped } = startFresh
   if (dropped.length === 0) return [`- start-fresh: the branch was at \`${short(startFresh.from)}\`, which holds nothing the release does not. It was started again from the commit production runs.`]
-  const more = dropped.length > SUMMARY_DROPPED ? [`  - and ${dropped.length - SUMMARY_DROPPED} more (see the log)`] : []
   return [
-    `- start-fresh: the branch was at \`${short(startFresh.from)}\`. It was started again from the commit production runs, dropping ${dropped.length} ${dropped.length === 1 ? 'commit' : 'commits'}:`,
-    ...dropped.slice(0, SUMMARY_DROPPED).map(({ sha, subject }) => `  - \`${short(sha)}\` ${markdownText(subject)}`),
-    ...more
+    `- start-fresh: the branch was at \`${short(startFresh.from)}\`. It was started again from the commit production runs, dropping ${commits(dropped.length)}:`,
+    ...summaryList(dropped),
+    `- ${OLDER_CANDIDATE}.`
   ]
+}
+
+// Log lines that hold commit subjects, which anyone who can push to the app
+// repo wrote. A plain log line is not a workflow command's data, and the
+// runner's older command parser acts on "##[" anywhere in one, so a subject
+// could mask text, set an output or stop commands. The lines go out with
+// workflow commands stopped, under a token no subject can know, and
+// commands start again after them.
+function logUntrusted (lines) {
+  if (lines.length === 0) return
+  const token = `hotfix-${randomUUID()}`
+  core.info(`::stop-commands::${token}`)
+  try {
+    for (const line of lines) core.info(line)
+  } finally {
+    core.info(`::${token}::`)
+  }
 }
 
 async function runCut ({ env, readLedger }) {
@@ -222,7 +286,10 @@ async function runCut ({ env, readLedger }) {
       expectedRelease: core.getInput('expected-release'),
       readLedger,
       pushToken,
-      startFresh: fresh.startFresh
+      startFresh: fresh.startFresh,
+      // start-fresh keeps what an earlier attempt of this run pushed (see
+      // startFreshPlan in src/v2/hotfix.js).
+      rerun: Number(currentRunAttempt(env)) > 1
     })
     core.setOutput('release', result.release)
     core.setOutput('branch', result.branch)
@@ -232,10 +299,16 @@ async function runCut ({ env, readLedger }) {
     core.setOutput('pushed', String(result.pushed))
     core.setOutput('already-applied', String(result.alreadyApplied))
     for (const warning of result.warnings) core.warning(warning, { title: 'Hotfix build may not run' })
-    // Every dropped commit goes in the log; the notice names the first few.
-    for (const { sha, subject } of result.startFresh?.dropped ?? []) core.info(`start-fresh dropped ${sha} ${subject}`)
+    // Every commit start-fresh dropped, or a re-run kept, goes in the log;
+    // the notice names the first few.
+    logUntrusted([
+      ...(result.startFresh?.dropped ?? []).map(({ sha, subject }) => `start-fresh dropped ${sha} ${subject}`),
+      ...(result.startFresh?.later ?? []).map(({ sha, subject }) => `start-fresh kept ${sha} ${subject}`)
+    ])
     const freshNotice = startFreshNotice(result)
     if (freshNotice) core.notice(freshNotice, { title: 'Hotfix start-fresh' })
+    const freshWarning = startFreshWarning(result)
+    if (freshWarning) core.warning(freshWarning, { title: 'Hotfix start-fresh dropped a release' })
 
     // "Already has a cherry-pick of" is what the run knows: the pick is on
     // the branch. A later pick of a revert could have undone its change.
@@ -252,7 +325,9 @@ async function runCut ({ env, readLedger }) {
       result.alreadyApplied
         ? `- \`${result.branch}\` already has a cherry-pick of this fix (\`${short(result.appliedAs)}\`). Nothing new was pushed.`
         : `- Pushed \`${result.branch}\` at \`${short(result.head)}\`${pushedAs}.`,
-      ...result.warnings.map((warning) => `- :warning: ${warning}`)
+      ...result.warnings.map((warning) => `- :warning: ${warning}`),
+      // It can hold the git error text from reading the tags.
+      ...(freshWarning ? [`- :warning: ${markdownText(freshWarning)}`] : [])
     ])
   } catch (error) {
     if (error instanceof HotfixRefusal) {
