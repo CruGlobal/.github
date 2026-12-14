@@ -432,8 +432,8 @@ describe('openImage readDir', () => {
 
 describe('openImage layer cache', () => {
   it('fetches a layer once across readDir and readFile on the same handle', async () => {
-    // The deploy reads the same image twice — source maps, then the sign-in
-    // page — and both scans start at the newest layer.
+    // The deploy can read the same image twice (source maps and the API gateway
+    // spec), and both scans start at the newest layer.
     serve({
       'manifests/sha256:top': manifest({ layers: [layer('sha256:both')] }),
       'blobs/sha256:config': config(),

@@ -39,7 +39,7 @@ const shortName = resource => resource.split('/').pop()
 //
 // The deploy no longer publishes an IAP sign-in page. An image that still
 // carries the old org.cru.iap-signin label, or a service that still sets
-// IAP_SIGNIN_BUCKET, deploys as usual: the deploy reads neither.
+// IAP_SIGNIN_BUCKET, deploys as usual: the deploy acts on neither.
 //
 // DD_VERSION is BAKED into the image at build time (`--build-arg VERSION` ->
 // Dockerfile `ENV DD_VERSION`), never injected at deploy: the service's

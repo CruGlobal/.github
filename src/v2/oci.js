@@ -3,8 +3,8 @@
 // docker daemon and without materializing the whole image.
 //
 // Why not `docker pull` / `crane`: the deploy runner has neither a daemon warmed
-// up nor a binary to install, and both would download every layer. The
-// consumers (src/v2/apigateway.js, src/v2/sourcemaps.js) want a small file, or
+// up nor a binary to install, and both would download every layer. Consumers
+// such as src/v2/apigateway.js and src/v2/sourcemaps.js want a small file, or
 // a directory of them, that the app's Dockerfile COPYs in a late, tiny layer,
 // so scanning layers newest-first normally reads exactly one small blob.
 //
