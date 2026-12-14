@@ -53,12 +53,16 @@ name: Hotfix
 # no_production, invalid_input, ledger_unavailable, production_moved,
 # release_commit_unknown, not_on_default_branch, merge_commit,
 # already_in_release, workflow_change, cherry_pick_conflict, branch_not_clean,
-# branch_moved or no_pipeline), and every one of them happens before the
-# push. ledger_unavailable means the deployment ledger could not be read: try
+# branch_moved, push_refused or no_pipeline), and none of them leaves anything
+# pushed. ledger_unavailable means the deployment ledger could not be read: try
 # again later. production_moved means it answered, and production does not
-# run expected-release. With push-app-client-id set, push_app_failed means
-# the App could not be set up to push (its settings, its key or its token),
-# also before anything is pushed.
+# run expected-release. push_refused means the app repo refused the push
+# itself (a ruleset, or a token that may not write hotfix/* branches), so a
+# re-run is refused the same way until that changes: on a repo whose ruleset
+# lets only a GitHub App write them, push as that App (see "Pushing as a
+# GitHub App" below) or lift the ruleset. With push-app-client-id set,
+# push_app_failed means the App could not be set up to push (its settings,
+# its key or its token), also before anything is pushed.
 #
 # Re-runs and repeats are safe. A run whose fix is already on the branch
 # pushes nothing and dispatches the build again; build-candidate reuses the
@@ -75,7 +79,9 @@ name: Hotfix
 # candidate that was built before production moved. Cut a new hotfix for the
 # new release instead.
 #
-# A fix that changes a workflow file ships by hand. This workflow refuses it
+# A fix that changes a workflow file ships in a normal release from the
+# default branch, or as a hotfix by hand where a person may push hotfix/*
+# branches (see the note on rulesets below). This workflow refuses it
 # (workflow_change), because pushing it needs the workflow scope (the
 # workflows permission, for a GitHub App), and neither authz-token nor the
 # App's token gets it. That includes a fix whose change the
@@ -378,7 +384,7 @@ on:
           hotfix branch (contents: write) unless push-app-client-id is set, and
           dispatches the app's pipeline-v2.yml (actions: write). It never
           needs the workflow scope: a fix that changes a workflow file is
-          refused before any push, and ships by hand or in a normal release
+          refused before any push, and ships in a normal release or by hand
           (see the top of this file).
     outputs:
       branch:

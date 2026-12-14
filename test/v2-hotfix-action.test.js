@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
+import { chmodSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { GitFixture, NEWER_RELEASE, PIPELINE, PROJECT, RELEASE, fakeLedger, isolateGitConfig, ledgerRow, standardApp } from './support/git-fixture.js'
 
 // The hotfix action's four modes, through run(): which inputs each reads,
@@ -217,6 +219,20 @@ describe('mode cut (hotfix.yml)', () => {
     expect(process.exitCode).toBe(1)
     expect(errors()).toEqual([{ title: 'production_moved', message: expect.stringMatching(/^production is now running release-2026-10-22-10150/) }])
     expect(outputs).toEqual({})
+  })
+
+  it('titles a push a ruleset refuses push_refused, without asking for a re-run', async () => {
+    const fx = app()
+    writeFileSync(path.join(fx.origin, 'hooks', 'pre-receive'), '#!/bin/sh\necho "error: GH013: Repository rule violations found for refs/heads/hotfix/x." >&2\nexit 1\n')
+    chmodSync(path.join(fx.origin, 'hooks', 'pre-receive'), 0o755)
+    const before = fx.refs()
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: fx.fix, 'expected-release': RELEASE })
+    await run({ env: authorized, readLedger: fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger })
+    expect(process.exitCode).toBe(1)
+    expect(errors()).toEqual([{ title: 'push_refused', message: expect.stringMatching(new RegExp(`^the app repo refused the push of hotfix/${RELEASE} \\(.*\\)\\. Nothing was pushed, and running the hotfix again won't help until the cause is fixed\\. When a ruleset on the app repo lets only a GitHub App create or update hotfix/\\* branches, push as that App \\(set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn\\), or lift that ruleset for this repo\\.`)) }])
+    expect(core.setFailed).not.toHaveBeenCalled()
+    expect(outputs).toEqual({})
+    expect(fx.refs()).toEqual(before)
   })
 
   // The push with push-token itself, against a server that checks who
