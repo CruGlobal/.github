@@ -3,10 +3,10 @@
 // docker daemon and without materializing the whole image.
 //
 // Why not `docker pull` / `crane`: the deploy runner has neither a daemon warmed
-// up nor a binary to install, and both would download every layer. The consumers
-// (src/v2/signin.js, src/v2/sourcemaps.js) want a ~100KB file, or a directory of
-// them, that the app's Dockerfile COPYs in a late, tiny layer, so scanning
-// layers newest-first normally reads exactly one small blob.
+// up nor a binary to install, and both would download every layer. The
+// consumers (src/v2/apigateway.js, src/v2/sourcemaps.js) want a small file, or
+// a directory of them, that the app's Dockerfile COPYs in a late, tiny layer,
+// so scanning layers newest-first normally reads exactly one small blob.
 //
 // TWO REGISTRIES, one reader. Everything above the transport — index/platform
 // resolution, layer ordering, decompression, the tar readers, the layer cache —
@@ -264,12 +264,12 @@ function isReadableLayer (mediaType) {
   return mediaType.includes('.tar') && !mediaType.includes('foreign') && !mediaType.includes('nondistributable')
 }
 
-// Total decompressed bytes one handle will keep around for reuse. A deploy now
-// makes two passes over the same image (source maps, then the sign-in page) and
-// both start at the newest layer, so without a cache the second pass re-fetches
-// and re-inflates blobs the first one just read. Bounded because the per-layer
-// caps above permit a lot: past the budget the cache stops admitting layers and
-// reads fall back to fetching, which is slower but never an OOM.
+// Total decompressed bytes one handle will keep around for reuse. A deploy can
+// make two passes over the same image (the gateway spec and the source maps),
+// both starting at the newest layer, so without a cache the second pass
+// re-fetches and re-inflates blobs the first one just read. Bounded because the
+// per-layer caps above permit a lot: past the budget the cache stops admitting
+// layers and reads fall back to fetching, which is slower but never an OOM.
 export const MAX_CACHED_LAYER_BYTES = 512 * 1024 * 1024
 
 /**
