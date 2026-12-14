@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.27.0](https://github.com/CruGlobal/.github/compare/v2.26.0...v2.27.0) (2026-12-14)
+
+
+### Features
+
+* **v2:** build the newest commit whose CI passed, never one still being tested ([#604](https://github.com/CruGlobal/.github/issues/604)) ([389a263](https://github.com/CruGlobal/.github/commit/389a2637b5797cc972072190b37dc2b546e836fb))
+
 ## [2.26.0](https://github.com/CruGlobal/.github/compare/v2.25.1...v2.26.0) (2026-12-11)
 
 
