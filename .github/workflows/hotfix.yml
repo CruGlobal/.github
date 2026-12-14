@@ -129,6 +129,13 @@ name: Hotfix
 # already has a cherry-pick on the branch pushes nothing and dispatches the
 # build again, as any re-run does.
 #
+# None of these by-hand steps works on an app repo whose ruleset lets only the
+# GitHub App this workflow pushes as (see "Pushing as a GitHub App" below)
+# create, update or delete hotfix/* branches: a person can't push, force-push
+# or delete the branch there. On such a repo, a fix that changes a workflow
+# file ships in a normal release from the default branch, or the ruleset is
+# lifted for that repo first and put back after. The refusals say so too.
+#
 # Pushing as a GitHub App. With push-app-client-id, push-app-key-secret-id
 # and push-app-key-role-arn set (all three, or none), the hotfix job:
 #
@@ -371,8 +378,8 @@ on:
           hotfix branch (contents: write) unless push-app-client-id is set, and
           dispatches the app's pipeline-v2.yml (actions: write). It never
           needs the workflow scope: a fix that changes a workflow file is
-          refused before any push, and a person ships it by hand (see the
-          top of this file).
+          refused before any push, and ships by hand or in a normal release
+          (see the top of this file).
     outputs:
       branch:
         description: The hotfix branch, hotfix/<release tag>.

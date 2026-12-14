@@ -20,6 +20,7 @@ import {
   gitIn,
   hotfixBranch,
   hotfixPromoteCheck,
+  lockedBranchNote,
   normalizeRelease,
   pickTree,
   readProductionLedger,
@@ -51,6 +52,8 @@ afterAll(() => { for (const fx of fixtures) fx.cleanup() })
 
 const BRANCH = `hotfix/${RELEASE}`
 const BRANCH_REF = `refs/heads/${BRANCH}`
+// What every refusal that sends a person to the hotfix branch adds.
+const LOCKED = lockedBranchNote('main')
 
 // Run cutHotfix from a fresh full-history clone, as hotfix.yml does.
 async function cut (fx, { commit = fx.fix, expectedRelease = RELEASE, ledger } = {}) {
@@ -236,6 +239,12 @@ describe('readProductionLedger', () => {
     await expect(readProductionLedger({ project: PROJECT, fetchImpl: async () => ok({ nope: 1 }), sleep })).rejects.toThrow(/no Items array/)
     await expect(readProductionLedger({ project: PROJECT, fetchImpl: async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError('bad') } }), sleep })).rejects.toThrow(/not JSON/)
     await expect(readProductionLedger({ project: PROJECT, fetchImpl: async () => { throw new Error('down') }, sleep })).rejects.toThrow(/no answer/)
+  })
+})
+
+describe('lockedBranchNote', () => {
+  it('says a locked repo takes a normal release, or the ruleset lifted first', () => {
+    expect(lockedBranchNote('main')).toBe("If a ruleset on the app repo lets only a GitHub App write hotfix/* branches, a person can't push, force-push or delete this branch: ship the fix in a normal release from main instead, or lift that ruleset for this repo first and put it back after.")
   })
 })
 
@@ -437,7 +446,7 @@ describe('cutHotfix', () => {
     const before = fx.refs()
     const error = await refusal(cut(fx, { commit: ci }))
     expect(error.reason).toBe(REASONS.workflowChange)
-    expect(error.message).toBe(`cherry-picking ${ci.slice(0, 12)} onto ${RELEASE} changes .github/workflows/ci.yml. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get. A person ships it by hand: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x ${ci}, push the branch with a token that has the workflow scope, then run the app's pipeline-v2.yml on ${BRANCH}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`)
+    expect(error.message).toBe(`cherry-picking ${ci.slice(0, 12)} onto ${RELEASE} changes .github/workflows/ci.yml. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get. A person ships it by hand: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x ${ci}, push the branch with a token that has the workflow scope, then run the app's pipeline-v2.yml on ${BRANCH}; build-candidate builds it. ${LOCKED} Refusing to cut a hotfix. Nothing was pushed`)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -528,7 +537,7 @@ describe('cutHotfix', () => {
     const before = fx.refs()
     const error = await refusal(cut(fx, { commit: fix }))
     expect(error.reason).toBe(REASONS.workflowChange)
-    expect(error.message).toBe(`cherry-picking ${fix.slice(0, 12)} onto ${RELEASE} changes old/x.yml, but ${fix.slice(0, 12)} changes .github/workflows/x.yml on main. This workflow leaves every fix that changes a workflow file to a person, even one whose pick lands outside .github/workflows. A person ships it by hand: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x ${fix}, push the branch, then run the app's pipeline-v2.yml on ${BRANCH}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`)
+    expect(error.message).toBe(`cherry-picking ${fix.slice(0, 12)} onto ${RELEASE} changes old/x.yml, but ${fix.slice(0, 12)} changes .github/workflows/x.yml on main. This workflow leaves every fix that changes a workflow file to a person, even one whose pick lands outside .github/workflows. A person ships it by hand: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x ${fix}, push the branch, then run the app's pipeline-v2.yml on ${BRANCH}; build-candidate builds it. ${LOCKED} Refusing to cut a hotfix. Nothing was pushed`)
     // The pick changes no workflow file, so its push needs no workflow scope.
     expect(error.message).not.toContain('workflow scope')
     expect(fx.refs()).toEqual(before)
@@ -566,7 +575,7 @@ describe('cutHotfix', () => {
     const before = fx.refs()
     const error = await refusal(cut(fx))
     expect(error.reason).toBe(REASONS.workflowChange)
-    expect(error.message).toBe(`cherry-picking ${fx.fix.slice(0, 12)} onto ${RELEASE} changes ${CI}. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get. Shipping it by hand would not build yet: the .gitattributes on ${RELEASE} give ${CI} (merge attribute: union), and build-candidate builds a workflow change only when it merges with git's own merge. To ship it, land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Then run this workflow for that commit, check out ${BRANCH}, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on ${BRANCH}. Refusing to cut a hotfix. Nothing was pushed`)
+    expect(error.message).toBe(`cherry-picking ${fx.fix.slice(0, 12)} onto ${RELEASE} changes ${CI}. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get. Shipping it by hand would not build yet: the .gitattributes on ${RELEASE} give ${CI} (merge attribute: union), and build-candidate builds a workflow change only when it merges with git's own merge. To ship it, land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Then run this workflow for that commit, check out ${BRANCH}, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on ${BRANCH}. ${LOCKED} Refusing to cut a hotfix. Nothing was pushed`)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -637,7 +646,7 @@ describe('cutHotfix', () => {
     const before = fx.refs()
     const error = await refusal(cut(fx))
     expect(error.reason).toBe(REASONS.workflowChange)
-    expect(error.message).toContain(`To ship it, land a commit on main that gives workflow files git's own merge. The driver is set in .github/workflows/.gitattributes, so add a \`* merge\` line at the end of .github/workflows/.gitattributes. That commit changes a file under .github/workflows as well, so it ships by hand too, before the fix: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x <that commit>, then git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on ${BRANCH}. Refusing`)
+    expect(error.message).toContain(`To ship it, land a commit on main that gives workflow files git's own merge. The driver is set in .github/workflows/.gitattributes, so add a \`* merge\` line at the end of .github/workflows/.gitattributes. That commit changes a file under .github/workflows as well, so it ships by hand too, before the fix: create ${BRANCH} at ${fx.release} (the commit production runs for ${RELEASE}), run git cherry-pick -x <that commit>, then git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on ${BRANCH}. ${LOCKED} Refusing`)
     expect(error.message).not.toContain('run this workflow for that commit')
     expect(fx.refs()).toEqual(before)
     // Following it, word for word, builds.
@@ -659,7 +668,7 @@ describe('cutHotfix', () => {
     const error = await refusal(cut(fx))
     expect(error.reason).toBe(REASONS.workflowChange)
     expect(error.message).toContain('Shipping it by hand would not build as it stands: ')
-    expect(error.message).toContain("Changing that is a workflow change too: the driver is set in .github/workflows/.gitattributes, which is under .github/workflows too, and the .gitattributes there give it a driver as well (merge attribute: union), so build-candidate would refuse a pick that changes it for the same reason. A person needs to look at it. Refusing to cut a hotfix. Nothing was pushed")
+    expect(error.message).toContain(`Changing that is a workflow change too: the driver is set in .github/workflows/.gitattributes, which is under .github/workflows too, and the .gitattributes there give it a driver as well (merge attribute: union), so build-candidate would refuse a pick that changes it for the same reason. A person needs to look at it. ${LOCKED} Refusing to cut a hotfix. Nothing was pushed`)
     expect(error.message).not.toMatch(/To ship it|cherry-pick -x/)
     expect(fx.refs()).toEqual(before)
   })
@@ -769,7 +778,7 @@ describe('cutHotfix', () => {
     const error = await refusal(cut(fx, { commit: code }))
     expect(error.reason).toBe(REASONS.branchNotClean)
     expect(error.message).toMatch(/A person needs to look at it; build-candidate refuses to build it as it is\. To build it, /)
-    expect(error.message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped. Once the branch builds, run this workflow again for ${code.slice(0, 12)}.`)).toBe(true)
+    expect(error.message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${fx.fix}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped. Once the branch builds, run this workflow again for ${code.slice(0, 12)}. ${LOCKED}`)).toBe(true)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -859,6 +868,8 @@ describe('cutHotfix', () => {
     expect(error.reason).toBe(REASONS.branchNotClean)
     expect(error.message).toMatch(/already exists and is not a branch this workflow would cut: .* is not a cherry-pick/)
     expect(error.message).toMatch(/left as it is, and nothing was pushed/)
+    // A person can't fix the branch on a repo that locks it to the App.
+    expect(error.message.endsWith(`A person needs to look at it; build-candidate refuses to build it as it is. ${LOCKED}`)).toBe(true)
     expect(fx.refs()).toEqual(before)
   })
 
@@ -917,7 +928,7 @@ describe('cutHotfix', () => {
     writeFileSync(path.join(fx.origin, 'hooks', 'pre-receive'), '#!/bin/sh\necho "error: GH013: Repository rule violations found for refs/heads/hotfix/x." >&2\nexit 1\n')
     chmodSync(path.join(fx.origin, 'hooks', 'pre-receive'), 0o755)
     const before = fx.refs()
-    await expect(cut(fx)).rejects.toThrow(/authz-token needs contents: write on the app repo, and no ruleset may block creating or updating hotfix\/\* branches\. Nothing was pushed/)
+    await expect(cut(fx)).rejects.toThrow(/authz-token needs contents: write on the app repo, and no ruleset may block creating or updating hotfix\/\* branches\. When a ruleset lets only a GitHub App write them, set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn so the branch is pushed as that App\. Nothing was pushed/)
     expect(fx.refs()).toEqual(before)
   })
 
