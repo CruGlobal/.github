@@ -153,11 +153,23 @@ import { deadlineRequests } from './deadline'
 // (startFreshPlan), and says when a dropped commit has a release tag, since
 // production ran it once (releaseTagsOn).
 //
-// A re-run of a start-fresh run does not start the branch again a second
-// time when the first commit after the release is a pick of this same fix.
-// The first attempt's reset is taken as done and the branch is kept as it
-// is, because a run for another fix may have added to it since, and dropping
-// that would lose a fix nobody asked to drop.
+// One run's lease only covers that run. A fix another run added after the
+// person looked at the branch, and before this run read it, would be dropped
+// without anyone choosing to. expected-head closes that gap: it is the
+// branch's head as the person saw it, and start-fresh drops commits only
+// when the branch is still there. A branch that moved is refused
+// (branch_moved) unless start-fresh would drop nothing from it.
+//
+// A re-run of a start-fresh run cannot tell whether its first attempt
+// pushed. A branch that holds more than a pick of this fix on top of the
+// release may be what the person asked to drop, or fixes other runs added
+// after the first attempt pushed. Dropping them could lose a fix nobody
+// asked to drop, and keeping them could ship one somebody did. So without
+// expected-head, a re-run that would drop commits refuses
+// (start_fresh_rerun), pushes nothing and dispatches no build, and a new run
+// decides: with start-fresh to drop them, or without it to keep them. With
+// expected-head, a re-run that finds the branch still there knows no earlier
+// attempt pushed (a push moves it), so it starts the branch again as asked.
 //
 // What start-fresh cannot stop: a candidate already built from a dropped
 // commit stays on release-candidate, and can be promoted, until this
@@ -206,6 +218,7 @@ export const REASONS = Object.freeze({
   branchNotClean: 'branch_not_clean',
   branchMoved: 'branch_moved',
   pushRefused: 'push_refused',
+  startFreshRerun: 'start_fresh_rerun',
   noPipeline: 'no_pipeline'
 })
 
@@ -1092,12 +1105,17 @@ async function pickOfFixOnBase ({ git, base, head, defaultRef, fix }) {
   }
 }
 
+// How many commits a start-fresh refusal names by short sha before "and N
+// more".
+const DROP_LISTED = 10
+
 // What start-fresh does to the hotfix branch as this run read it
 // (`remoteTip`, '' when there is none): it starts the branch again from
-// `base`, the commit production runs, and drops every commit on it. `rerun`
-// is true on a re-run of the run (a run attempt after the first). Returns
-// { outcome, dropped, existing, later, released, releasedUnknown }, outcome
-// being one of:
+// `base`, the commit production runs, and drops every commit on it.
+// `expectedHead` is the branch's head as the person saw it ('' when not
+// given), and `rerun` is true on a re-run of the run (a run attempt after the
+// first). Returns { outcome, dropped, existing, released, releasedUnknown },
+// outcome being one of:
 //
 //   no_branch      there is no branch, so it is cut as usual.
 //   at_base        the branch is at `base`, so there is nothing to drop.
@@ -1107,17 +1125,6 @@ async function pickOfFixOnBase ({ git, base, head, defaultRef, fix }) {
 //                  dropped, and, as on any re-run, nothing is pushed, so a
 //                  re-run of a start-fresh run does not make a new commit and
 //                  a new build every time.
-//   rerun_kept     a re-run only: the first commit after `base` is a clean
-//                  cherry-pick of this same fix, and more commits follow it
-//                  (`later`, as { sha, subject }). The first attempt most
-//                  likely pushed that pick and then failed (at the build
-//                  dispatch, say), and another run added its own fix on top
-//                  since. Starting again now would drop that fix, so the
-//                  branch is kept and treated as on any re-run without
-//                  start-fresh (see cutHotfix). The cost: when the first
-//                  attempt failed before its push, and the branch already
-//                  started with this fix, what it asked to drop stays. The
-//                  run says so, and a new run with start-fresh drops it.
 //   replaced       anything else. `dropped` lists the commits the branch
 //                  holds that the release does not, oldest first, as
 //                  { sha, subject }; the push replaces the branch.
@@ -1125,12 +1132,19 @@ async function pickOfFixOnBase ({ git, base, head, defaultRef, fix }) {
 //                  releaseTagsOn), and `releasedUnknown` says why, when the
 //                  tags could not be read.
 //
+// The first three drop nothing, so they go on whatever expected-head and
+// `rerun` say. One that would drop commits is refused, and nothing is
+// pushed, when the branch is not at expected-head (branch_moved), or on a
+// re-run without expected-head (start_fresh_rerun; see the note at the top of
+// the file). A branch behind `base` drops nothing either, so it is replaced
+// in both cases.
+//
 // What the branch holds is never checked against build-candidate's rules
-// here (only its first commit is, to tell only_this_fix and rerun_kept): a
-// branch that is not clean is dropped like any other, which is a way past a
-// branch_not_clean refusal that needs no one to push by hand.
-async function startFreshPlan ({ git, base, remoteTip, fix, branch, defaultRef, rerun = false }) {
-  const plan = { dropped: [], existing: [], later: [], released: [], releasedUnknown: '' }
+// here (only a lone commit is, to tell only_this_fix): a branch that is not
+// clean is dropped like any other, which is a way past a branch_not_clean
+// refusal that needs no one to push by hand.
+async function startFreshPlan ({ git, base, remoteTip, fix, branch, defaultRef, expectedHead = '', rerun = false }) {
+  const plan = { dropped: [], existing: [], released: [], releasedUnknown: '' }
   if (!remoteTip) return { ...plan, outcome: 'no_branch' }
   if (remoteTip === base) return { ...plan, outcome: 'at_base' }
   // The fetch before this took the branch as it was then. If it moved in
@@ -1141,10 +1155,22 @@ async function startFreshPlan ({ git, base, remoteTip, fix, branch, defaultRef, 
     throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was reading it, so it was left as it is and nothing was pushed. Run the hotfix again`)
   }
   const onBranch = await commitsWithSubjects(git, base, remoteTip)
-  if (onBranch.length === 1 || (rerun && onBranch.length > 1)) {
+  if (onBranch.length === 1) {
     const first = await pickOfFixOnBase({ git, base, head: onBranch[0].sha, defaultRef, fix })
-    if (first && onBranch.length === 1) return { ...plan, outcome: 'only_this_fix', existing: [first] }
-    if (first) return { ...plan, outcome: 'rerun_kept', later: onBranch.slice(1) }
+    if (first) return { ...plan, outcome: 'only_this_fix', existing: [first] }
+  }
+  if (onBranch.length > 0) {
+    // Short shas only: a subject is text anyone who can push to the app repo
+    // wrote, and this goes out as the refusal's error.
+    const listed = onBranch.slice(0, DROP_LISTED).map(({ sha }) => short(sha)).join(', ')
+    const more = onBranch.length > DROP_LISTED ? `, and ${onBranch.length - DROP_LISTED} more` : ''
+    const held = `${onBranch.length} ${onBranch.length === 1 ? 'commit' : 'commits'} the release does not (${listed}${more})`
+    if (expectedHead && remoteTip !== expectedHead) {
+      throw new HotfixRefusal(REASONS.branchMoved, `${branch} is at ${short(remoteTip)}, not at ${short(expectedHead)}, the head expected-head names, so it changed after it was looked at, and start-fresh would drop what nobody looked at. It holds ${held}. It was left as it is, and nothing was pushed. Look at the branch again, then run this workflow with start-fresh and its head now as expected-head, or without start-fresh to add the fix on top`)
+    }
+    if (rerun && !expectedHead) {
+      throw new HotfixRefusal(REASONS.startFreshRerun, `this is a re-run of a start-fresh run, and ${branch} holds ${held}. A re-run cannot tell whether they are what this run was asked to drop, or fixes other runs added after its first attempt pushed, so it neither drops them nor keeps them. It was left as it is, nothing was pushed, and no build was dispatched. Start a new run of this workflow: with start-fresh to drop them (give the branch's head as expected-head to drop only what you looked at), or without it to keep them and add the fix on top`)
+    }
   }
   // Which dropped commits production ran once only shapes a warning, so a
   // remote that does not answer here does not stop the run.
@@ -1167,17 +1193,19 @@ async function startFreshPlan ({ git, base, remoteTip, fix, branch, defaultRef, 
 // the push uses (see pushHotfixBranch); the fetches before it use the
 // checkout's. `startFresh` starts the branch again from the commit
 // production runs (see the note at the top of the file and startFreshPlan).
-// `rerun` says this is a re-run of the run, which start-fresh needs to know.
+// `expectedHead`, given only with it, is the branch's full head sha as the
+// person saw it, and `rerun` says this is a re-run of the run; start-fresh
+// reads both to tell whether it may drop what is on the branch.
 //
 // Returns { release, branch, base, commit, head, pushed, alreadyApplied,
 // warnings, startFresh }. A run whose fix already has a cherry-pick on the
 // branch (a re-run, or a second run for the same fix) pushes nothing and
 // returns alreadyApplied. That says the pick is there, not that its change
 // still is: a later pick of a revert can undo it. startFresh is null without
-// start-fresh, and otherwise { outcome, from, dropped, later, released,
+// start-fresh, and otherwise { outcome, from, dropped, released,
 // releasedUnknown } (see startFreshPlan), `from` being the branch's head as
 // the run read it ('' for no branch).
-export async function cutHotfix ({ git, project, commit, expectedRelease, readLedger, push = true, pushToken = '', startFresh = false, rerun = false, committer = COMMITTER }) {
+export async function cutHotfix ({ git, project, commit, expectedRelease, readLedger, push = true, pushToken = '', startFresh = false, expectedHead = '', rerun = false, committer = COMMITTER }) {
   const expected = normalizeRelease(expectedRelease)
   if (!expected) {
     throw new HotfixRefusal(REASONS.invalidInput, `invalid expected-release '${oneLine(expectedRelease)}'; expected 'release-[<yyyy-mm-dd>-]<n>' (the release- prefix is optional). Refusing to cut a hotfix. Nothing was pushed`)
@@ -1185,6 +1213,15 @@ export async function cutHotfix ({ git, project, commit, expectedRelease, readLe
   const wanted = String(commit ?? '').trim().toLowerCase()
   if (!/^[0-9a-f]{7,40}$/.test(wanted)) {
     throw new HotfixRefusal(REASONS.invalidInput, `invalid commit '${oneLine(commit)}'; expected the sha (7 to 40 hex characters) of the fix's commit on the default branch. Refusing to cut a hotfix. Nothing was pushed`)
+  }
+  // A short sha could name a commit the person never saw, and the lease
+  // needs the whole one anyway.
+  const seen = String(expectedHead ?? '').trim().toLowerCase()
+  if (seen && !startFresh) {
+    throw new HotfixRefusal(REASONS.invalidInput, 'expected-head is only read with start-fresh: it names the branch head start-fresh may drop, and without start-fresh the fix goes on top of the branch and drops nothing. Leave it empty, or set start-fresh. Refusing to cut a hotfix. Nothing was pushed')
+  }
+  if (seen && !/^[0-9a-f]{40}$/.test(seen)) {
+    throw new HotfixRefusal(REASONS.invalidInput, `invalid expected-head '${oneLine(expectedHead)}'; expected the full sha (40 hex characters) of the hotfix branch's head as it was looked at. Refusing to cut a hotfix. Nothing was pushed`)
   }
 
   const live = await confirmLiveRelease({ readLedger, project, expected })
@@ -1240,21 +1277,20 @@ export async function cutHotfix ({ git, project, commit, expectedRelease, readLe
   // With start-fresh, none of that applies: what is on the branch is dropped,
   // whatever it holds, and the fix is picked onto the commit production runs,
   // as for a new branch. `lease` is then the branch's head as this run read
-  // it, which the push must still find there (see pushHotfixBranch). The one
-  // exception is a re-run that finds its first attempt's reset already done
-  // (rerun_kept): the branch is then checked and added to as without
-  // start-fresh, which finds the fix already on it.
+  // it, which the push must still find there (see pushHotfixBranch). With
+  // expected-head that is also the head the person saw, or startFreshPlan
+  // has refused.
   let tip = base
   let existing = []
   let fresh = null
   let lease = ''
   if (startFresh) {
-    fresh = await startFreshPlan({ git, base, remoteTip, fix, branch, defaultRef, rerun })
+    fresh = await startFreshPlan({ git, base, remoteTip, fix, branch, defaultRef, expectedHead: seen, rerun })
     if (fresh.outcome === 'at_base' || fresh.outcome === 'only_this_fix') tip = remoteTip
     if (fresh.outcome === 'only_this_fix') existing = fresh.existing
     if (fresh.outcome === 'replaced') lease = remoteTip
   }
-  if (remoteTip && (!fresh || fresh.outcome === 'rerun_kept')) {
+  if (remoteTip && !fresh) {
     try {
       existing = await verifyHotfixCommits({ git, base, head: remoteTip, defaultRef })
     } catch (error) {
@@ -1264,12 +1300,8 @@ export async function cutHotfix ({ git, project, commit, expectedRelease, readLe
       const wayOut = error.reason === REASONS.mergeDriver
         ? `. ${pickedWayOut({ defaultBranch, ...error.wayOut })} Once the branch builds, run this workflow again for ${short(fix)}.`
         : ''
-      // start-fresh is the way past it that needs no one to push by hand. A
-      // re-run of a start-fresh run keeps a branch that starts with this fix,
-      // so only a new run drops it.
-      const freshWay = fresh
-        ? `To drop what is on it instead and start it again from ${short(base)}, the commit production runs, start a new run of this workflow with start-fresh; a re-run of this one keeps the branch, since it starts with a cherry-pick of ${short(fix)}.`
-        : `To drop what is on it instead and start it again from ${short(base)}, the commit production runs, run this workflow again with start-fresh.`
+      // start-fresh is the way past it that needs no one to push by hand.
+      const freshWay = `To drop what is on it instead and start it again from ${short(base)}, the commit production runs, run this workflow again with start-fresh.`
       throw new HotfixRefusal(REASONS.branchNotClean, `${branch} already exists and is not a branch this workflow would cut: ${error.message}. It was left as it is, and nothing was pushed. A person needs to look at it; build-candidate refuses to build it as it is${wayOut || '.'} ${freshWay} ${lockedBranchNote(defaultBranch)}`)
     }
     tip = remoteTip
@@ -1391,7 +1423,7 @@ export async function cutHotfix ({ git, project, commit, expectedRelease, readLe
     defaultBranch,
     warnings,
     startFresh: fresh
-      ? { outcome: fresh.outcome, from: remoteTip, dropped: fresh.dropped, later: fresh.later, released: fresh.released, releasedUnknown: fresh.releasedUnknown }
+      ? { outcome: fresh.outcome, from: remoteTip, dropped: fresh.dropped, released: fresh.released, releasedUnknown: fresh.releasedUnknown }
       : null
   }
 }

@@ -259,8 +259,9 @@ describe('mode cut (hotfix.yml)', () => {
   })
 
   // Run 1 (start-fresh, this fix) pushed and then failed at the build
-  // dispatch; run 2 (another fix) added its pick on top since.
-  it('keeps the branch on a re-run of a start-fresh run whose pick is first on it, and names what it kept', async () => {
+  // dispatch; run 2 (another fix) added its pick on top since. The re-run
+  // cannot tell that from a branch that already held both, so it refuses.
+  it('refuses a re-run of a start-fresh run that would drop commits as start_fresh_rerun, and changes nothing', async () => {
     const fx = app()
     const readLedger = fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger
     const other = fx.commit('fix: line 11', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0' }) })
@@ -274,17 +275,48 @@ describe('mode cut (hotfix.yml)', () => {
     core.notice.mockReset()
     core.info.mockReset()
     summary.text = ''
+    for (const key of Object.keys(outputs)) delete outputs[key]
     Object.assign(inputs, { path: fx.clone(), commit: fx.fix, 'start-fresh': 'true' })
     await run({ env: { GITHUB_RUN_ATTEMPT: '2', [AUTHORIZED_ATTEMPT_MARKER]: '2' }, readLedger })
-    expect(errors()).toEqual([])
-    expect(fx.originGit(['rev-parse', `hotfix/${RELEASE}`])).toBe(later)
-    expect(outputs).toMatchObject({ pushed: 'false', 'already-applied': 'true', 'head-sha': later })
     const short = (sha) => sha.slice(0, 12)
-    expect(core.notice).toHaveBeenCalledWith(`start-fresh: this is a re-run, and hotfix/${RELEASE} already starts with a cherry-pick of ${short(fx.fix)} on top of ${short(fx.release)}, the commit production runs for ${RELEASE}, as an earlier attempt of this run leaves it. So it was not started again, and the 1 commit after that pick, which another run may have added since, was kept: ${short(later)} fix: line 11. To drop it, start a new run with start-fresh; a re-run keeps it`, { title: 'Hotfix start-fresh' })
-    expect(core.notice).toHaveBeenCalledWith(`hotfix/${RELEASE} already has a cherry-pick of ${short(fx.fix)} (${short(picked)}), so nothing new was pushed. The build is dispatched again; it reuses the candidate when this commit was already built`, { title: 'Hotfix branch' })
-    const token = stopToken()
-    expect(infos()).toEqual([`::stop-commands::${token}`, `start-fresh kept ${later} fix: line 11`, `::${token}::`])
-    expect(summary.text).toContain(`- start-fresh: this is a re-run, and the branch already starts with a cherry-pick of this fix on top of the commit production runs, so it was not started again. The 1 commit after that pick was kept. To drop it, start a new run with start-fresh; a re-run keeps it:\n  - \`${short(later)}\` fix: line 11\n`)
+    expect(errors()).toEqual([{ title: 'start_fresh_rerun', message: `this is a re-run of a start-fresh run, and hotfix/${RELEASE} holds 2 commits the release does not (${short(picked)}, ${short(later)}). A re-run cannot tell whether they are what this run was asked to drop, or fixes other runs added after its first attempt pushed, so it neither drops them nor keeps them. It was left as it is, nothing was pushed, and no build was dispatched. Start a new run of this workflow: with start-fresh to drop them (give the branch's head as expected-head to drop only what you looked at), or without it to keep them and add the fix on top` }])
+    expect(process.exitCode).toBe(1)
+    expect(fx.originGit(['rev-parse', `hotfix/${RELEASE}`])).toBe(later)
+    // No branch output, so hotfix.yml dispatches no build.
+    expect(outputs).toEqual({})
+    expect(core.notice).not.toHaveBeenCalled()
+    expect(infos()).toEqual([])
+    // With expected-head at the branch's head, the same re-run starts it again.
+    Object.assign(inputs, { path: fx.clone(), 'expected-head': later })
+    core.error.mockReset()
+    process.exitCode = undefined
+    await run({ env: { GITHUB_RUN_ATTEMPT: '3', [AUTHORIZED_ATTEMPT_MARKER]: '3' }, readLedger })
+    expect(errors()).toEqual([])
+    const head = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    expect(fx.originGit(['rev-parse', `${head}^`])).toBe(fx.release)
+    expect(outputs).toMatchObject({ pushed: 'true', 'head-sha': head })
+    expect(core.notice).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^start-fresh: hotfix/${RELEASE} was at ${short(later)} and was started again from ${short(fx.release)}, the commit production runs for ${RELEASE}, dropping 2 commits: `)), { title: 'Hotfix start-fresh' })
+  })
+
+  it('passes expected-head to the cut, which refuses a branch that moved since as branch_moved', async () => {
+    const fx = app()
+    const readLedger = fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger
+    const other = fx.commit('fix: line 11', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0' }) })
+    fx.push('main')
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: other, 'expected-release': RELEASE })
+    await run({ env: authorized, readLedger })
+    const seen = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    fx.commit('fix: line 12', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0', 12: 'const line12 = 0' }) })
+    fx.push('main')
+    Object.assign(inputs, { path: fx.clone(), commit: fx.git(['rev-parse', 'HEAD']) })
+    await run({ env: authorized, readLedger })
+    const landed = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    for (const key of Object.keys(outputs)) delete outputs[key]
+    Object.assign(inputs, { path: fx.clone(), commit: fx.fix, 'start-fresh': 'true', 'expected-head': seen })
+    await run({ env: authorized, readLedger })
+    expect(errors()).toEqual([{ title: 'branch_moved', message: expect.stringMatching(new RegExp(`^hotfix/${RELEASE} is at ${landed.slice(0, 12)}, not at ${seen.slice(0, 12)}, the head expected-head names`)) }])
+    expect(fx.originGit(['rev-parse', `hotfix/${RELEASE}`])).toBe(landed)
+    expect(outputs).toEqual({})
   })
 
   it('warns, and still pushes, when a commit it drops has a release tag', async () => {
@@ -437,20 +469,16 @@ describe('startFreshNotice', () => {
     expect(startFreshNotice({ ...base, startFresh: { outcome: 'replaced', from: 'e'.repeat(40), dropped: [] } })).toBe(`start-fresh: hotfix/${RELEASE} was at eeeeeeeeeeee, which holds no commit that ${RELEASE} does not, and was started again from ${at}`)
   })
 
-  it('names the commits a re-run kept after this fix, and how to drop them', () => {
-    const later = [{ sha: 'd'.repeat(40), subject: 'fix: one' }, { sha: 'f'.repeat(40), subject: 'fix: two' }]
-    expect(startFreshNotice({ ...base, startFresh: { outcome: 'rerun_kept', from: 'f'.repeat(40), dropped: [], later } })).toBe(`start-fresh: this is a re-run, and hotfix/${RELEASE} already starts with a cherry-pick of cccccccccccc on top of ${at}, as an earlier attempt of this run leaves it. So it was not started again, and the 2 commits after that pick, which another run may have added since, were kept: dddddddddddd fix: one; ffffffffffff fix: two. To drop them, start a new run with start-fresh; a re-run keeps them`)
-  })
 })
 
 describe('startFreshWarning', () => {
   const base = { release: RELEASE }
   const dropped = [{ sha: 'd'.repeat(40), subject: 'fix: one' }, { sha: 'e'.repeat(40), subject: 'fix: two' }]
-  const replaced = (extra) => ({ ...base, startFresh: { outcome: 'replaced', from: 'e'.repeat(40), dropped, later: [], released: [], releasedUnknown: '', ...extra } })
+  const replaced = (extra) => ({ ...base, startFresh: { outcome: 'replaced', from: 'e'.repeat(40), dropped, released: [], releasedUnknown: '', ...extra } })
 
   it('says nothing without start-fresh, when nothing was dropped, or when nothing dropped has a release tag', () => {
     expect(startFreshWarning({ ...base, startFresh: null })).toBe('')
-    expect(startFreshWarning({ ...base, startFresh: { outcome: 'only_this_fix', from: 'e'.repeat(40), dropped: [], later: [], released: [], releasedUnknown: '' } })).toBe('')
+    expect(startFreshWarning({ ...base, startFresh: { outcome: 'only_this_fix', from: 'e'.repeat(40), dropped: [], released: [], releasedUnknown: '' } })).toBe('')
     expect(startFreshWarning(replaced({ dropped: [] }))).toBe('')
     expect(startFreshWarning(replaced())).toBe('')
   })

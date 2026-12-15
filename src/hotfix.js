@@ -180,11 +180,6 @@ export function startFreshNotice ({ release, branch, base, commit, startFresh })
       return `start-fresh: ${branch} was already at ${at}, so there was nothing to drop`
     case 'only_this_fix':
       return `start-fresh: ${branch} already held only a cherry-pick of ${short(commit)} on top of ${at}, so there was nothing to drop`
-    case 'rerun_kept': {
-      const { later } = startFresh
-      const them = later.length === 1 ? 'it' : 'them'
-      return `start-fresh: this is a re-run, and ${branch} already starts with a cherry-pick of ${short(commit)} on top of ${at}, as an earlier attempt of this run leaves it. So it was not started again, and the ${commits(later.length)} after that pick, which another run may have added since, ${later.length === 1 ? 'was' : 'were'} kept: ${noticeList(later)}. To drop ${them}, start a new run with start-fresh; a re-run keeps ${them}`
-    }
     default: {
       const { dropped } = startFresh
       if (dropped.length === 0) {
@@ -217,14 +212,6 @@ export function startFreshWarning ({ release, startFresh }) {
 // for.
 function startFreshSummary ({ startFresh }) {
   if (!startFresh) return []
-  if (startFresh.outcome === 'rerun_kept') {
-    const { later } = startFresh
-    const them = later.length === 1 ? 'it' : 'them'
-    return [
-      `- start-fresh: this is a re-run, and the branch already starts with a cherry-pick of this fix on top of the commit production runs, so it was not started again. The ${commits(later.length)} after that pick ${later.length === 1 ? 'was' : 'were'} kept. To drop ${them}, start a new run with start-fresh; a re-run keeps ${them}:`,
-      ...summaryList(later)
-    ]
-  }
   if (startFresh.outcome !== 'replaced') return ['- start-fresh: there was nothing on the branch to drop.']
   const { dropped } = startFresh
   if (dropped.length === 0) return [`- start-fresh: the branch was at \`${short(startFresh.from)}\`, which holds nothing the release does not. It was started again from the commit production runs.`]
@@ -287,8 +274,9 @@ async function runCut ({ env, readLedger }) {
       readLedger,
       pushToken,
       startFresh: fresh.startFresh,
-      // start-fresh keeps what an earlier attempt of this run pushed (see
-      // startFreshPlan in src/v2/hotfix.js).
+      expectedHead: core.getInput('expected-head'),
+      // A re-run of a start-fresh run cannot tell whether an earlier attempt
+      // pushed (see startFreshPlan in src/v2/hotfix.js).
       rerun: Number(currentRunAttempt(env)) > 1
     })
     core.setOutput('release', result.release)
@@ -299,12 +287,9 @@ async function runCut ({ env, readLedger }) {
     core.setOutput('pushed', String(result.pushed))
     core.setOutput('already-applied', String(result.alreadyApplied))
     for (const warning of result.warnings) core.warning(warning, { title: 'Hotfix build may not run' })
-    // Every commit start-fresh dropped, or a re-run kept, goes in the log;
-    // the notice names the first few.
-    logUntrusted([
-      ...(result.startFresh?.dropped ?? []).map(({ sha, subject }) => `start-fresh dropped ${sha} ${subject}`),
-      ...(result.startFresh?.later ?? []).map(({ sha, subject }) => `start-fresh kept ${sha} ${subject}`)
-    ])
+    // Every commit start-fresh dropped goes in the log; the notice names the
+    // first few.
+    logUntrusted((result.startFresh?.dropped ?? []).map(({ sha, subject }) => `start-fresh dropped ${sha} ${subject}`))
     const freshNotice = startFreshNotice(result)
     if (freshNotice) core.notice(freshNotice, { title: 'Hotfix start-fresh' })
     const freshWarning = startFreshWarning(result)

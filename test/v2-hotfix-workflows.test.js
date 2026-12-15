@@ -145,7 +145,7 @@ describe('hotfix.yml', () => {
 
   it('takes the inputs the wrapper passes, with defaults that change nothing for others', () => {
     const { inputs, secrets } = workflow.on.workflow_call
-    expect(Object.keys(inputs).sort()).toEqual(['allow-push-access', 'break-glass-team', 'commit', 'expected-release', 'gate-actor-id', 'gate-audience', 'gate-claim-audience', 'gate-claim-url', 'gate-issuer', 'gate-public-keys', 'project-name', 'push-app-client-id', 'push-app-key-role-arn', 'push-app-key-secret-id', 'refused-actor-ids', 'signed-request', 'start-fresh', 'trusted-automation-actor-ids', 'workflow-ref'])
+    expect(Object.keys(inputs).sort()).toEqual(['allow-push-access', 'break-glass-team', 'commit', 'expected-head', 'expected-release', 'gate-actor-id', 'gate-audience', 'gate-claim-audience', 'gate-claim-url', 'gate-issuer', 'gate-public-keys', 'project-name', 'push-app-client-id', 'push-app-key-role-arn', 'push-app-key-secret-id', 'refused-actor-ids', 'signed-request', 'start-fresh', 'trusted-automation-actor-ids', 'workflow-ref'])
     for (const name of ['commit', 'expected-release', 'project-name']) expect(inputs[name].required, name).toBe(true)
     expect(inputs['trusted-automation-actor-ids']).toMatchObject({ required: false, default: '' })
     expect(inputs['refused-actor-ids']).toMatchObject({ type: 'string', required: false, default: '' })
@@ -162,6 +162,8 @@ describe('hotfix.yml', () => {
     }
     // false adds the fix on top of the branch, as before.
     expect(inputs['start-fresh']).toMatchObject({ type: 'boolean', required: false, default: false })
+    // Empty leaves start-fresh's lease on the head as the run read it.
+    expect(inputs['expected-head']).toMatchObject({ type: 'string', required: false, default: '' })
     expect(inputs['workflow-ref']).toMatchObject({ required: false, default: 'main' })
     expect(secrets).toEqual({ 'authz-token': expect.objectContaining({ required: true }) })
   })
@@ -227,6 +229,7 @@ describe('hotfix.yml', () => {
         commit: '${{ inputs.commit }}',
         'expected-release': '${{ inputs.expected-release }}',
         'start-fresh': '${{ inputs.start-fresh }}',
+        'expected-head': '${{ inputs.expected-head }}',
         'push-as-app': '${{ steps.push-app.outputs.enabled }}',
         'push-token': '${{ steps.push-token.outputs.token }}'
       }
@@ -348,11 +351,13 @@ describe('hotfix.yml: start-fresh', () => {
   })
 
   // The code that runs is dist/hotfix.js; action.yml says nothing about it.
+  // The text is expected-head's refusal, which came with start-fresh's last
+  // change, so a dist/ that has it has all of start-fresh.
   it('looks for text only the start-fresh code has, in the built code, not in action.yml', () => {
-    expect(MARKER).toBe('start-fresh must be true or false')
+    expect(MARKER).toBe('expected-head is only read with start-fresh')
     expect(step.step.run).not.toContain('action.yml')
     expect(built).toContain(MARKER)
-    expect(readFileSync(path.join(root, 'src/hotfix.js'), 'utf8')).toContain(`return { refusal: \`${MARKER}, not '`)
+    expect(readFileSync(path.join(root, 'src/v2/hotfix.js'), 'utf8')).toContain(`throw new HotfixRefusal(REASONS.invalidInput, '${MARKER}: `)
   })
 
   it('passes when the hotfix action at workflow-ref has the start-fresh code', async () => {
@@ -374,7 +379,9 @@ describe('hotfix.yml: start-fresh', () => {
 
   it('passes start-fresh to the cut, and documents it in the header and the input', () => {
     expect(findStep(workflow, 'hotfix', 'Cut the hotfix branch').step.with['start-fresh']).toBe('${{ inputs.start-fresh }}')
+    expect(findStep(workflow, 'hotfix', 'Cut the hotfix branch').step.with['expected-head']).toBe('${{ inputs.expected-head }}')
     expect(hotfixAction.inputs['start-fresh']).toMatchObject({ required: false, default: 'false' })
+    expect(hotfixAction.inputs['expected-head']).toMatchObject({ required: false, default: '' })
     const text = readFileSync(path.join(root, '.github/workflows/hotfix.yml'), 'utf8')
     expect(text).toMatch(/# Starting the branch again \(start-fresh\)\./)
     expect(text).toMatch(/a fix was cut onto the branch but never promoted/)
@@ -387,10 +394,15 @@ describe('hotfix.yml: start-fresh', () => {
     expect(description).toContain("It cannot stop a candidate already built from a dropped commit: that one can still be promoted until the new hotfix's candidate replaces it on release-candidate, or for as long as it stays there if the new build fails, so don't promote a candidate built before the run.")
     // Every line of the input's description is wrapped like the rest.
     const lines = text.split('\n')
-    const from = lines.indexOf('      start-fresh:')
-    const block = lines.slice(from + 1, lines.findIndex((line, i) => i > from && /^ {6}\S/.test(line)))
-    expect(block.length).toBeGreaterThan(10)
-    for (const line of block) expect(line.length, line).toBeLessThanOrEqual(80)
+    for (const input of ['start-fresh', 'expected-head']) {
+      const from = lines.indexOf(`      ${input}:`)
+      const block = lines.slice(from + 1, lines.findIndex((line, i) => i > from && /^ {6}\S/.test(line)))
+      expect(block.length, input).toBeGreaterThan(8)
+      for (const line of block) expect(line.length, line).toBeLessThanOrEqual(80)
+    }
+    // A re-run that cannot tell what to drop is refused, in the header too.
+    expect(text).toContain('start_fresh_rerun or no_pipeline')
+    expect(text).toContain('# is refused (start_fresh_rerun): nothing is pushed and no build is\n# dispatched.')
   })
 })
 
