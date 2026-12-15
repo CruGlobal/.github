@@ -11,24 +11,32 @@ name: dependabot-auto-merge-security-patch
 #   2. patch-level (`version-update:semver-patch` — for grouped PRs
 #      this is the HIGHEST bump in the group, so a group containing a
 #      minor or major never qualifies),
-#   3. patch-level in every changed Gemfile.lock too, with no gem added
-#      or removed. Item 2 only covers the dependencies Dependabot names,
-#      and resolving them can move other gems a minor or major version,
-#      AND
-#   4. not labeled `needs-human-approval`. The labels are read when the
-#      gate runs, not from the event, so a label a person added after
-#      the event still holds the PR back.
+#   3. patch-level in every changed Bundler lockfile (Gemfile.lock or
+#      gems.locked) too, with no gem added, removed or downgraded. Item 2
+#      only covers the dependencies Dependabot names, and resolving them
+#      can move other gems a minor or major version. Only Bundler
+#      lockfiles are checked this way: a PR for any other ecosystem
+#      rests on Dependabot's own update-type alone, AND
+#   4. not labeled `needs-human-approval` (in any case). The labels are
+#      read from the PR when the gate runs and again just before arming,
+#      not from the event. The label only stops arming: a PR already
+#      armed when the label is added stays armed until the next
+#      Dependabot push, so whoever adds the label to an armed PR must
+#      also run `gh pr merge --disable-auto <PR>`.
 #
 # Everything else — routine version bumps, minor/major security fixes —
 # is left for human review, and the disarm step withdraws any
 # previously-enabled auto-merge if a PR loses eligibility.
 #
-# The approval and the auto-merge both name the commit the run checked,
-# so neither can land on a newer one. If the branch moves mid-run, the
-# job goes red instead of acting. A newer run for the same PR cancels
-# an older one. A person re-running an old Dependabot run is skipped,
-# because a re-run replays an old event and only Dependabot's own runs
-# may approve.
+# Every run first withdraws any auto-merge an earlier run enabled, so an
+# arming never carries over to a new head, and arms again only if it
+# finds the PR eligible. The approval and the auto-merge both name the
+# commit the run checked, so neither can land on a newer one. If the
+# branch moves mid-run, the job goes red instead of acting. A newer run
+# for the same PR cancels an older one. A person re-running an old
+# Dependabot run is skipped, because a re-run replays an old event and
+# only Dependabot's own runs may approve. So to retry a red run, comment
+# `@dependabot rebase` on the PR rather than pressing Re-run.
 #
 # This is deliberately stricter than dependabot-auto-merge.yml (the
 # fleet default, which merges any-severity security plus patch/minor
@@ -125,6 +133,30 @@ jobs:
       cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
+      # An earlier run's arming was for an earlier head, and GitHub does
+      # not promise to check that head again when it merges. Withdraw it
+      # before anything else, so this run's own checks are the only thing
+      # that can arm the PR again. Must stay identical to the withdraw
+      # step at the end of the job.
+      - name: Withdraw auto-merge an earlier run enabled
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$armed" = false ]; then
+            echo "auto-merge is not enabled"
+            exit 0
+          fi
+          gh pr merge --disable-auto "$PR_URL"
+          armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$armed" != false ]; then
+            echo "::error::Auto-merge is still enabled after disabling it."
+            exit 1
+          fi
+          echo "auto-merge withdrawn"
+
       - name: Mint App token for alert lookup
         id: app-token
         uses: actions/create-github-app-token@v3
@@ -154,14 +186,14 @@ jobs:
           echo "open alerts for [${package_list}]: ${open_count}"
 
       # update-type only covers the dependencies Dependabot names, but
-      # resolving them can move other gems in Gemfile.lock too. Fetch
-      # each changed Gemfile.lock at the base and at the commit this run
-      # checks, for the next step to compare. Only a modified lockfile
-      # is fetched: one that was added, removed or renamed is left
-      # without a side, and the next step treats that as not eligible.
-      # Any failed read fails the job, so a lockfile nobody could read
-      # never counts as patch-level.
-      - name: Fetch changed Gemfile.lock files
+      # resolving them can move other gems in the lockfile too. Fetch
+      # each changed Bundler lockfile (Gemfile.lock or gems.locked) at
+      # the base and at the commit this run checks, for the next step to
+      # compare. Only a modified lockfile is fetched: one that was added,
+      # removed or renamed is left without a side, and the next step
+      # treats that as not eligible. Any failed read fails the job, so a
+      # lockfile nobody could read never counts as patch-level.
+      - name: Fetch changed Bundler lockfiles
         id: lockfiles
         env:
           REPO: ${{ github.repository }}
@@ -171,7 +203,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          lock_dir="${RUNNER_TEMP}/gemfile-locks"
+          lock_dir="${RUNNER_TEMP}/bundler-locks"
           listing="${RUNNER_TEMP}/pr-files.json"
           lockfiles="${RUNNER_TEMP}/pr-lockfiles.jsonl"
           mkdir "$lock_dir"
@@ -191,7 +223,7 @@ jobs:
             exit 1
           fi
 
-          jq -c '.[] | select(any(.filename, (.previous_filename // empty); (split("/") | last) == "Gemfile.lock"))' \
+          jq -c '.[] | select(any(.filename, (.previous_filename // empty); split("/") | last | IN("Gemfile.lock", "gems.locked")))' \
             "$listing" > "$lockfiles"
           n=0
           while IFS= read -r file; do
@@ -210,18 +242,19 @@ jobs:
                 "repos/${REPO}/contents/${url_path}?ref=${HEAD_SHA}" > "${dir}/head"
             fi
           done < "$lockfiles"
-          echo "changed Gemfile.lock files: ${n}"
+          echo "changed Bundler lockfiles: ${n}"
           echo "dir=${lock_dir}" >> "$GITHUB_OUTPUT"
 
       # Compare the lockfiles fetched above, reading only those files.
       # Every gem must still be there, and a gem whose version moved
       # must keep its major.minor with plain numeric segments, since a
-      # prerelease has no patch level to compare. A gem is keyed by its
-      # source block, name and platform, so a gem moving to another
-      # source, or a git source moving to another revision, counts as
-      # removed and added. A lockfile that cannot be parsed fails the
-      # job rather than passing.
-      - name: Compare Gemfile.lock versions
+      # prerelease has no patch level to compare. It must also go up: a
+      # downgrade can undo an earlier fix. A gem is keyed by its source
+      # block, name and platform, so a gem moving to another source, or
+      # a git source moving to another revision, counts as removed and
+      # added. A lockfile that cannot be parsed fails the job rather
+      # than passing.
+      - name: Compare Bundler lockfile versions
         id: lockfile-versions
         env:
           LOCK_DIR: ${{ steps.lockfiles.outputs.dir }}
@@ -305,6 +338,8 @@ jobs:
                           problems.append(change + ' is not a plain numeric version')
                       elif old[:2] != new[:2]:
                           problems.append(change + ' moves more than the patch level')
+                      elif new < old:
+                          problems.append(change + ' is a downgrade')
               return problems
 
 
@@ -341,9 +376,9 @@ jobs:
               for problem in problems:
                   print(problem)
               if not entries:
-                  print('no Gemfile.lock changed')
+                  print('no Bundler lockfile changed')
               elif not problems:
-                  print('every gem version change in the changed Gemfile.lock files is patch-level')
+                  print('every gem version change in the changed Bundler lockfiles is a patch-level upgrade')
               with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
                   out.write('patch-only=%s\n' % ('false' if problems else 'true'))
 
@@ -351,16 +386,16 @@ jobs:
           try:
               main()
           except (Unreadable, OSError, UnicodeDecodeError, KeyError) as error:
-              print('::error::Could not compare Gemfile.lock versions: %s' % error)
+              print('::error::Could not compare Bundler lockfile versions: %s' % error)
               sys.exit(1)
           PY
 
       # Strict conjunctive gate: an OPEN alert AND patch-level AND every
-      # Gemfile.lock change patch-level AND no hold label. For grouped
-      # PRs, update-type reflects the highest semver bump in the group,
-      # so mixed groups fail closed into the review tier. The labels are
-      # read from the PR now, not from the event: a person may have added
-      # one since the event fired.
+      # Bundler lockfile change a patch-level upgrade AND no hold label.
+      # For grouped PRs, update-type reflects the highest semver bump in
+      # the group, so mixed groups fail closed into the review tier. The
+      # labels are read from the PR now, not from the event: a person may
+      # have added one since the event fired.
       - name: Evaluate eligibility
         id: gate
         env:
@@ -379,7 +414,7 @@ jobs:
             echo "::error::The pull request head is now ${live_head}, not ${HEAD_SHA} that this run checked. The run for the new head decides."
             exit 1
           fi
-          held=$(jq 'any(.labels[]; .name == "needs-human-approval")' <<< "$pr")
+          held=$(jq 'any(.labels[]; .name | ascii_downcase == "needs-human-approval")' <<< "$pr")
           if [ "$OPEN_ALERTS" -gt 0 ] \
              && [ "$UPDATE_TYPE" = "version-update:semver-patch" ] \
              && [ "$LOCKFILES_PATCH_ONLY" = true ] \
@@ -405,48 +440,110 @@ jobs:
         # "no self-approval" ruleset requirement. It names the commit
         # this run checked, so it cannot attach to a newer one, and it
         # is skipped when the bot already approved that same commit, so
-        # checking one commit twice does not stack approvals.
+        # checking one commit twice does not stack approvals. A review
+        # of an older commit may still count toward a newer head, so if
+        # the head moved while it was posted, it is dismissed again.
         run: |
           set -euo pipefail
           approved=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews?per_page=100" \
             | jq -s --arg sha "$HEAD_SHA" 'add | any(.[]; .user.login == "github-actions[bot]" and .state == "APPROVED" and .commit_id == $sha)')
+          review_id=""
           if [ "$approved" = true ]; then
             echo "github-actions[bot] already approved ${HEAD_SHA}"
           else
-            gh api -X POST "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
-              -f commit_id="$HEAD_SHA" -f event=APPROVE > /dev/null
+            review_id=$(gh api -X POST "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
+              -f commit_id="$HEAD_SHA" -f event=APPROVE --jq '.id')
+            if ! [[ "$review_id" =~ ^[0-9]+$ ]]; then
+              echo "::error::GitHub returned no id for the approval just posted, so it cannot be withdrawn if the head moved."
+              exit 1
+            fi
+            echo "approved ${HEAD_SHA} in review ${review_id}"
+          fi
+          live_head=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
+          if [ "$live_head" != "$HEAD_SHA" ]; then
+            if [ -n "$review_id" ]; then
+              gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/reviews/${review_id}/dismissals" \
+                -f message="The branch moved while this commit was being approved; withdrawn for human review" \
+                -f event=DISMISS > /dev/null
+            fi
+            echo "::error::The pull request head moved to ${live_head} while ${HEAD_SHA} was being approved. The run for the new head decides."
+            exit 1
           fi
 
+      # The labels are read once more right before arming, since a person
+      # can add the hold label while the steps above run. A held PR is not
+      # armed, and the disarm steps below withdraw the approval above.
       # --match-head-commit makes GitHub refuse to arm (or merge) once
       # the branch has moved past the commit this run checked.
       - name: Enable squash auto-merge
+        id: arm
         if: ${{ steps.gate.outputs.eligible == 'true' }}
         env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_URL: ${{ github.event.pull_request.html_url }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge --squash --auto --match-head-commit "$HEAD_SHA" "$PR_URL"
+        run: |
+          set -euo pipefail
+          held=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" \
+            --jq 'any(.labels[]; .name | ascii_downcase == "needs-human-approval")')
+          if [ "$held" != false ]; then
+            echo "held=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::The pull request is labeled needs-human-approval, so auto-merge is not enabled."
+            exit 0
+          fi
+          echo "held=false" >> "$GITHUB_OUTPUT"
+          gh pr merge --squash --auto --match-head-commit "$HEAD_SHA" "$PR_URL"
 
-      # Auto-merge must not be a one-way ratchet: if a PR was armed on a
-      # previous run and no longer qualifies, withdraw the arming and
-      # the bot approval so it waits for a human. A run that fails does
-      # the same, since it has not shown the PR still qualifies. A run
-      # cancelled by a newer one for the same PR leaves it to that run.
-      - name: Disarm ineligible PR
-        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false') }}
+      # Auto-merge must not be a one-way ratchet: if a PR is not eligible,
+      # is held by its label, or this run failed before it could show the
+      # PR still qualifies, withdraw the arming and the bot approval so it
+      # waits for a human. These two steps run even if the first fails,
+      # and each fails red rather than hiding an error. A run cancelled by
+      # a newer one for the same PR leaves it to that run.
+      #
+      # Must stay identical to the withdraw step at the start of the job.
+      - name: Withdraw auto-merge from ineligible PR
+        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.arm.outputs.held == 'true') }}
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$armed" = false ]; then
+            echo "auto-merge is not enabled"
+            exit 0
+          fi
+          gh pr merge --disable-auto "$PR_URL"
+          armed=$(gh pr view "$PR_URL" --json autoMergeRequest --jq '.autoMergeRequest != null')
+          if [ "$armed" != false ]; then
+            echo "::error::Auto-merge is still enabled after disabling it."
+            exit 1
+          fi
+          echo "auto-merge withdrawn"
+
+      - name: Dismiss bot approvals of ineligible PR
+        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.arm.outputs.held == 'true') }}
+        env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh pr merge --disable-auto "$PR_URL" || true
-          gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
-            --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "APPROVED") | .id' \
-          | while read -r review_id; do
-              gh api -X PUT \
-                "repos/${REPO}/pulls/${PR_NUMBER}/reviews/${review_id}/dismissals" \
-                -f message="Not shown to be a patch-level security update; auto-merge withdrawn for human review" \
-                -f event="DISMISS"
-            done
+          review_ids=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "APPROVED") | .id')
+          for review_id in $review_ids; do
+            gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/reviews/${review_id}/dismissals" \
+              -f message="Not shown to be a patch-level security update; auto-merge withdrawn for human review" \
+              -f event=DISMISS > /dev/null
+            echo "dismissed review ${review_id}"
+          done
+
+      # The job guard skips a re-run a person starts, so pressing Re-run
+      # on a red run does nothing. Say what does work instead.
+      - name: Explain how to retry
+        if: ${{ failure() }}
+        run: |
+          echo '::error::This run did not finish, so the PR was left for a person. Re-run is skipped by design: a re-run started by a person replays an old event, and only runs Dependabot starts may approve. To retry, comment "@dependabot rebase" on the PR, or "@dependabot recreate" if Dependabot answers that the branch is already up to date.'
