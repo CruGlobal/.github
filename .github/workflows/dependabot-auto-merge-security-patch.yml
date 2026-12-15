@@ -2,19 +2,33 @@ name: dependabot-auto-merge-security-patch
 
 # Reusable workflow: the STRICT Dependabot auto-merge tier for
 # gem-security repos. Auto-approves and enables auto-merge ONLY when a
-# Dependabot PR is BOTH:
+# Dependabot PR is ALL of:
 #
 #   1. driven by at least one OPEN Dependabot alert on an updated
 #      dependency (for grouped PRs: on ANY member of the group, since a
 #      refresh can retain members whose alerts were fixed out-of-band;
-#      FIXED/DISMISSED alerts do not qualify), AND
+#      FIXED/DISMISSED alerts do not qualify),
 #   2. patch-level (`version-update:semver-patch` — for grouped PRs
 #      this is the HIGHEST bump in the group, so a group containing a
-#      minor or major never qualifies).
+#      minor or major never qualifies),
+#   3. patch-level in every changed Gemfile.lock too, with no gem added
+#      or removed. Item 2 only covers the dependencies Dependabot names,
+#      and resolving them can move other gems a minor or major version,
+#      AND
+#   4. not labeled `needs-human-approval`. The labels are read when the
+#      gate runs, not from the event, so a label a person added after
+#      the event still holds the PR back.
 #
 # Everything else — routine version bumps, minor/major security fixes —
 # is left for human review, and the disarm step withdraws any
 # previously-enabled auto-merge if a PR loses eligibility.
+#
+# The approval and the auto-merge both name the commit the run checked,
+# so neither can land on a newer one. If the branch moves mid-run, the
+# job goes red instead of acting. A newer run for the same PR cancels
+# an older one. A person re-running an old Dependabot run is skipped,
+# because a re-run replays an old event and only Dependabot's own runs
+# may approve.
 #
 # This is deliberately stricter than dependabot-auto-merge.yml (the
 # fleet default, which merges any-severity security plus patch/minor
@@ -60,8 +74,9 @@ name: dependabot-auto-merge-security-patch
 # first 100 all FIXED; gate run 31213835773 disarmed a 7-gem
 # security-patch group whose members all had OPEN alerts).
 #
-# If token minting or alert lookup fails, the job FAILS (visibly red) —
-# it never falls back to merging without alert evidence.
+# If token minting, alert lookup or a lockfile read fails, the job FAILS
+# (visibly red) and withdraws any auto-merge an earlier run enabled. It
+# never falls back to merging without that evidence.
 #
 # Example caller (in the app repo, .github/workflows/dependabot-auto-merge.yml):
 #
@@ -98,8 +113,16 @@ permissions:
 jobs:
   auto-merge:
     # Act only on runs Dependabot itself triggered (the only runs where
-    # Dependabot secrets populate), on Dependabot-authored PRs.
-    if: ${{ github.actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+    # Dependabot secrets populate), on Dependabot-authored PRs. A person
+    # re-running an old Dependabot run keeps github.actor as Dependabot
+    # but becomes the triggering actor; that re-run replays an old event,
+    # so it must not approve or arm anything.
+    if: ${{ github.actor == 'dependabot[bot]' && github.triggering_actor == 'dependabot[bot]' && github.event.pull_request.user.login == 'dependabot[bot]' }}
+    # One decision per PR at a time: a newer run has the newer head, so
+    # it replaces an older run rather than racing it to approve or disarm.
+    concurrency:
+      group: dependabot-auto-merge-security-patch-pr-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - name: Mint App token for alert lookup
@@ -130,62 +153,300 @@ jobs:
           echo "open-count=${open_count}" >> "$GITHUB_OUTPUT"
           echo "open alerts for [${package_list}]: ${open_count}"
 
-      # Strict conjunctive gate: an OPEN alert AND patch-level. For
-      # grouped PRs, update-type reflects the highest semver bump in
-      # the group, so mixed groups fail closed into the review tier.
+      # update-type only covers the dependencies Dependabot names, but
+      # resolving them can move other gems in Gemfile.lock too. Fetch
+      # each changed Gemfile.lock at the base and at the commit this run
+      # checks, for the next step to compare. Only a modified lockfile
+      # is fetched: one that was added, removed or renamed is left
+      # without a side, and the next step treats that as not eligible.
+      # Any failed read fails the job, so a lockfile nobody could read
+      # never counts as patch-level.
+      - name: Fetch changed Gemfile.lock files
+        id: lockfiles
+        env:
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          lock_dir="${RUNNER_TEMP}/gemfile-locks"
+          listing="${RUNNER_TEMP}/pr-files.json"
+          lockfiles="${RUNNER_TEMP}/pr-lockfiles.jsonl"
+          mkdir "$lock_dir"
+
+          gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" > "$listing"
+          # The files endpoint stops at 3000 files, so a list that long
+          # may be missing a lockfile.
+          if [ "$(jq -s 'map(length) | add // 0' "$listing")" -ge 3000 ]; then
+            echo "::error::The pull request changes too many files to list them all, so its lockfiles cannot all be checked."
+            exit 1
+          fi
+          # The list is for the branch as it is now, so the branch must
+          # still be at the commit this run checks.
+          live_head=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')
+          if [ -z "$HEAD_SHA" ] || [ "$live_head" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request head is now ${live_head}, not ${HEAD_SHA} that this run checks. The run for the new head decides."
+            exit 1
+          fi
+
+          jq -c '.[] | select(any(.filename, (.previous_filename // empty); (split("/") | last) == "Gemfile.lock"))' \
+            "$listing" > "$lockfiles"
+          n=0
+          while IFS= read -r file; do
+            n=$((n + 1))
+            dir="${lock_dir}/${n}"
+            mkdir "$dir"
+            jq -j '.filename' <<< "$file" > "${dir}/path"
+            status=$(jq -r '.status' <<< "$file")
+            printf '%s' "$status" > "${dir}/status"
+            jq -r '"\(.status): \(.filename | @json)"' <<< "$file"
+            if [ "$status" = modified ] || [ "$status" = changed ]; then
+              url_path=$(jq -r '.filename | split("/") | map(@uri) | join("/")' <<< "$file")
+              gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/${REPO}/contents/${url_path}?ref=${BASE_SHA}" > "${dir}/base"
+              gh api -H 'Accept: application/vnd.github.raw+json' \
+                "repos/${REPO}/contents/${url_path}?ref=${HEAD_SHA}" > "${dir}/head"
+            fi
+          done < "$lockfiles"
+          echo "changed Gemfile.lock files: ${n}"
+          echo "dir=${lock_dir}" >> "$GITHUB_OUTPUT"
+
+      # Compare the lockfiles fetched above, reading only those files.
+      # Every gem must still be there, and a gem whose version moved
+      # must keep its major.minor with plain numeric segments, since a
+      # prerelease has no patch level to compare. A gem is keyed by its
+      # source block, name and platform, so a gem moving to another
+      # source, or a git source moving to another revision, counts as
+      # removed and added. A lockfile that cannot be parsed fails the
+      # job rather than passing.
+      - name: Compare Gemfile.lock versions
+        id: lockfile-versions
+        env:
+          LOCK_DIR: ${{ steps.lockfiles.outputs.dir }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+
+          # A spec sits four spaces in under its source's "specs:" line.
+          # Lines six spaces in are that spec's own dependencies.
+          SPEC = re.compile(r'    ([^\s()]+) \(([^\s()]+)\)')
+          NUMERIC = re.compile(r'[0-9]+')
+
+
+          class Unreadable(Exception):
+              pass
+
+
+          def parse(text):
+              specs = {}
+              source = None
+              in_specs = False
+              found_specs = False
+              for number, line in enumerate(text.splitlines(), 1):
+                  if not line.strip():
+                      in_specs = False
+                  elif not line.startswith(' '):
+                      source = [line]
+                      in_specs = False
+                  elif in_specs:
+                      if line.startswith('      '):
+                          continue
+                      match = SPEC.fullmatch(line)
+                      if not match:
+                          raise Unreadable('line %d is not a gem spec: %r' % (number, line))
+                      name, full = match.groups()
+                      # The platform follows the first "-": RubyGems
+                      # writes a prerelease "-" as ".pre.".
+                      version, _, platform = full.partition('-')
+                      if not version:
+                          raise Unreadable('line %d has no version: %r' % (number, line))
+                      key = (tuple(source), name, platform or 'ruby')
+                      if key in specs:
+                          raise Unreadable('line %d lists %s a second time' % (number, name))
+                      specs[key] = version
+                  elif line == '  specs:':
+                      if source is None:
+                          raise Unreadable('line %d: specs: outside any section' % number)
+                      in_specs = True
+                      found_specs = True
+                  elif source is not None:
+                      source.append(line.strip())
+              if not found_specs:
+                  raise Unreadable('no specs: block')
+              return specs
+
+
+          def plain(version):
+              parts = version.split('.')
+              if all(NUMERIC.fullmatch(part) for part in parts):
+                  return [int(part) for part in parts]
+              return None
+
+
+          def compare(base, head):
+              problems = []
+              for key in sorted(set(base) | set(head)):
+                  source, name, platform = key
+                  gem = name if platform == 'ruby' else '%s (%s)' % (name, platform)
+                  where = ', '.join(source)
+                  if key not in head:
+                      problems.append('%s %s was removed from %s' % (gem, base[key], where))
+                  elif key not in base:
+                      problems.append('%s %s was added to %s' % (gem, head[key], where))
+                  elif base[key] != head[key]:
+                      old, new = plain(base[key]), plain(head[key])
+                      change = '%s %s -> %s' % (gem, base[key], head[key])
+                      if old is None or new is None:
+                          problems.append(change + ' is not a plain numeric version')
+                      elif old[:2] != new[:2]:
+                          problems.append(change + ' moves more than the patch level')
+              return problems
+
+
+          def read(path):
+              with open(path, encoding='utf-8') as handle:
+                  return handle.read()
+
+
+          def main():
+              lock_dir = os.environ.get('LOCK_DIR', '')
+              if not os.path.isdir(lock_dir):
+                  raise Unreadable('LOCK_DIR %r is not a directory' % lock_dir)
+              entries = os.listdir(lock_dir)
+              if not all(re.fullmatch(r'[0-9]+', entry) for entry in entries):
+                  raise Unreadable('unexpected entries in %s: %r' % (lock_dir, sorted(entries)))
+              problems = []
+              for entry in sorted(entries, key=int):
+                  here = os.path.join(lock_dir, entry)
+                  # Printed quoted, so a path can never start a line
+                  # the runner would read as a workflow command.
+                  path = json.dumps(read(os.path.join(here, 'path')))
+                  sides = [os.path.join(here, side) for side in ('base', 'head')]
+                  if not all(os.path.isfile(side) for side in sides):
+                      status = read(os.path.join(here, 'status'))
+                      problems.append('%s: %s, so there are no two versions to compare' % (path, status))
+                      continue
+                  specs = []
+                  for side in sides:
+                      try:
+                          specs.append(parse(read(side)))
+                      except Unreadable as error:
+                          raise Unreadable('%s at %s: %s' % (path, os.path.basename(side), error))
+                  problems.extend('%s: %s' % (path, problem) for problem in compare(*specs))
+              for problem in problems:
+                  print(problem)
+              if not entries:
+                  print('no Gemfile.lock changed')
+              elif not problems:
+                  print('every gem version change in the changed Gemfile.lock files is patch-level')
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+                  out.write('patch-only=%s\n' % ('false' if problems else 'true'))
+
+
+          try:
+              main()
+          except (Unreadable, OSError, UnicodeDecodeError, KeyError) as error:
+              print('::error::Could not compare Gemfile.lock versions: %s' % error)
+              sys.exit(1)
+          PY
+
+      # Strict conjunctive gate: an OPEN alert AND patch-level AND every
+      # Gemfile.lock change patch-level AND no hold label. For grouped
+      # PRs, update-type reflects the highest semver bump in the group,
+      # so mixed groups fail closed into the review tier. The labels are
+      # read from the PR now, not from the event: a person may have added
+      # one since the event fired.
       - name: Evaluate eligibility
         id: gate
         env:
           OPEN_ALERTS: ${{ steps.alerts.outputs.open-count }}
           UPDATE_TYPE: ${{ steps.meta.outputs.update-type }}
+          LOCKFILES_PATCH_ONLY: ${{ steps.lockfile-versions.outputs.patch-only }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
+          pr=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}")
+          live_head=$(jq -r '.head.sha' <<< "$pr")
+          if [ -z "$HEAD_SHA" ] || [ "$live_head" != "$HEAD_SHA" ]; then
+            echo "::error::The pull request head is now ${live_head}, not ${HEAD_SHA} that this run checked. The run for the new head decides."
+            exit 1
+          fi
+          held=$(jq 'any(.labels[]; .name == "needs-human-approval")' <<< "$pr")
           if [ "$OPEN_ALERTS" -gt 0 ] \
-             && [ "$UPDATE_TYPE" = "version-update:semver-patch" ]; then
+             && [ "$UPDATE_TYPE" = "version-update:semver-patch" ] \
+             && [ "$LOCKFILES_PATCH_ONLY" = true ] \
+             && [ "$held" = false ]; then
             echo "eligible=true" >> "$GITHUB_OUTPUT"
           else
             echo "eligible=false" >> "$GITHUB_OUTPUT"
           fi
           echo "open-alerts=$OPEN_ALERTS"
           echo "update-type=$UPDATE_TYPE"
+          echo "lockfiles-patch-only=$LOCKFILES_PATCH_ONLY"
+          echo "needs-human-approval=$held"
 
       - name: Approve PR
         if: ${{ steps.gate.outputs.eligible == 'true' }}
         env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # gh pr review runs as github-actions[bot], a different identity
+        # The review runs as github-actions[bot], a different identity
         # from dependabot[bot], so the approval satisfies any
-        # "no self-approval" ruleset requirement. Skip if already
-        # approved so Dependabot rebases don't stack approvals.
+        # "no self-approval" ruleset requirement. It names the commit
+        # this run checked, so it cannot attach to a newer one, and it
+        # is skipped when the bot already approved that same commit, so
+        # checking one commit twice does not stack approvals.
         run: |
-          if [ "$(gh pr view "$PR_URL" --json reviewDecision --jq .reviewDecision)" != "APPROVED" ]; then
-            gh pr review --approve "$PR_URL"
+          set -euo pipefail
+          approved=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews?per_page=100" \
+            | jq -s --arg sha "$HEAD_SHA" 'add | any(.[]; .user.login == "github-actions[bot]" and .state == "APPROVED" and .commit_id == $sha)')
+          if [ "$approved" = true ]; then
+            echo "github-actions[bot] already approved ${HEAD_SHA}"
+          else
+            gh api -X POST "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
+              -f commit_id="$HEAD_SHA" -f event=APPROVE > /dev/null
           fi
 
+      # --match-head-commit makes GitHub refuse to arm (or merge) once
+      # the branch has moved past the commit this run checked.
       - name: Enable squash auto-merge
         if: ${{ steps.gate.outputs.eligible == 'true' }}
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh pr merge --squash --auto "$PR_URL"
+        run: gh pr merge --squash --auto --match-head-commit "$HEAD_SHA" "$PR_URL"
 
       # Auto-merge must not be a one-way ratchet: if a PR was armed on a
       # previous run and no longer qualifies, withdraw the arming and
-      # the bot approval so it waits for a human.
+      # the bot approval so it waits for a human. A run that fails does
+      # the same, since it has not shown the PR still qualifies. A run
+      # cancelled by a newer one for the same PR leaves it to that run.
       - name: Disarm ineligible PR
-        if: ${{ steps.gate.outputs.eligible == 'false' }}
+        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false') }}
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           gh pr merge --disable-auto "$PR_URL" || true
           gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and .state == "APPROVED") | .id' \
           | while read -r review_id; do
               gh api -X PUT \
                 "repos/${REPO}/pulls/${PR_NUMBER}/reviews/${review_id}/dismissals" \
-                -f message="No longer a patch-level security update; auto-merge withdrawn for human review" \
+                -f message="Not shown to be a patch-level security update; auto-merge withdrawn for human review" \
                 -f event="DISMISS"
             done
