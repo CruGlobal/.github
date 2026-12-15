@@ -207622,7 +207622,7 @@ var require_dist_cjs11 = __commonJS({
     var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2 } = (init_config2(), __toCommonJS(config_exports));
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
-    var { createHash: createHash9, createPrivateKey, createPublicKey, sign: sign4 } = require("node:crypto");
+    var { createHash: createHash8, createPrivateKey, createPublicKey, sign: sign4 } = require("node:crypto");
     var { promises: promises3 } = require("node:fs");
     var { homedir: homedir2 } = require("node:os");
     var { dirname, join: join5 } = require("node:path");
@@ -207793,7 +207793,7 @@ var require_dist_cjs11 = __commonJS({
       getTokenFilePath() {
         const directory = process.env.AWS_LOGIN_CACHE_DIRECTORY ?? join5(homedir2(), ".aws", "login", "cache");
         const loginSessionBytes = Buffer.from(this.loginSession, "utf8");
-        const loginSessionSha256 = createHash9("sha256").update(loginSessionBytes).digest("hex");
+        const loginSessionSha256 = createHash8("sha256").update(loginSessionBytes).digest("hex");
         return join5(directory, `${loginSessionSha256}.json`);
       }
       derToRawSignature(derSignature) {
@@ -286370,98 +286370,6 @@ async function pointGateway(plan) {
   return result;
 }
 
-// src/v2/signin.js
-var import_node_crypto9 = require("node:crypto");
-var SIGNIN_LABEL = "org.cru.iap-signin";
-var SIGNIN_IMAGE_DIR = "/cru/iap-signin";
-var SIGNIN_BUCKET_ENV = "IAP_SIGNIN_BUCKET";
-var CONTENT_TYPE = "text/html";
-var CACHE_CONTROL = "public, max-age=300";
-var GAXIOS_RETRY3 = {
-  retry: true,
-  retryConfig: {
-    retry: 5,
-    retryDelay: 500,
-    httpMethodsToRetry: ["POST"],
-    statusCodesToRetry: [[429, 429], [500, 599]]
-  }
-};
-function signinObjectKey(labels) {
-  const raw = labels?.[SIGNIN_LABEL];
-  if (raw == null) return null;
-  const key = raw.trim();
-  const invalid = key === "" || key.startsWith("/") || key.includes("\\") || key.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
-  if (invalid) {
-    throw new Error(
-      `Image label ${SIGNIN_LABEL}="${raw}" is not a usable object key \u2014 expected a relative path with no empty, "." or ".." segments (e.g. "signin").`
-    );
-  }
-  return key;
-}
-function signinSourcePath(objectKey) {
-  return `${SIGNIN_IMAGE_DIR}/${objectKey}`;
-}
-function signinBucket(services, repo) {
-  for (const service of services) {
-    const containers = service.template?.containers ?? [];
-    const app = findAppContainer(containers, repo);
-    const bucket = app?.env?.find((entry) => entry.name === SIGNIN_BUCKET_ENV)?.value;
-    if (bucket) return bucket;
-  }
-  return null;
-}
-async function uploadObject({ bucket, key, body, contentType, cacheControl }) {
-  const boundary = `cru-${(0, import_node_crypto9.createHash)("sha256").update(body).digest("hex").slice(0, 32)}`;
-  const metadata = JSON.stringify({ name: key, contentType, cacheControl });
-  const payload2 = Buffer.concat([
-    Buffer.from(
-      `--${boundary}\r
-Content-Type: application/json; charset=UTF-8\r
-\r
-${metadata}\r
---${boundary}\r
-Content-Type: ${contentType}\r
-\r
-`
-    ),
-    body,
-    Buffer.from(`\r
---${boundary}--\r
-`)
-  ]);
-  const client = await authClient();
-  await client.request({
-    url: `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(bucket)}/o`,
-    method: "POST",
-    params: { uploadType: "multipart" },
-    headers: { "Content-Type": `multipart/related; boundary=${boundary}` },
-    body: payload2,
-    ...GAXIOS_RETRY3
-  });
-}
-async function publishSigninPage({ image, bucket, oci }) {
-  if (!bucket) throw new Error("bucket is required to publish the sign-in page");
-  const handle = oci ?? await openImage(image);
-  const objectKey = signinObjectKey(handle.labels);
-  if (objectKey === null) return { published: false, reason: "no-label" };
-  const source = signinSourcePath(objectKey);
-  info(`extracting ${source} from ${image}`);
-  const body = await handle.readFile(source);
-  if (!body) {
-    throw new Error(
-      `Image declares ${SIGNIN_LABEL}="${objectKey}" but has no file at ${source}. The Dockerfile must COPY the built page there.`
-    );
-  }
-  await uploadObject({
-    bucket,
-    key: objectKey,
-    body,
-    contentType: CONTENT_TYPE,
-    cacheControl: CACHE_CONTROL
-  });
-  return { published: true, bucket, objectKey, bytes: body.length };
-}
-
 // src/sourcemap-upload.js
 var DEFAULT_ENDPOINT = "https://flightdeck.cru.org";
 var UPLOAD_PATH = "/api/1/sourcemap";
@@ -286785,25 +286693,9 @@ async function deployCloudRun({ image, runtimeProject, appUrl, stopRolloutOnFail
   });
   await rollOutServices(updates, { stopRolloutOnFailure, ...rollout });
   const updatedServices = services.map((service) => shortName3(service.name));
-  const signin = { published: false };
-  const bucket = signinBucket(services, repo);
-  if (bucket) {
-    try {
-      Object.assign(signin, await publishSigninPage({ image, bucket, oci: await openSharedImage() }));
-      if (signin.published) {
-        info(`published sign-in page: gs://${bucket}/${signin.objectKey} (${signin.bytes} bytes)`);
-      } else {
-        warning(
-          `${bucket} expects a sign-in page but ${image} does not carry one; leaving the existing object in place. Expected in a rollback to a release built before the image carried the page.`
-        );
-      }
-    } catch (error3) {
-      warning(`sign-in page not published (deploy unaffected): ${error3.message}`);
-    }
-  }
   if (rollback) apigPlan = await prepareGateway(gateway);
   const apig = await finishGateway(apigPlan, { rollback });
-  return { deployedImage: image, services: updatedServices, signin, sourcemaps, apig };
+  return { deployedImage: image, services: updatedServices, sourcemaps, apig };
 }
 async function prepareGateway({ image, services, repo, runtimeProject, openSharedImage, rollback }) {
   try {
@@ -287518,7 +287410,7 @@ function shortName5(arn) {
 }
 
 // src/v2/deploy-lambda.js
-var import_node_crypto10 = require("node:crypto");
+var import_node_crypto9 = require("node:crypto");
 
 // src/v2/lambda-alias.js
 var LIVE_ALIAS = "live";
@@ -287843,7 +287735,7 @@ async function goLive(entry, image, budget, timing) {
 }
 function versionDescription(image) {
   const run2 = process.env.GITHUB_RUN_ID ? `run ${process.env.GITHUB_RUN_ID}.${process.env.GITHUB_RUN_ATTEMPT ?? "1"}, ` : "";
-  return `Deployed ${parseImageRef(image).digest} (${run2}${(0, import_node_crypto10.randomUUID)().slice(0, 8)})`;
+  return `Deployed ${parseImageRef(image).digest} (${run2}${(0, import_node_crypto9.randomUUID)().slice(0, 8)})`;
 }
 async function waitForVersion(functionName, version, budget, timing) {
   const { pollIntervalMs = POLL_INTERVAL_MS2, progressIntervalMs = PROGRESS_INTERVAL_MS } = timing;
@@ -288115,7 +288007,7 @@ function headline2(outcome, budget) {
 }
 
 // src/v2/deploy-static.js
-var import_node_crypto11 = require("node:crypto");
+var import_node_crypto10 = require("node:crypto");
 
 // src/v2/static-site.js
 var SITE_DIR = "/site";
@@ -288544,7 +288436,7 @@ async function uploadSourceMaps3({ projectName, nickname, appUrl, handle }) {
   }
 }
 function callerReference() {
-  return `cru-pipeline-v2-${(0, import_node_crypto11.randomUUID)()}`;
+  return `cru-pipeline-v2-${(0, import_node_crypto10.randomUUID)()}`;
 }
 async function putBackPrevious({ projectName, bucket, distributionId, previous, error: error3, step, mapsChanged = false }) {
   const state2 = { overwrote: false, indexChanged: false, mapsChanged: false };

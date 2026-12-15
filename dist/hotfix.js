@@ -24395,6 +24395,7 @@ var REASONS = Object.freeze({
   conflict: "cherry_pick_conflict",
   branchNotClean: "branch_not_clean",
   branchMoved: "branch_moved",
+  pushRefused: "push_refused",
   noPipeline: "no_pipeline"
 });
 var HotfixRefusal = class extends Error {
@@ -24738,6 +24739,12 @@ function pickedWayOut({ defaultBranch, onto = "", source = "", sources = null, b
   const steps = byHand ? `That commit changes a file under .github/workflows too, so the hotfix workflow refuses it as well: check out the branch, run git cherry-pick -x <that commit>, then ${pick}, ${push}, and run the app's ${PIPELINE_WORKFLOW} on it.` : `Cut that commit onto the branch with the hotfix workflow, then check out the branch, run ${pick}, ${push}, and run the app's ${PIPELINE_WORKFLOW} on it.`;
   return `To build it, ${back}. Then ${ownMergeStep(defaultBranch, sources)} ${steps} Pick again any later fixes the force push dropped.`;
 }
+function lockedBranchNote(defaultBranch) {
+  return `If a ruleset on the app repo lets only a GitHub App write hotfix/* branches, a person can't push, force-push or delete this branch: ship the fix in a normal release from ${defaultBranch} instead, or lift that ruleset for this repo first and put it back after.`;
+}
+function normalReleaseFirst({ fix, branch, defaultBranch }) {
+  return `${short(fix)} is already on ${defaultBranch}, so it ships in the next normal release from ${defaultBranch}, along with everything else there that production does not run yet. To ship it as a hotfix instead, a person does it by hand and pushes ${branch} themselves. If a ruleset on the app repo lets only a GitHub App write hotfix/* branches, that push is refused, so lift that ruleset for this repo first and put it back after.`;
+}
 async function rangeCommits(git, base, head) {
   const result = must(await git(["rev-list", "--reverse", "--topo-order", "--parents", `${base}..${head}`]), `listing the commits after ${short(base)}`);
   return result.stdout.split("\n").filter(Boolean).map((line) => {
@@ -24908,11 +24915,14 @@ ${result.stderr}`;
     throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Run the hotfix again`);
   }
   const said = output.trim().split("\n").slice(-2).join(" ");
-  if (token && (PUSH_NOT_ALLOWED.test(output) || TOKEN_NOT_TAKEN.test(output))) {
+  if (token && PUSH_NOT_ALLOWED.test(output)) {
+    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} with push-token, the GitHub App's token (${said}). Nothing was pushed, the push was not tried with any other token, and running the hotfix again won't help until the cause is fixed. The App must be installed on the app repo with Contents: Read and write, and every ruleset on hotfix/* branches must let the App create and update them, or be lifted for this repo`);
+  }
+  if (token && TOKEN_NOT_TAKEN.test(output)) {
     throw new Error(`the app repo refused the push of ${branch} with push-token, the GitHub App's token (${said}). The App must be installed on the app repo with Contents: Read and write, its token must not have expired, and no ruleset may stop the App creating or updating hotfix/* branches. Nothing was pushed, and the push was not tried with any other token`);
   }
   if (PUSH_NOT_ALLOWED.test(output)) {
-    throw new Error(`the app repo refused the push of ${branch} (${said}). authz-token needs contents: write on the app repo, and no ruleset may block creating or updating hotfix/* branches. Nothing was pushed`);
+    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} (${said}). Nothing was pushed, and running the hotfix again won't help until the cause is fixed. When a ruleset on the app repo lets only a GitHub App create or update hotfix/* branches, push as that App (set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn), or lift that ruleset for this repo. Otherwise authz-token needs contents: write on the app repo, and no ruleset may block it creating or updating hotfix/* branches`);
   }
   must(result, `pushing ${branch}`);
 }
@@ -24969,7 +24979,7 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
     } catch (error2) {
       if (!(error2 instanceof HotfixRefusal)) throw error2;
       const wayOut = error2.reason === REASONS.mergeDriver ? `. ${pickedWayOut({ defaultBranch, ...error2.wayOut })} Once the branch builds, run this workflow again for ${short(fix)}.` : "";
-      throw new HotfixRefusal(REASONS.branchNotClean, `${branch} already exists and is not a branch this workflow would cut: ${error2.message}. It was left as it is, and nothing was pushed. A person needs to look at it; build-candidate refuses to build it as it is${wayOut}`);
+      throw new HotfixRefusal(REASONS.branchNotClean, `${branch} already exists and is not a branch this workflow would cut: ${error2.message}. It was left as it is, and nothing was pushed. A person needs to look at it; build-candidate refuses to build it as it is${wayOut || "."} ${lockedBranchNote(defaultBranch)}`);
     }
     tip = remoteTip;
   }
@@ -24992,6 +25002,7 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
       const scope = pickWorkflows.length > 0 ? `cherry-picking ${short(fix)} onto ${target} changes ${pickWorkflows.join(", ")}. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get.` : `cherry-picking ${short(fix)} onto ${target} changes ${fileList(await filesChanged(git, pick.tree, tip))}, but ${short(fix)} changes ${fixWorkflows.join(", ")} on ${defaultBranch}. This workflow leaves every fix that changes a workflow file to a person, even one whose pick lands outside .github/workflows.`;
       const start = remoteTip ? `check out ${branch} (it already exists)` : `create ${branch} at ${base} (the commit production runs for ${release})`;
       const pushWith = (needsScope) => needsScope ? "push the branch with a token that has the workflow scope" : "push the branch";
+      const first = normalReleaseFirst({ fix, branch, defaultBranch });
       const drivers = await mergeDrivers(git, tip, workflows);
       if (drivers.length > 0) {
         const given = `the .gitattributes on ${target} give ${describeDrivers(drivers)}`;
@@ -25003,12 +25014,12 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
         }
         const { sources, blocked } = await mergeDriverWayOut(git, tip, drivers);
         if (blocked.length > 0) {
-          throw new HotfixRefusal(REASONS.workflowChange, `${scope} Shipping it by hand would not build as it stands: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. Changing that is a workflow change too: ${blockedWhy(blocked)}. A person needs to look at it. Refusing to cut a hotfix. Nothing was pushed`);
+          throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} Shipping it by hand would not build as it stands: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. Changing that is a workflow change too: ${blockedWhy(blocked)}. A person needs to look at it. Refusing to cut a hotfix. Nothing was pushed`);
         }
         const steps = changesWorkflows(sources) ? `That commit changes a file under .github/workflows as well, so it ships by hand too, before the fix: ${start}, run git cherry-pick -x <that commit>, then git cherry-pick -x ${fix}, ${pushWith(true)}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.` : `Then run this workflow for that commit, check out ${branch}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.`;
-        throw new HotfixRefusal(REASONS.workflowChange, `${scope} Shipping it by hand would not build yet: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. To ship it, ${ownMergeStep(defaultBranch, sources)} ${steps} Refusing to cut a hotfix. Nothing was pushed`);
+        throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} Shipping it by hand would not build yet: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. To ship it by hand, ${ownMergeStep(defaultBranch, sources)} ${steps} Refusing to cut a hotfix. Nothing was pushed`);
       }
-      throw new HotfixRefusal(REASONS.workflowChange, `${scope} A person ships it by hand: ${start}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, then run the app's ${PIPELINE_WORKFLOW} on ${branch}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`);
+      throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} By hand: ${start}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, then run the app's ${PIPELINE_WORKFLOW} on ${branch}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`);
     }
     head = await cherryPick(git, { onto: tip, commit: fix, committer });
     if (!head) {
@@ -25223,7 +25234,7 @@ function buildRefusal({ ref, defaultBranch, why, reason = "", wayOut = {} }) {
   const opening = `candidates build from the default branch only -- ${oneLine(ref)} is not refs/heads/${oneLine(defaultBranch)}, and it is not a hotfix branch this pipeline can build: ${oneLine(why)}.`;
   if (reason === REASONS.mergeDriver) {
     const person = wayOut?.blocked?.length > 0 ? " A person needs to look at it." : "";
-    return `${opening} ${oneLine(pickedWayOut({ ...wayOut, defaultBranch: oneLine(defaultBranch) }))}${person}`;
+    return `${opening} ${oneLine(pickedWayOut({ ...wayOut, defaultBranch: oneLine(defaultBranch) }))}${person} ${lockedBranchNote(oneLine(defaultBranch))}`;
   }
   return `${opening} Merge the change to ${oneLine(defaultBranch)}, then dispatch, or cut the hotfix branch with the hotfix workflow.`;
 }
