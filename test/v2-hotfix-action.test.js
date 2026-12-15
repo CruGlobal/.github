@@ -298,6 +298,33 @@ describe('mode cut (hotfix.yml)', () => {
     expect(core.notice).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^start-fresh: hotfix/${RELEASE} was at ${short(later)} and was started again from ${short(fx.release)}, the commit production runs for ${RELEASE}, dropping 2 commits: `)), { title: 'Hotfix start-fresh' })
   })
 
+  // A ledger outage right before the push is "try again later", and for a
+  // start-fresh run without expected-head that has to be a new run: a re-run
+  // would refuse as start_fresh_rerun.
+  it.each([
+    ['start-fresh without expected-head', { 'start-fresh': 'true' }, true],
+    ['start-fresh with expected-head', { 'start-fresh': 'true', 'expected-head': 'HEAD' }, false],
+    ['no start-fresh', { 'start-fresh': 'false' }, false]
+  ])('says to start a new run rather than re-run after a ledger outage only for %s', async (_label, extra, note) => {
+    const fx = app()
+    const row = [ledgerRow(RELEASE, fx.release)]
+    const other = fx.commit('fix: line 11', { 'app.js': fx.appWith({ 3: 'const line3 = 33', 6: 'const line6 = 66', 8: 'const line8 = 8 + 1', 11: 'const line11 = 0' }) })
+    fx.push('main')
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: other, 'expected-release': RELEASE })
+    await run({ env: authorized, readLedger: fakeLedger(row).readLedger })
+    const tip = fx.originGit(['rev-parse', `hotfix/${RELEASE}`])
+    for (const key of Object.keys(outputs)) delete outputs[key]
+    core.error.mockReset()
+    Object.assign(inputs, { path: fx.clone(), commit: fx.fix, ...extra, ...(extra['expected-head'] ? { 'expected-head': tip } : {}) })
+    await run({ env: authorized, readLedger: fakeLedger(row, new Error('timeout')).readLedger })
+    const [error] = errors()
+    expect(error.title).toBe('ledger_unavailable')
+    const advice = 'This run had start-fresh, so try again with a new run of this workflow, not a re-run: a re-run cannot tell whether this attempt pushed, so it refuses (start_fresh_rerun) when it would drop commits'
+    if (note) expect(error.message.endsWith(`Nothing was pushed. ${advice}`)).toBe(true)
+    else expect(error.message).not.toContain('start_fresh_rerun')
+    expect(fx.originGit(['rev-parse', `hotfix/${RELEASE}`])).toBe(tip)
+  })
+
   it('passes expected-head to the cut, which refuses a branch that moved since as branch_moved', async () => {
     const fx = app()
     const readLedger = fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger

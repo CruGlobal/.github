@@ -76,7 +76,8 @@ name: Hotfix
 # candidate already built for that commit. A re-run of a start-fresh run has
 # one more rule (see below). Two runs for one app wait for each other (the
 # concurrency group below), so the second sees the first's commit and adds to
-# it, or, with start-fresh, drops it. GitHub keeps only one run waiting, and a
+# it, or, with start-fresh, drops it (or refuses, when its expected-head was
+# taken before the first pushed). GitHub keeps only one run waiting, and a
 # newer one cancels the one already waiting; a cancelled run changed nothing
 # and can be started again. A run the deploy gate started has used up its
 # signed request by then, so starting it again takes a new request from the

@@ -140,6 +140,14 @@ export function startFreshFlag (value) {
   return { refusal: `start-fresh must be true or false, not '${oneLine(value)}'; refusing to cut a hotfix. Nothing was pushed` }
 }
 
+// How to try a start-fresh run again after a refusal that says to try again
+// or an error, when no expected-head was given. A re-run cannot tell whether
+// this attempt pushed, so it refuses (start_fresh_rerun) when it would drop
+// commits; a new run does not. With expected-head, a re-run that finds the
+// branch still at that head goes on, so the usual advice stands.
+const FRESH_RETRY = 'This run had start-fresh, so try again with a new run of this workflow, not a re-run: a re-run cannot tell whether this attempt pushed, so it refuses (start_fresh_rerun) when it would drop commits'
+const RETRY_REASONS = new Set([REASONS.ledgerUnavailable, REASONS.pushRefused])
+
 // The run summary is Markdown, and a commit subject is text anyone who can
 // push to the app repo wrote, so every ASCII punctuation mark Markdown could
 // read is escaped with a backslash, which Markdown shows as the mark itself.
@@ -315,11 +323,12 @@ async function runCut ({ env, readLedger }) {
       ...(freshWarning ? [`- :warning: ${markdownText(freshWarning)}`] : [])
     ])
   } catch (error) {
+    const freshRetry = fresh.startFresh && !core.getInput('expected-head').trim()
     if (error instanceof HotfixRefusal) {
-      refuse(error.message, error.reason)
+      refuse(freshRetry && RETRY_REASONS.has(error.reason) ? `${error.message}. ${FRESH_RETRY}` : error.message, error.reason)
       return
     }
-    core.setFailed(`the hotfix run could not finish (${oneLine(error.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build`)
+    core.setFailed(`the hotfix run could not finish (${oneLine(error.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build${freshRetry ? `. If it came before the push, ${FRESH_RETRY.charAt(0).toLowerCase()}${FRESH_RETRY.slice(1)}` : ''}`)
   }
 }
 

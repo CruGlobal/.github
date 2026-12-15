@@ -1328,7 +1328,7 @@ describe('cutHotfix with start-fresh', () => {
     })
     const error = await refusal(cut(fx, { ledger, startFresh: true }))
     expect(error.reason).toBe(REASONS.branchMoved)
-    expect(error.message).toBe(`${BRANCH} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Look at what is on it now before running the hotfix again: with start-fresh, the next run drops that too, and without it, the next run adds the fix on top of it`)
+    expect(error.message).toBe(`${BRANCH} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Look at what is on it now, then start a new run of this workflow rather than a re-run of this one: with start-fresh and its head now as expected-head to drop what is there, or without start-fresh to add the fix on top of it`)
     expect(fx.refs()[BRANCH_REF]).toBe(raced)
   })
 

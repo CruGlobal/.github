@@ -1017,7 +1017,7 @@ async function pushHotfixBranch (git, { head, branch, defaultBranch, token = '',
   const output = `${result.stdout}\n${result.stderr}`
   if (/\[rejected\]|non-fast-forward|fetch first|stale info|\[remote rejected\].*(cannot lock ref|reference already exists|incorrect old value)/i.test(output)) {
     const again = lease
-      ? 'Look at what is on it now before running the hotfix again: with start-fresh, the next run drops that too, and without it, the next run adds the fix on top of it'
+      ? 'Look at what is on it now, then start a new run of this workflow rather than a re-run of this one: with start-fresh and its head now as expected-head to drop what is there, or without start-fresh to add the fix on top of it'
       : 'Run the hotfix again'
     throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. ${again}`)
   }
@@ -1152,7 +1152,7 @@ async function startFreshPlan ({ git, base, remoteTip, fix, branch, defaultRef, 
   // serves it by sha. The push would be refused anyway, since its lease is on
   // that commit.
   if (!(await ensureCommit(git, remoteTip))) {
-    throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was reading it, so it was left as it is and nothing was pushed. Run the hotfix again`)
+    throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was reading it, so it was left as it is and nothing was pushed. Start a new run of this workflow; a re-run of a start-fresh run refuses when it would drop commits`)
   }
   const onBranch = await commitsWithSubjects(git, base, remoteTip)
   if (onBranch.length === 1) {
