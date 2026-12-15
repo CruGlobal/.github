@@ -24294,6 +24294,7 @@ function getOctokit(token, options, ...additionalPlugins) {
 }
 
 // src/hotfix.js
+var import_node_crypto = require("node:crypto");
 var import_node_path2 = __toESM(require("node:path"));
 
 // src/v2/attempt-guard.js
@@ -24396,6 +24397,7 @@ var REASONS = Object.freeze({
   branchNotClean: "branch_not_clean",
   branchMoved: "branch_moved",
   pushRefused: "push_refused",
+  startFreshRerun: "start_fresh_rerun",
   noPipeline: "no_pipeline"
 });
 var HotfixRefusal = class extends Error {
@@ -24539,12 +24541,12 @@ async function resolveCommitSha(git, prefix) {
   if (prefix.length === 40) return await hasCommit(git, prefix) ? prefix : "";
   const result = await git(["rev-parse", `--disambiguate=${prefix}`]);
   if (result.code !== 0) return "";
-  const commits = [];
+  const commits2 = [];
   for (const sha of result.stdout.split("\n").map((line) => line.trim()).filter(Boolean)) {
     const type = await git(["cat-file", "-t", sha]);
-    if (type.code === 0 && type.stdout.trim() === "commit") commits.push(sha);
+    if (type.code === 0 && type.stdout.trim() === "commit") commits2.push(sha);
   }
-  return commits.length === 1 ? commits[0] : "";
+  return commits2.length === 1 ? commits2[0] : "";
 }
 async function ensureCommit(git, sha) {
   if (await hasCommit(git, sha)) return true;
@@ -24847,11 +24849,11 @@ async function verifyHotfixRef({ git, ref, sha, defaultBranch, project, readLedg
   if (!await ensureCommit(git, sha)) {
     throw new HotfixRefusal(REASONS.invalidInput, `${short(sha)}, the commit to build, is not in the repository`);
   }
-  const commits = await verifyHotfixCommits({ git, base, head: sha, defaultRef });
-  if (commits.length === 0) {
+  const commits2 = await verifyHotfixCommits({ git, base, head: sha, defaultRef });
+  if (commits2.length === 0) {
     throw new HotfixRefusal(REASONS.alreadyInRelease, `it holds no fix: it is ${release} itself, which production already runs. To deploy a release again, use rollback`);
   }
-  return { release, base, commits };
+  return { release, base, commits: commits2 };
 }
 async function checkPipelineWorkflow(git, head, branch) {
   const result = await git(["show", `${head}:${PIPELINE_PATH}`]);
@@ -24901,32 +24903,107 @@ async function tokenPushEnv(git, token) {
 }
 var PUSH_NOT_ALLOWED = /permission .* denied|error: 403|returned error: 403|not allowed to push|protected branch|rule violations?/i;
 var TOKEN_NOT_TAKEN = /returned error: 401|authentication failed|could not read username/i;
-async function pushHotfixBranch(git, { head, branch, defaultBranch, token = "" }) {
+async function pushHotfixBranch(git, { head, branch, defaultBranch, token = "", lease = "" }) {
   const destination = `refs/heads/${branch}`;
   if (!releaseFromRef(destination) || branch === defaultBranch) {
     throw new Error(`refusing to push to ${destination}: hotfix runs push only to hotfix/<release tag>`);
   }
+  if (lease && !FULL_SHA.test(lease)) {
+    throw new Error(`refusing to force-push ${destination} with a lease on '${oneLine(lease)}', which is not a full commit sha`);
+  }
   const env = token ? await tokenPushEnv(git, token) : {};
-  const result = await git(["push", "--porcelain", "origin", `${head}:${destination}`], { env });
+  const force = lease ? [`--force-with-lease=${destination}:${lease}`] : [];
+  const result = await git(["push", "--porcelain", ...force, "origin", `${head}:${destination}`], { env });
   if (result.code === 0) return;
   const output = `${result.stdout}
 ${result.stderr}`;
-  if (/\[rejected\]|non-fast-forward|fetch first|\[remote rejected\].*(cannot lock ref|reference already exists|incorrect old value)/i.test(output)) {
-    throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. Run the hotfix again`);
+  if (/\[rejected\]|non-fast-forward|fetch first|stale info|\[remote rejected\].*(cannot lock ref|reference already exists|incorrect old value)/i.test(output)) {
+    const again = lease ? "Look at what is on it now, then start a new run of this workflow rather than a re-run of this one: with start-fresh and its head now as expected-head to drop what is there, or without start-fresh to add the fix on top of it" : "Run the hotfix again";
+    throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was cutting it, so the push was refused and nothing was pushed. ${again}`);
   }
+  const forced = lease ? ". This run started the branch again (start-fresh), and that push is a force push, so no ruleset may block force pushes to hotfix/* branches for the App or account that pushes them" : "";
   const said = output.trim().split("\n").slice(-2).join(" ");
   if (token && PUSH_NOT_ALLOWED.test(output)) {
-    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} with push-token, the GitHub App's token (${said}). Nothing was pushed, the push was not tried with any other token, and running the hotfix again won't help until the cause is fixed. The App must be installed on the app repo with Contents: Read and write, and every ruleset on hotfix/* branches must let the App create and update them, or be lifted for this repo`);
+    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} with push-token, the GitHub App's token (${said}). Nothing was pushed, the push was not tried with any other token, and running the hotfix again won't help until the cause is fixed. The App must be installed on the app repo with Contents: Read and write, and every ruleset on hotfix/* branches must let the App create and update them, or be lifted for this repo${forced}`);
   }
   if (token && TOKEN_NOT_TAKEN.test(output)) {
     throw new Error(`the app repo refused the push of ${branch} with push-token, the GitHub App's token (${said}). The App must be installed on the app repo with Contents: Read and write, its token must not have expired, and no ruleset may stop the App creating or updating hotfix/* branches. Nothing was pushed, and the push was not tried with any other token`);
   }
   if (PUSH_NOT_ALLOWED.test(output)) {
-    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} (${said}). Nothing was pushed, and running the hotfix again won't help until the cause is fixed. When a ruleset on the app repo lets only a GitHub App create or update hotfix/* branches, push as that App (set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn), or lift that ruleset for this repo. Otherwise authz-token needs contents: write on the app repo, and no ruleset may block it creating or updating hotfix/* branches`);
+    throw new HotfixRefusal(REASONS.pushRefused, `the app repo refused the push of ${branch} (${said}). Nothing was pushed, and running the hotfix again won't help until the cause is fixed. When a ruleset on the app repo lets only a GitHub App create or update hotfix/* branches, push as that App (set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn), or lift that ruleset for this repo. Otherwise authz-token needs contents: write on the app repo, and no ruleset may block it creating or updating hotfix/* branches${forced}`);
   }
   must(result, `pushing ${branch}`);
 }
-async function cutHotfix({ git, project, commit, expectedRelease, readLedger, push = true, pushToken = "", committer = COMMITTER }) {
+async function commitsWithSubjects(git, base, head) {
+  const result = must(await git(["log", "-z", "--reverse", "--topo-order", "--format=%H %s", `${base}..${head}`]), `listing the commits after ${short(base)}`);
+  return result.stdout.split("\0").filter(Boolean).map((record) => {
+    const space = record.indexOf(" ");
+    return space < 0 ? { sha: record, subject: commitSubject("") } : { sha: record.slice(0, space), subject: commitSubject(record.slice(space + 1)) };
+  });
+}
+async function releaseTagsOn(git, commits2) {
+  if (commits2.length === 0) return [];
+  const result = must(await git(["ls-remote", "--tags", "origin", "refs/tags/release-*"]), "listing the release tags");
+  const named = /* @__PURE__ */ new Map();
+  const peeled = /* @__PURE__ */ new Map();
+  for (const line of result.stdout.split("\n")) {
+    const [sha, ref] = line.trim().split("	");
+    if (!sha || !ref?.startsWith("refs/tags/")) continue;
+    const name = ref.slice("refs/tags/".length);
+    if (name.endsWith("^{}")) peeled.set(name.slice(0, -"^{}".length), sha);
+    else named.set(name, sha);
+  }
+  const tagsOf = /* @__PURE__ */ new Map();
+  for (const [tag, sha] of named) {
+    if (!RELEASE_TAG.test(tag)) continue;
+    const commit = peeled.get(tag) ?? sha;
+    tagsOf.set(commit, [...tagsOf.get(commit) ?? [], tag]);
+  }
+  return commits2.filter(({ sha }) => tagsOf.has(sha)).map(({ sha }) => ({ sha, tags: tagsOf.get(sha).sort() }));
+}
+async function pickOfFixOnBase({ git, base, head, defaultRef, fix }) {
+  try {
+    const picks = await verifyHotfixCommits({ git, base, head, defaultRef });
+    return picks.length === 1 && picks[0].source === fix ? picks[0] : null;
+  } catch (error2) {
+    if (!(error2 instanceof HotfixRefusal)) throw error2;
+    return null;
+  }
+}
+var DROP_LISTED = 10;
+async function startFreshPlan({ git, base, remoteTip, fix, branch, defaultRef, expectedHead = "", rerun = false }) {
+  const plan = { dropped: [], existing: [], released: [], releasedUnknown: "" };
+  if (!remoteTip) return { ...plan, outcome: "no_branch" };
+  if (remoteTip === base) return { ...plan, outcome: "at_base" };
+  if (!await ensureCommit(git, remoteTip)) {
+    throw new HotfixRefusal(REASONS.branchMoved, `${branch} changed on the remote while this run was reading it, so it was left as it is and nothing was pushed. Start a new run of this workflow; a re-run of a start-fresh run refuses when it would drop commits`);
+  }
+  const onBranch = await commitsWithSubjects(git, base, remoteTip);
+  if (onBranch.length === 1) {
+    const first = await pickOfFixOnBase({ git, base, head: onBranch[0].sha, defaultRef, fix });
+    if (first) return { ...plan, outcome: "only_this_fix", existing: [first] };
+  }
+  if (onBranch.length > 0) {
+    const listed = onBranch.slice(0, DROP_LISTED).map(({ sha }) => short(sha)).join(", ");
+    const more = onBranch.length > DROP_LISTED ? `, and ${onBranch.length - DROP_LISTED} more` : "";
+    const held = `${onBranch.length} ${onBranch.length === 1 ? "commit" : "commits"} the release does not (${listed}${more})`;
+    if (expectedHead && remoteTip !== expectedHead) {
+      throw new HotfixRefusal(REASONS.branchMoved, `${branch} is at ${short(remoteTip)}, not at ${short(expectedHead)}, the head expected-head names, so it changed after it was looked at, and start-fresh would drop what nobody looked at. It holds ${held}. It was left as it is, and nothing was pushed. Look at the branch again, then run this workflow with start-fresh and its head now as expected-head, or without start-fresh to add the fix on top`);
+    }
+    if (rerun && !expectedHead) {
+      throw new HotfixRefusal(REASONS.startFreshRerun, `this is a re-run of a start-fresh run, and ${branch} holds ${held}. A re-run cannot tell whether they are what this run was asked to drop, or fixes other runs added after its first attempt pushed, so it neither drops them nor keeps them. It was left as it is, nothing was pushed, and no build was dispatched. Start a new run of this workflow: with start-fresh to drop them (give the branch's head as expected-head to drop only what you looked at), or without it to keep them and add the fix on top`);
+    }
+  }
+  let released = [];
+  let releasedUnknown = "";
+  try {
+    released = await releaseTagsOn(git, onBranch);
+  } catch (error2) {
+    releasedUnknown = oneLine(error2.message);
+  }
+  return { ...plan, outcome: "replaced", dropped: onBranch, released, releasedUnknown };
+}
+async function cutHotfix({ git, project, commit, expectedRelease, readLedger, push = true, pushToken = "", startFresh = false, expectedHead = "", rerun = false, committer = COMMITTER }) {
   const expected = normalizeRelease(expectedRelease);
   if (!expected) {
     throw new HotfixRefusal(REASONS.invalidInput, `invalid expected-release '${oneLine(expectedRelease)}'; expected 'release-[<yyyy-mm-dd>-]<n>' (the release- prefix is optional). Refusing to cut a hotfix. Nothing was pushed`);
@@ -24934,6 +25011,13 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
   const wanted = String(commit ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{7,40}$/.test(wanted)) {
     throw new HotfixRefusal(REASONS.invalidInput, `invalid commit '${oneLine(commit)}'; expected the sha (7 to 40 hex characters) of the fix's commit on the default branch. Refusing to cut a hotfix. Nothing was pushed`);
+  }
+  const seen = String(expectedHead ?? "").trim().toLowerCase();
+  if (seen && !startFresh) {
+    throw new HotfixRefusal(REASONS.invalidInput, "expected-head is only read with start-fresh: it names the branch head start-fresh may drop, and without start-fresh the fix goes on top of the branch and drops nothing. Leave it empty, or set start-fresh. Refusing to cut a hotfix. Nothing was pushed");
+  }
+  if (seen && !/^[0-9a-f]{40}$/.test(seen)) {
+    throw new HotfixRefusal(REASONS.invalidInput, `invalid expected-head '${oneLine(expectedHead)}'; expected the full sha (40 hex characters) of the hotfix branch's head as it was looked at. Refusing to cut a hotfix. Nothing was pushed`);
   }
   const live = await confirmLiveRelease({ readLedger, project, expected });
   if (!live.sha) {
@@ -24973,13 +25057,22 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
   }
   let tip = base;
   let existing = [];
-  if (remoteTip) {
+  let fresh = null;
+  let lease = "";
+  if (startFresh) {
+    fresh = await startFreshPlan({ git, base, remoteTip, fix, branch, defaultRef, expectedHead: seen, rerun });
+    if (fresh.outcome === "at_base" || fresh.outcome === "only_this_fix") tip = remoteTip;
+    if (fresh.outcome === "only_this_fix") existing = fresh.existing;
+    if (fresh.outcome === "replaced") lease = remoteTip;
+  }
+  if (remoteTip && !fresh) {
     try {
       existing = await verifyHotfixCommits({ git, base, head: remoteTip, defaultRef });
     } catch (error2) {
       if (!(error2 instanceof HotfixRefusal)) throw error2;
       const wayOut = error2.reason === REASONS.mergeDriver ? `. ${pickedWayOut({ defaultBranch, ...error2.wayOut })} Once the branch builds, run this workflow again for ${short(fix)}.` : "";
-      throw new HotfixRefusal(REASONS.branchNotClean, `${branch} already exists and is not a branch this workflow would cut: ${error2.message}. It was left as it is, and nothing was pushed. A person needs to look at it; build-candidate refuses to build it as it is${wayOut || "."} ${lockedBranchNote(defaultBranch)}`);
+      const freshWay = `To drop what is on it instead and start it again from ${short(base)}, the commit production runs, run this workflow again with start-fresh.`;
+      throw new HotfixRefusal(REASONS.branchNotClean, `${branch} already exists and is not a branch this workflow would cut: ${error2.message}. It was left as it is, and nothing was pushed. A person needs to look at it; build-candidate refuses to build it as it is${wayOut || "."} ${freshWay} ${lockedBranchNote(defaultBranch)}`);
     }
     tip = remoteTip;
   }
@@ -24987,7 +25080,7 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
   let head = tip;
   if (!already) {
     const pick = await pickTree(git, { parent: fixParents[0], commit: fix, onto: tip });
-    const target = remoteTip ? branch : release;
+    const target = remoteTip && !lease ? branch : release;
     if (!pick.clean) {
       const files = fileList(pick.conflicts);
       throw new HotfixRefusal(REASONS.conflict, `cherry-picking ${short(fix)} onto ${target} conflicts${files ? ` in ${files}` : ""}. The fix needs a version that applies to ${release}: land one on ${defaultBranch} and hotfix that commit instead; refusing to cut a hotfix. Nothing was pushed`);
@@ -25000,8 +25093,8 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
     const workflows = [.../* @__PURE__ */ new Set([...fixWorkflows, ...pickWorkflows])];
     if (workflows.length > 0) {
       const scope = pickWorkflows.length > 0 ? `cherry-picking ${short(fix)} onto ${target} changes ${pickWorkflows.join(", ")}. This workflow never pushes a change to a workflow file: that needs the workflow scope, which its token does not get.` : `cherry-picking ${short(fix)} onto ${target} changes ${fileList(await filesChanged(git, pick.tree, tip))}, but ${short(fix)} changes ${fixWorkflows.join(", ")} on ${defaultBranch}. This workflow leaves every fix that changes a workflow file to a person, even one whose pick lands outside .github/workflows.`;
-      const start = remoteTip ? `check out ${branch} (it already exists)` : `create ${branch} at ${base} (the commit production runs for ${release})`;
-      const pushWith = (needsScope) => needsScope ? "push the branch with a token that has the workflow scope" : "push the branch";
+      const start = lease ? `check out ${branch} and reset it to ${base} (the commit production runs for ${release}), dropping what is on it, as start-fresh asked` : remoteTip ? `check out ${branch} (it already exists)` : `create ${branch} at ${base} (the commit production runs for ${release})`;
+      const pushWith = (needsScope, force = false) => `${needsScope ? "push the branch with a token that has the workflow scope" : "push the branch"}${force ? " as a force push, since it moved back" : ""}`;
       const first = normalReleaseFirst({ fix, branch, defaultBranch });
       const drivers = await mergeDrivers(git, tip, workflows);
       if (drivers.length > 0) {
@@ -25016,14 +25109,14 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
         if (blocked.length > 0) {
           throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} Shipping it by hand would not build as it stands: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. Changing that is a workflow change too: ${blockedWhy(blocked)}. A person needs to look at it. Refusing to cut a hotfix. Nothing was pushed`);
         }
-        const steps = changesWorkflows(sources) ? `That commit changes a file under .github/workflows as well, so it ships by hand too, before the fix: ${start}, run git cherry-pick -x <that commit>, then git cherry-pick -x ${fix}, ${pushWith(true)}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.` : `Then run this workflow for that commit, check out ${branch}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.`;
+        const steps = changesWorkflows(sources) ? `That commit changes a file under .github/workflows as well, so it ships by hand too, before the fix: ${start}, run git cherry-pick -x <that commit>, then git cherry-pick -x ${fix}, ${pushWith(true, Boolean(lease))}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.` : `Then run this workflow for that commit${lease ? " with start-fresh" : ""}, check out ${branch}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, and run the app's ${PIPELINE_WORKFLOW} on ${branch}.`;
         throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} Shipping it by hand would not build yet: ${given}, and build-candidate builds a workflow change only when it merges with git's own merge. To ship it by hand, ${ownMergeStep(defaultBranch, sources)} ${steps} Refusing to cut a hotfix. Nothing was pushed`);
       }
-      throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} By hand: ${start}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0)}, then run the app's ${PIPELINE_WORKFLOW} on ${branch}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`);
+      throw new HotfixRefusal(REASONS.workflowChange, `${scope} ${first} By hand: ${start}, run git cherry-pick -x ${fix}, ${pushWith(pickWorkflows.length > 0, Boolean(lease))}, then run the app's ${PIPELINE_WORKFLOW} on ${branch}; build-candidate builds it. Refusing to cut a hotfix. Nothing was pushed`);
     }
     head = await cherryPick(git, { onto: tip, commit: fix, committer });
     if (!head) {
-      throw new HotfixRefusal(REASONS.conflict, `git could not cherry-pick ${short(fix)} onto ${remoteTip ? branch : release}; refusing to cut a hotfix. Nothing was pushed`);
+      throw new HotfixRefusal(REASONS.conflict, `git could not cherry-pick ${short(fix)} onto ${target}; refusing to cut a hotfix. Nothing was pushed`);
     }
     try {
       await verifyHotfixCommits({ git, base, head, defaultRef });
@@ -25036,7 +25129,7 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
   let pushed = false;
   if (!already && push) {
     await confirmLiveRelease({ readLedger, project, expected, when: "refusing to push the hotfix branch" });
-    await pushHotfixBranch(git, { head, branch, defaultBranch, token: pushToken });
+    await pushHotfixBranch(git, { head, branch, defaultBranch, token: pushToken, lease });
     pushed = true;
   }
   return {
@@ -25049,7 +25142,8 @@ async function cutHotfix({ git, project, commit, expectedRelease, readLedger, pu
     alreadyApplied: Boolean(already),
     appliedAs: already ? already.sha : head === tip ? "" : head,
     defaultBranch,
-    warnings
+    warnings,
+    startFresh: fresh ? { outcome: fresh.outcome, from: remoteTip, dropped: fresh.dropped, released: fresh.released, releasedUnknown: fresh.releasedUnknown } : null
   };
 }
 function parseRepo(repository) {
@@ -25198,9 +25292,9 @@ async function candidateKind({ octokit, repository, sha, project, readLedger, re
     if (data?.status !== "ahead") {
       return { ...label, fixes: "", fixesWhy: `${short(commit)} does not build on ${short(live.sha)}, the commit production runs (GitHub says ${data?.status}), so the fixes are not listed` };
     }
-    const commits = Array.isArray(data.commits) ? data.commits : [];
-    const count = Number.isInteger(data.total_commits) ? data.total_commits : commits.length;
-    const fixes = fixesLine(commits.map((entry) => entry?.commit?.message), count);
+    const commits2 = Array.isArray(data.commits) ? data.commits : [];
+    const count = Number.isInteger(data.total_commits) ? data.total_commits : commits2.length;
+    const fixes = fixesLine(commits2.map((entry) => entry?.commit?.message), count);
     return { ...label, fixes, fixesWhy: fixes ? `${count} commit(s) after ${short(live.sha)}` : "GitHub listed no commits" };
   } catch (error2) {
     return { ...label, fixes: "", fixesWhy: `GitHub did not list the commits after ${short(live.sha)} (${error2.message})` };
@@ -25242,7 +25336,7 @@ async function runVerify({ readLedger }) {
   const ref = getInput("ref");
   const defaultBranch = getInput("default-branch");
   try {
-    const { release, base, commits } = await verifyHotfixRef({
+    const { release, base, commits: commits2 } = await verifyHotfixRef({
       git: gitIn(repoPath(getInput("path"))),
       ref,
       sha: getInput("sha"),
@@ -25250,8 +25344,8 @@ async function runVerify({ readLedger }) {
       project: getInput("project-name"),
       readLedger
     });
-    const picks = commits.map(({ sha, source }) => `${short(sha)} (from ${short(source)})`).join(", ");
-    notice(`${ref.replace(/^refs\/heads\//, "")} starts at ${short(base)}, the commit production ran for ${release}, and every commit after it is a clean cherry-pick of a ${defaultBranch} commit${commits.length ? `: ${picks}` : " (there are none yet)"}`, { title: "Hotfix build" });
+    const picks = commits2.map(({ sha, source }) => `${short(sha)} (from ${short(source)})`).join(", ");
+    notice(`${ref.replace(/^refs\/heads\//, "")} starts at ${short(base)}, the commit production ran for ${release}, and every commit after it is a clean cherry-pick of a ${defaultBranch} commit${commits2.length ? `: ${picks}` : " (there are none yet)"}`, { title: "Hotfix build" });
   } catch (error2) {
     const refusal = error2 instanceof HotfixRefusal;
     const why = refusal ? error2.message : `the check could not finish (${error2.message})`;
@@ -25268,6 +25362,80 @@ function pushCredential({ asApp, token }) {
   }
   return { token };
 }
+function startFreshFlag(value) {
+  const flag = String(value ?? "").trim().toLowerCase();
+  if (flag === "true") return { startFresh: true };
+  if (flag === "" || flag === "false") return { startFresh: false };
+  return { refusal: `start-fresh must be true or false, not '${oneLine(value)}'; refusing to cut a hotfix. Nothing was pushed` };
+}
+var FRESH_RETRY = "This run had start-fresh, so try again with a new run of this workflow, not a re-run: a re-run cannot tell whether this attempt pushed, so it refuses (start_fresh_rerun) when it would drop commits";
+var RETRY_REASONS = /* @__PURE__ */ new Set([REASONS.ledgerUnavailable, REASONS.pushRefused]);
+var markdownText = (text) => String(text ?? "").replace(/[\\`*_{}[\]()<>#+\-.!|~&]/g, (mark) => `\\${mark}`);
+var NOTICE_DROPPED = 10;
+var SUMMARY_DROPPED = 50;
+var commits = (count) => `${count} ${count === 1 ? "commit" : "commits"}`;
+function noticeList(list) {
+  const listed = list.slice(0, NOTICE_DROPPED).map(({ sha, subject }) => `${short(sha)} ${subject}`).join("; ");
+  return list.length > NOTICE_DROPPED ? `${listed}; and ${list.length - NOTICE_DROPPED} more (see the log)` : listed;
+}
+function summaryList(list) {
+  const more = list.length > SUMMARY_DROPPED ? [`  - and ${list.length - SUMMARY_DROPPED} more (see the log)`] : [];
+  return [...list.slice(0, SUMMARY_DROPPED).map(({ sha, subject }) => `  - \`${short(sha)}\` ${markdownText(subject)}`), ...more];
+}
+var OLDER_CANDIDATE = "A candidate already built from a dropped commit can still be promoted until this hotfix's candidate replaces it on release-candidate, and if this hotfix's build fails, nothing replaces it. Don't promote a candidate built before this run";
+function startFreshNotice({ release, branch, base, commit, startFresh }) {
+  if (!startFresh) return "";
+  const at = `${short(base)}, the commit production runs for ${release}`;
+  switch (startFresh.outcome) {
+    case "no_branch":
+      return `start-fresh: ${branch} did not exist, so there was nothing to drop; it was cut from ${at}, as usual`;
+    case "at_base":
+      return `start-fresh: ${branch} was already at ${at}, so there was nothing to drop`;
+    case "only_this_fix":
+      return `start-fresh: ${branch} already held only a cherry-pick of ${short(commit)} on top of ${at}, so there was nothing to drop`;
+    default: {
+      const { dropped } = startFresh;
+      if (dropped.length === 0) {
+        return `start-fresh: ${branch} was at ${short(startFresh.from)}, which holds no commit that ${release} does not, and was started again from ${at}`;
+      }
+      return `start-fresh: ${branch} was at ${short(startFresh.from)} and was started again from ${at}, dropping ${commits(dropped.length)}: ${noticeList(dropped)}. ${OLDER_CANDIDATE}`;
+    }
+  }
+}
+function startFreshWarning({ release, startFresh }) {
+  if (startFresh?.outcome !== "replaced" || startFresh.dropped.length === 0) return "";
+  if (startFresh.releasedUnknown) {
+    return `start-fresh could not read the app repo's release tags (${startFresh.releasedUnknown}), so it could not tell whether production ever ran a commit it dropped. If one has a release-* tag and the deployment ledger missed a write, production may run that release now, and then the next promote takes that fix out of production`;
+  }
+  const { released } = startFresh;
+  if (released.length === 0) return "";
+  const tags = released.flatMap(({ tags: tags2 }) => tags2);
+  const one = tags.length === 1;
+  const those = one ? tags[0] : "those releases";
+  const named = released.map(({ sha, tags: tags2 }) => `${short(sha)} (${tags2.join(", ")})`).join(", ");
+  return `start-fresh dropped ${released.length === 1 ? "a commit" : "commits"} with a release tag, so production ran ${one ? "that release" : "those releases"} at some point: ${named}. The deployment ledger says production runs ${release} now. After a rollback past ${those}, dropping ${released.length === 1 ? "it" : "them"} is what start-fresh is for. But if the ledger missed a write, production may run ${those} now, and then the next promote takes ${released.length === 1 ? "that fix" : "those fixes"} out of production`;
+}
+function startFreshSummary({ startFresh }) {
+  if (!startFresh) return [];
+  if (startFresh.outcome !== "replaced") return ["- start-fresh: there was nothing on the branch to drop."];
+  const { dropped } = startFresh;
+  if (dropped.length === 0) return [`- start-fresh: the branch was at \`${short(startFresh.from)}\`, which holds nothing the release does not. It was started again from the commit production runs.`];
+  return [
+    `- start-fresh: the branch was at \`${short(startFresh.from)}\`. It was started again from the commit production runs, dropping ${commits(dropped.length)}:`,
+    ...summaryList(dropped),
+    `- ${OLDER_CANDIDATE}.`
+  ];
+}
+function logUntrusted(lines) {
+  if (lines.length === 0) return;
+  const token = `hotfix-${(0, import_node_crypto.randomUUID)()}`;
+  info(`::stop-commands::${token}`);
+  try {
+    for (const line of lines) info(line);
+  } finally {
+    info(`::${token}::`);
+  }
+}
 async function runCut({ env, readLedger }) {
   try {
     assertAttemptAuthorized("push a hotfix branch", env);
@@ -25279,6 +25447,11 @@ async function runCut({ env, readLedger }) {
   const { token: pushToken, refusal } = pushCredential({ asApp: getInput("push-as-app"), token: getInput("push-token") });
   if (refusal) {
     refuse(refusal, "push_app_failed");
+    return;
+  }
+  const fresh = startFreshFlag(getInput("start-fresh"));
+  if (fresh.refusal) {
+    refuse(fresh.refusal, REASONS.invalidInput);
     return;
   }
   if (pushToken) {
@@ -25293,7 +25466,12 @@ async function runCut({ env, readLedger }) {
       commit: getInput("commit"),
       expectedRelease: getInput("expected-release"),
       readLedger,
-      pushToken
+      pushToken,
+      startFresh: fresh.startFresh,
+      expectedHead: getInput("expected-head"),
+      // A re-run of a start-fresh run cannot tell whether an earlier attempt
+      // pushed (see startFreshPlan in src/v2/hotfix.js).
+      rerun: Number(currentRunAttempt(env)) > 1
     });
     setOutput("release", result.release);
     setOutput("branch", result.branch);
@@ -25303,22 +25481,31 @@ async function runCut({ env, readLedger }) {
     setOutput("pushed", String(result.pushed));
     setOutput("already-applied", String(result.alreadyApplied));
     for (const warning2 of result.warnings) warning(warning2, { title: "Hotfix build may not run" });
-    const what = result.alreadyApplied ? `${result.branch} already has a cherry-pick of ${short(result.commit)} (${short(result.appliedAs)}), so nothing new was pushed. The build is dispatched again; it reuses the candidate when this commit was already built` : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}`;
+    logUntrusted((result.startFresh?.dropped ?? []).map(({ sha, subject }) => `start-fresh dropped ${sha} ${subject}`));
+    const freshNotice = startFreshNotice(result);
+    if (freshNotice) notice(freshNotice, { title: "Hotfix start-fresh" });
+    const freshWarning = startFreshWarning(result);
+    if (freshWarning) warning(freshWarning, { title: "Hotfix start-fresh dropped a release" });
+    const what = result.alreadyApplied ? `${result.branch} already has a cherry-pick of ${short(result.commit)} (${short(result.appliedAs)}), so nothing new was pushed. The build is dispatched again; it reuses the candidate when this commit was already built` : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}${result.startFresh?.outcome === "replaced" ? ", replacing it with a force push (start-fresh)" : ""}`;
     notice(what, { title: "Hotfix branch" });
     await writeSummary([
       `## Hotfix for ${result.release}`,
       "",
       `- Production runs \`${result.release}\`, commit \`${short(result.base)}\`. The hotfix branch starts there, not at the tip of \`${result.defaultBranch}\`.`,
       `- Fix: \`${short(result.commit)}\` from \`${result.defaultBranch}\`, cherry-picked with \`-x\`.`,
+      ...startFreshSummary(result),
       result.alreadyApplied ? `- \`${result.branch}\` already has a cherry-pick of this fix (\`${short(result.appliedAs)}\`). Nothing new was pushed.` : `- Pushed \`${result.branch}\` at \`${short(result.head)}\`${pushedAs}.`,
-      ...result.warnings.map((warning2) => `- :warning: ${warning2}`)
+      ...result.warnings.map((warning2) => `- :warning: ${warning2}`),
+      // It can hold the git error text from reading the tags.
+      ...freshWarning ? [`- :warning: ${markdownText(freshWarning)}`] : []
     ]);
   } catch (error2) {
+    const freshRetry = fresh.startFresh && !getInput("expected-head").trim();
     if (error2 instanceof HotfixRefusal) {
-      refuse(error2.message, error2.reason);
+      refuse(freshRetry && RETRY_REASONS.has(error2.reason) ? `${error2.message}. ${FRESH_RETRY}` : error2.message, error2.reason);
       return;
     }
-    setFailed(`the hotfix run could not finish (${oneLine(error2.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build`);
+    setFailed(`the hotfix run could not finish (${oneLine(error2.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build${freshRetry ? `. If it came before the push, ${FRESH_RETRY.charAt(0).toLowerCase()}${FRESH_RETRY.slice(1)}` : ""}`);
   }
 }
 async function runReport({ sleep }) {
