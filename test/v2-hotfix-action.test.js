@@ -1,4 +1,6 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest'
+import { chmodSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { GitFixture, NEWER_RELEASE, PIPELINE, PROJECT, RELEASE, fakeLedger, isolateGitConfig, ledgerRow, standardApp } from './support/git-fixture.js'
 
 // The hotfix action's four modes, through run(): which inputs each reads,
@@ -37,6 +39,7 @@ vi.mock('@actions/github', () => ({
 }))
 
 import { run, buildRefusal, pushCredential } from '../src/hotfix.js'
+import { lockedBranchNote } from '../src/v2/hotfix.js'
 import { AUTHORIZED_ATTEMPT_MARKER } from '../src/v2/attempt-guard.js'
 
 vi.setConfig({ testTimeout: 60000 })
@@ -137,7 +140,7 @@ describe('mode verify (build-candidate)', () => {
     const { fx, ci, message } = await verifyUnionPick({ '.gitattributes': '* merge=union\n' })
     // Moving the branch back is a force push, and it drops the picks after
     // the refused one, so the message says both.
-    expect(message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${ci}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped.`)).toBe(true)
+    expect(message.endsWith(`To build it, move the branch back to ${fx.release.slice(0, 12)}, the commit that pick was made on. That takes a force push, and it also drops every pick made after that one. Then land a commit on main that gives workflow files git's own merge. The driver is set in .gitattributes, so add a \`.github/workflows/** merge\` line at the end of .gitattributes. Cut that commit onto the branch with the hotfix workflow, then check out the branch, run git cherry-pick -x ${ci}, push the branch with a token that has the workflow scope, and run the app's pipeline-v2.yml on it. Pick again any later fixes the force push dropped. ${lockedBranchNote('main')}`)).toBe(true)
   })
 
   it('says a driver set under .github/workflows needs its own commit picked by hand too, with -x, and pushed', async () => {
@@ -150,7 +153,7 @@ describe('mode verify (build-candidate)', () => {
 
   it('explains the usual way out before saying it does not work, and asks for a person once', async () => {
     const { message } = await verifyUnionPick({ '.gitattributes': '* merge=union\n', '.github/workflows/.gitattributes': '*.yml merge=union\n' })
-    expect(message.endsWith("The way past a merge driver is to move the branch back to before that pick and give workflow files git's own merge first, but as it stands that does not work: the driver is set in .github/workflows/.gitattributes, which is under .github/workflows too, and the .gitattributes there give it a driver as well (merge attribute: union), so build-candidate would refuse a pick that changes it for the same reason. A person needs to look at it.")).toBe(true)
+    expect(message.endsWith(`The way past a merge driver is to move the branch back to before that pick and give workflow files git's own merge first, but as it stands that does not work: the driver is set in .github/workflows/.gitattributes, which is under .github/workflows too, and the .gitattributes there give it a driver as well (merge attribute: union), so build-candidate would refuse a pick that changes it for the same reason. A person needs to look at it. ${lockedBranchNote('main')}`)).toBe(true)
     expect(message.match(/A person needs to look at it/g)).toHaveLength(1)
   })
 
@@ -216,6 +219,20 @@ describe('mode cut (hotfix.yml)', () => {
     expect(process.exitCode).toBe(1)
     expect(errors()).toEqual([{ title: 'production_moved', message: expect.stringMatching(/^production is now running release-2026-10-22-10150/) }])
     expect(outputs).toEqual({})
+  })
+
+  it('titles a push a ruleset refuses push_refused, without asking for a re-run', async () => {
+    const fx = app()
+    writeFileSync(path.join(fx.origin, 'hooks', 'pre-receive'), '#!/bin/sh\necho "error: GH013: Repository rule violations found for refs/heads/hotfix/x." >&2\nexit 1\n')
+    chmodSync(path.join(fx.origin, 'hooks', 'pre-receive'), 0o755)
+    const before = fx.refs()
+    Object.assign(inputs, { mode: 'cut', 'project-name': PROJECT, path: fx.clone(), commit: fx.fix, 'expected-release': RELEASE })
+    await run({ env: authorized, readLedger: fakeLedger([ledgerRow(RELEASE, fx.release)]).readLedger })
+    expect(process.exitCode).toBe(1)
+    expect(errors()).toEqual([{ title: 'push_refused', message: expect.stringMatching(new RegExp(`^the app repo refused the push of hotfix/${RELEASE} \\(.*\\)\\. Nothing was pushed, and running the hotfix again won't help until the cause is fixed\\. When a ruleset on the app repo lets only a GitHub App create or update hotfix/\\* branches, push as that App \\(set push-app-client-id, push-app-key-secret-id and push-app-key-role-arn\\), or lift that ruleset for this repo\\.`)) }])
+    expect(core.setFailed).not.toHaveBeenCalled()
+    expect(outputs).toEqual({})
+    expect(fx.refs()).toEqual(before)
   })
 
   // The push with push-token itself, against a server that checks who

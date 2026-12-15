@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { basicCredential, cutHotfix, gitIn, tokenPushEnv } from '../src/v2/hotfix.js'
+import { HotfixRefusal, REASONS, basicCredential, cutHotfix, gitIn, tokenPushEnv } from '../src/v2/hotfix.js'
 import { PROJECT, RELEASE, fakeLedger, isolateGitConfig, ledgerRow, standardApp } from './support/git-fixture.js'
 
 // Which credential git really sends when the cut pushes with push-token.
@@ -185,12 +185,15 @@ describe('pushing with push-token', () => {
     for (const request of pushes(app.requests)) expect(request.authorization).toEqual([CHECKOUT_SENT])
   })
 
-  it('fails when the App may not push, and never tries the checkout\'s token instead', async () => {
+  // A re-run mints a new token but is refused the same way, so this is a
+  // refusal (push_refused), not an error that asks for a re-run.
+  it('refuses as push_refused when the App may not push, and never tries the checkout\'s token instead', async () => {
     const app = await checkout({ allow: ({ push }) => !push })
     const before = app.fx.refs()
     const error = await cut(app, APP_TOKEN).catch((e) => e)
-    expect(error).toBeInstanceOf(Error)
-    expect(error.message).toMatch(new RegExp(`^the app repo refused the push of hotfix/${RELEASE} with push-token, the GitHub App's token \\(.*403.*\\)\\. The App must be installed on the app repo with Contents: Read and write, its token must not have expired, and no ruleset may stop the App creating or updating hotfix/\\* branches\\. Nothing was pushed, and the push was not tried with any other token$`))
+    expect(error).toBeInstanceOf(HotfixRefusal)
+    expect(error.reason).toBe(REASONS.pushRefused)
+    expect(error.message).toMatch(new RegExp(`^the app repo refused the push of hotfix/${RELEASE} with push-token, the GitHub App's token \\(.*403.*\\)\\. Nothing was pushed, the push was not tried with any other token, and running the hotfix again won't help until the cause is fixed\\. The App must be installed on the app repo with Contents: Read and write, and every ruleset on hotfix/\\* branches must let the App create and update them, or be lifted for this repo$`))
     expect(app.fx.refs()).toEqual(before)
     expect(pushes(app.requests).length).toBeGreaterThan(0)
     for (const request of pushes(app.requests)) expect(request.authorization).toEqual([APP_SENT])
@@ -207,6 +210,8 @@ describe('pushing with push-token', () => {
     const error = await cut(app, APP_TOKEN).catch((e) => e)
     expect(error.message).toMatch(new RegExp(`^the app repo refused the push of hotfix/${RELEASE} with push-token, the GitHub App's token \\(`))
     expect(error.message).toMatch(/Nothing was pushed, and the push was not tried with any other token$/)
+    // Not a refusal: a re-run mints a new token, which GitHub may take.
+    expect(error).not.toBeInstanceOf(HotfixRefusal)
     expect(app.fx.refs()).toEqual(before)
     expect(() => readFileSync(asked)).toThrow()
     for (const request of pushes(app.requests)) expect(request.authorization).toEqual([APP_SENT])
