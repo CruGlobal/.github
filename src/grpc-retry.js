@@ -13,7 +13,7 @@ import * as core from '@actions/core'
 // Every other remote call in this repo already has this tolerance: the AWS SDK
 // clients run with maxAttempts 5 (src/aws.js, src/v2/aws.js) and the Google
 // REST paths pass gaxios retry options (src/v2/gcp.js, src/v2/oci.js,
-// src/v2/signin.js). This is the same idea for the gRPC paths.
+// src/v2/apigateway.js). This is the same idea for the gRPC paths.
 //
 // Retry safety for the mutations: UpdateService and UpdateJob send a full
 // DESIRED STATE, not a delta. If a first attempt actually landed server-side

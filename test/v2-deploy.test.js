@@ -27,12 +27,11 @@ vi.mock('../src/gcp.js', async importOriginal => {
 // so the gate tests can assert it is NOT called.
 vi.mock('../src/v2/oci.js', () => ({ openImage: vi.fn() }))
 
-// Stub only the publish call; signinBucket stays real so the detection path
-// (Terraform's IAP_SIGNIN_BUCKET on the app container) is exercised for real.
-// Covered in depth by test/v2-signin.test.js.
-vi.mock('../src/v2/signin.js', async importOriginal => ({
+// Every Google REST call, a storage upload included, gets its credentials from
+// authClient. Mocked so a test can show the deploy makes no such call itself.
+vi.mock('../src/v2/gcp.js', async importOriginal => ({
   ...(await importOriginal()),
-  publishSigninPage: vi.fn()
+  authClient: vi.fn()
 }))
 
 // Same treatment for source maps: publishSourceMaps is stubbed, while
@@ -53,7 +52,7 @@ vi.mock('../src/v2/apigateway.js', async importOriginal => ({
 
 import * as gcp from '../src/gcp.js'
 import { openImage } from '../src/v2/oci.js'
-import { publishSigninPage } from '../src/v2/signin.js'
+import { authClient } from '../src/v2/gcp.js'
 import { publishSourceMaps } from '../src/v2/sourcemaps.js'
 import { pointGateway, prepareApiConfig } from '../src/v2/apigateway.js'
 import { deployCloudRun } from '../src/v2/deploy-cloudrun.js'
@@ -86,15 +85,14 @@ function jobs () {
   ]
 }
 
-// A service whose app container carries Terraform's IAP_SIGNIN_BUCKET — the
-// signal that this environment expects a sign-in page.
-function serviceWithSignin () {
+// A service whose app container still carries IAP_SIGNIN_BUCKET, which
+// Terraform set while the deploy published a sign-in page.
+function serviceWithSigninBucket () {
   const svc = service()
-  svc.template.containers[0].env.push({ name: 'IAP_SIGNIN_BUCKET', value: BUCKET })
+  svc.template.containers[0].env.push({ name: 'IAP_SIGNIN_BUCKET', value: 'example-app-stage-1234-iap-signin' })
   return svc
 }
 
-const BUCKET = 'example-app-stage-1234-iap-signin'
 const APP_URL = 'https://example-app.example.org'
 const TOKEN = 'server-scope-token'
 
@@ -128,8 +126,7 @@ beforeEach(() => {
   for (const fn of Object.values(gcp)) fn.mockReset?.()
   openImage.mockReset()
   openImage.mockResolvedValue(IMAGE_HANDLE)
-  publishSigninPage.mockReset()
-  publishSigninPage.mockResolvedValue({ published: true, bucket: BUCKET, objectKey: 'signin', bytes: 42 })
+  authClient.mockReset()
   publishSourceMaps.mockReset()
   publishSourceMaps.mockResolvedValue(UPLOADED)
   prepareApiConfig.mockReset()
@@ -189,8 +186,6 @@ describe('deployCloudRun orchestration', () => {
     expect(result).toEqual({
       deployedImage: IMAGE,
       services: ['example-app-web'],
-      // No IAP_SIGNIN_BUCKET on this service -> nothing to publish.
-      signin: { published: false },
       // No ROLLBAR_ACCESS_TOKEN secret -> not wired for error tracking.
       sourcemaps: { status: 'skipped', uploaded: 0, failed: 0 },
       // No API_GATEWAY_GATEWAY_ID either -> no gateway.
@@ -224,77 +219,58 @@ describe('deployCloudRun orchestration', () => {
   })
 })
 
-describe('deployCloudRun publishes the IAP sign-in page', () => {
+describe('deployCloudRun ignores the retired IAP sign-in page', () => {
+  // Images built while the deploy published the page still carry its label and
+  // file, and Terraform may still set IAP_SIGNIN_BUCKET. A promote or rollback
+  // of such an image has to deploy like any other.
+  const OLD_IMAGE = {
+    labels: { 'org.cru.iap-signin': 'signin' },
+    readFile: vi.fn(async () => Buffer.from('<html>sign in</html>')),
+    readDir: vi.fn()
+  }
+
   beforeEach(() => {
+    gcp.cloudrunListServices.mockResolvedValue([serviceWithSigninBucket()])
     gcp.cloudrunListJobs.mockResolvedValue([])
-    gcp.listSecrets.mockResolvedValue([])
-    gcp.updateService.mockResolvedValue({})
-  })
-
-  it('does nothing for an app with no sign-in bucket', async () => {
-    gcp.cloudrunListServices.mockResolvedValue([service()])
-
-    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
-
-    // Detection is bucket-first precisely so most apps never pay a registry read.
-    expect(publishSigninPage).not.toHaveBeenCalled()
-    expect(result.signin).toEqual({ published: false })
-  })
-
-  it('publishes the page carried by the deployed image', async () => {
-    gcp.cloudrunListServices.mockResolvedValue([serviceWithSignin()])
-
-    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
-
-    expect(publishSigninPage).toHaveBeenCalledWith({ image: IMAGE, bucket: BUCKET, oci: IMAGE_HANDLE })
-    expect(result.signin).toEqual({ published: true, bucket: BUCKET, objectKey: 'signin', bytes: 42 })
-  })
-
-  it('publishes after the services are updated', async () => {
-    gcp.cloudrunListServices.mockResolvedValue([serviceWithSignin()])
-
-    await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
-
-    // The page is the last thing to move: a deploy that fails partway must not
-    // leave a new sign-in page in front of an old app.
-    expect(publishSigninPage.mock.invocationCallOrder[0]).toBeGreaterThan(
-      gcp.updateService.mock.invocationCallOrder[0]
-    )
-  })
-
-  it('reads the bucket from the service as it was before the update', async () => {
-    // The rewritten container drops plain env for secrets, so resolution has to
-    // happen against the pre-update spec.
-    gcp.cloudrunListServices.mockResolvedValue([serviceWithSignin()])
     gcp.listSecrets.mockResolvedValue(SECRETS)
+    gcp.updateService.mockResolvedValue({})
+    OLD_IMAGE.readFile.mockClear()
+    openImage.mockResolvedValue(OLD_IMAGE)
+  })
 
+  it.each([
+    ['a deploy', {}],
+    ['a rollback', { stopRolloutOnFailure: false }]
+  ])('%s succeeds and makes no registry read or storage call', async (_, args) => {
+    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p', ...args })
+
+    expect(result).toEqual({
+      deployedImage: IMAGE,
+      services: ['example-app-web'],
+      sourcemaps: { status: 'skipped', uploaded: 0, failed: 0 },
+      apig: { status: 'skipped' }
+    })
+    expect(openImage).not.toHaveBeenCalled()
+    expect(authClient).not.toHaveBeenCalled()
+  })
+
+  it('never reads the page out of an image it opens for source maps', async () => {
+    gcp.listSecrets.mockResolvedValue(SECRETS_WITH_TOKEN)
+
+    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p', appUrl: APP_URL })
+
+    expect(openImage).toHaveBeenCalledTimes(1)
+    expect(publishSourceMaps).toHaveBeenCalledWith(expect.objectContaining({ oci: OLD_IMAGE }))
+    expect(OLD_IMAGE.readFile).not.toHaveBeenCalled()
+    expect(authClient).not.toHaveBeenCalled()
+    expect(result.services).toEqual(['example-app-web'])
+  })
+
+  it('leaves IAP_SIGNIN_BUCKET on the app container for Terraform to remove', async () => {
     await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
 
-    expect(publishSigninPage).toHaveBeenCalledWith({ image: IMAGE, bucket: BUCKET, oci: IMAGE_HANDLE })
-  })
-
-  it('does not fail the deploy when the page cannot be published', async () => {
-    gcp.cloudrunListServices.mockResolvedValue([serviceWithSignin()])
-    publishSigninPage.mockRejectedValue(new Error('403 storage.objects.create denied'))
-
-    // A cosmetic, pre-auth page must never take down a production promote.
-    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
-
-    expect(result.deployedImage).toBe(IMAGE)
-    expect(result.services).toEqual(['example-app-web'])
-    expect(result.signin.published).toBe(false)
-  })
-
-  it('does not fail the deploy when the image carries no page', async () => {
-    // The normal case when rolling back to a release built before the image
-    // carried the page.
-    gcp.cloudrunListServices.mockResolvedValue([serviceWithSignin()])
-    publishSigninPage.mockResolvedValue({ published: false, reason: 'no-label' })
-
-    const result = await deployCloudRun({ image: IMAGE, runtimeProject: 'p' })
-
-    expect(result.services).toEqual(['example-app-web'])
-    expect(result.signin).toEqual({ published: false, reason: 'no-label' })
+    const [, containers] = gcp.updateService.mock.calls[0]
+    expect(containers[0].env).toContainEqual({ name: 'IAP_SIGNIN_BUCKET', value: 'example-app-stage-1234-iap-signin' })
   })
 })
 
@@ -481,11 +457,10 @@ describe('deployCloudRun uploads browser source maps', () => {
   it('uploads AFTER the migration job and BEFORE the first service update', async () => {
     await deployCloudRun({ image: IMAGE, runtimeProject: 'p', appUrl: APP_URL })
 
-    // Load bearing, and the deliberate opposite of the sign-in page. Occurrences
-    // that arrive before their maps land are never re-processed, so a new
-    // revision's first seconds of errors would stay unresolved forever if this
-    // ran last. Migrations still go first: a failed migration must upload
-    // nothing at all.
+    // Load bearing. Occurrences that arrive before their maps land are never
+    // re-processed, so a new revision's first seconds of errors would stay
+    // unresolved forever if this ran last. Migrations still go first: a failed
+    // migration must upload nothing at all.
     expect(gcp.runJob.mock.invocationCallOrder[0])
       .toBeLessThan(publishSourceMaps.mock.invocationCallOrder[0])
     expect(publishSourceMaps.mock.invocationCallOrder[0])
@@ -530,19 +505,19 @@ describe('deployCloudRun uploads browser source maps', () => {
     expect(result.sourcemaps).toEqual({ status: 'skipped', uploaded: 0, failed: 0 })
   })
 
-  it('opens the image ONCE and shares the handle with the sign-in publish, which still runs last', async () => {
-    const svc = service()
-    svc.template.containers[0].env.push({ name: 'IAP_SIGNIN_BUCKET', value: BUCKET })
-    gcp.cloudrunListServices.mockResolvedValue([svc])
+  it('opens the image ONCE and shares the handle with the gateway spec read', async () => {
+    const plan = { status: 'created', gatewayId: 'gw', configId: 'cfg-111111111111', previousConfigId: 'cfg-000000000000' }
+    prepareApiConfig.mockImplementation(async ({ oci }) => {
+      expect(await oci()).toBe(IMAGE_HANDLE)
+      return plan
+    })
+    pointGateway.mockResolvedValue({ ...plan, deletedConfigIds: [] })
 
     await deployCloudRun({ image: IMAGE, runtimeProject: 'p', appUrl: APP_URL })
 
     // One handle, so one set of layer fetches for both readers.
     expect(openImage).toHaveBeenCalledTimes(1)
-    expect(publishSigninPage).toHaveBeenCalledWith({ image: IMAGE, bucket: BUCKET, oci: IMAGE_HANDLE })
-    expect(publishSigninPage.mock.invocationCallOrder[0])
-      .toBeGreaterThan(gcp.updateService.mock.invocationCallOrder[0])
-    expect(publishSigninPage.mock.invocationCallOrder[0])
-      .toBeGreaterThan(publishSourceMaps.mock.invocationCallOrder[0])
+    expect(prepareApiConfig).toHaveBeenCalledTimes(1)
+    expect(publishSourceMaps).toHaveBeenCalledWith(expect.objectContaining({ oci: IMAGE_HANDLE }))
   })
 })

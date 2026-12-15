@@ -90,7 +90,6 @@ const failure = promise => promise.then(() => { throw new Error('expected the de
 const NORMAL_RESULT = {
   deployedImage: NEW,
   services: ['app'],
-  signin: { published: false },
   sourcemaps: { status: 'skipped', uploaded: 0, failed: 0 },
   apig: { status: 'skipped' }
 }

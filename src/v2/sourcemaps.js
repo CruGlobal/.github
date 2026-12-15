@@ -1,15 +1,14 @@
 // Upload the browser source maps that ship inside the app image, so a minified
 // stack frame from production resolves to original source.
 //
-// Background: this is the sibling of src/v2/signin.js and exists for the same
-// reason. Source maps are a per-build artifact that must be registered with the
-// error tracker under the code version the browser reports, and the obvious
-// place to do that — a step in the app repo's build workflow — does not survive
-// v2. Production promotes an ALREADY-BUILT image, so no app-repo workflow fires
-// on a prod deploy, and a rollback would leave the tracker holding maps for a
-// build that is no longer running. So the maps travel *in the image* and the
-// deploy uploads them: same artifact, same digest, promote and rollback carry
-// the matching maps for free.
+// Background: source maps are a per-build artifact that must be registered
+// with the error tracker under the code version the browser reports, and the
+// obvious place to do that (a step in the app repo's build workflow) does not
+// survive v2. Production promotes an ALREADY-BUILT image, so no app-repo
+// workflow fires on a prod deploy, and a rollback would leave the tracker
+// holding maps for a build that is no longer running. So the maps travel *in
+// the image* and the deploy uploads them: same artifact, same digest, promote
+// and rollback carry the matching maps for free.
 //
 // Contract with the app image:
 //   LABEL org.cru.sourcemaps=<code_version>
@@ -165,7 +164,7 @@ export function sourceMapsEndpoint (services, repo) {
  * Extract the browser source maps from a digest-pinned image and upload them.
  *
  * `oci` is an OPEN image handle (src/v2/oci.js) rather than a reference, so the
- * caller can share one handle — and its layer cache — with the sign-in publish.
+ * caller can share one handle, and its layer cache, with the gateway spec read.
  *
  * Never throws for an expected condition; the result says what happened:
  *   skipped  nothing was attempted (no label, no app URL, no maps in the image)

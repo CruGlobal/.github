@@ -18,9 +18,9 @@
 
 const BLOCK = 512
 
-// Hard cap on a single extracted entry. The sign-in page is an inlined-CSS HTML
-// document — ~100KB in practice — so this is two orders of magnitude of headroom
-// and still bounds what a malformed or hostile image can make us allocate.
+// Hard cap on a single extracted entry. The single files read this way, such as
+// an API gateway spec, are small, so this leaves plenty of headroom and still
+// bounds what a malformed or hostile image can make us allocate.
 // Callers reading something bigger by nature (browser source maps) pass their
 // own `maxBytes`.
 export const MAX_ENTRY_BYTES = 8 * 1024 * 1024
@@ -127,9 +127,9 @@ export function parsePaxRecords (body) {
   return records
 }
 
-// Layer entries are normally stored relative ("cru/iap-signin/signin"), but some
-// writers prefix "./" and callers naturally pass an absolute path. Compare on a
-// single normalized form so all three spellings agree.
+// Layer entries are normally stored relative ("cru/api-gateway/openapi.yaml"),
+// but some writers prefix "./" and callers naturally pass an absolute path.
+// Compare on a single normalized form so all three spellings agree.
 export function normalizeTarPath (path) {
   return path.replace(/^(?:\.?\/)+/, '')
 }

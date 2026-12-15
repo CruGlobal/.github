@@ -1,7 +1,8 @@
 // Publish the API Gateway config that ships inside the app image.
 //
-// The OpenAPI spec travels in the image, like the IAP sign-in page
-// (./signin.js), so promote and rollback carry the spec that matches the code.
+// The OpenAPI spec travels in the image, like the browser source maps
+// (./sourcemaps.js), so promote and rollback carry the spec that matches
+// the code.
 //
 // Contract with the app image:
 //   LABEL org.cru.api-gateway=<file name>     e.g. "openapi.yaml"

@@ -5,7 +5,6 @@ import { assertDigestRef, isAppContainer, parseImageRef } from './gcp'
 import { rollOutServices } from './cloudrun-rollout'
 import { pointGateway, prepareApiConfig } from './apigateway'
 import { openImage } from './oci'
-import { publishSigninPage, signinBucket } from './signin'
 import { TOKEN_SECRET, publishSourceMaps, sourceMapsEndpoint } from './sourcemaps'
 
 // Name of the optional database-migrations Cloud Run job, created by the
@@ -24,7 +23,7 @@ const shortName = resource => resource.split('/').pop()
 // never constructed from a tag here. Orchestration is otherwise identical:
 //   0. if the environment has an API gateway, render the image's spec and
 //      create its api config (./apigateway.js), so a bad spec fails the
-//      deploy before anything changes (a rollback does this after step 5).
+//      deploy before anything changes (a rollback does this after step 4).
 //   1. if a `db-migrate` job exists, refresh + run it to completion first;
 //      a failure fails the deploy with services untouched.
 //   2. refresh other jobs' image/secrets without executing them.
@@ -36,8 +35,11 @@ const shortName = resource => resource.split('/').pop()
 //      trying it. When a rollout ends short (out of time, or failed), the
 //      services it moved are pinned back to what served before, unless this is
 //      a rollback (./cloudrun-rollout.js).
-//   5. publish the IAP friendly sign-in page the image carries, if any.
-//   6. point the API gateway at the config from step 0.
+//   5. point the API gateway at the config from step 0.
+//
+// The deploy no longer publishes an IAP sign-in page. An image that still
+// carries the old org.cru.iap-signin label, or a service that still sets
+// IAP_SIGNIN_BUCKET, deploys as usual: the deploy acts on neither.
 //
 // DD_VERSION is BAKED into the image at build time (`--build-arg VERSION` ->
 // Dockerfile `ENV DD_VERSION`), never injected at deploy: the service's
@@ -46,7 +48,7 @@ const shortName = resource => resource.split('/').pop()
 // is invisible to Terraform and identical in every environment — one true
 // version per build. Sidecars are untouched.
 //
-// Returns { deployedImage, services, signin, sourcemaps, apig } (services =
+// Returns { deployedImage, services, sourcemaps, apig } (services =
 // short names updated).
 //
 // `stopRolloutOnFailure` false (a rollback) means a rollout that ends short is
@@ -68,9 +70,9 @@ export async function deployCloudRun ({ image, runtimeProject, appUrl, stopRollo
   const secrets = await listSecrets(runtimeProject, RUNTIME_PARAM_TYPES)
 
   // ONE registry handle for every read of this image, opened on first use. The
-  // source-map upload, the sign-in publish and the gateway spec all read it, so
-  // sharing the handle means sharing its layer cache and fetching each blob
-  // once. Lazy so an app that needs none of them never opens it.
+  // source-map upload and the gateway spec both read it, so sharing the handle
+  // means sharing its layer cache and fetching each blob once. Lazy so an app
+  // that needs neither never opens it.
   let handle = null
   const openSharedImage = () => {
     if (handle === null) handle = openImage(image)
@@ -106,10 +108,9 @@ export async function deployCloudRun ({ image, runtimeProject, appUrl, stopRollo
   // service update, and it must stay there. Occurrences that arrive before
   // their maps land are not re-processed, so uploading after the revision goes
   // live would leave the first seconds of a new revision's errors permanently
-  // unresolved — exactly the window a bad deploy produces errors in. This is
-  // the deliberate OPPOSITE of the sign-in page below, which runs last because
-  // a half-deployed page is user-visible; nothing here is visible to anyone
-  // until an error needs symbolicating.
+  // unresolved, and that is exactly the window a bad deploy produces errors in.
+  // Nothing here is visible to anyone until an error needs symbolicating, so
+  // there is no reason to wait for the services.
   const sourcemaps = await uploadSourceMaps({ services, secrets, repo, runtimeProject, appUrl, openSharedImage })
 
   // Update each Cloud Run service. Refresh only the APP container's image/env
@@ -129,38 +130,10 @@ export async function deployCloudRun ({ image, runtimeProject, appUrl, stopRollo
   await rollOutServices(updates, { stopRolloutOnFailure, ...rollout })
   const updatedServices = services.map(service => shortName(service.name))
 
-  // Publish the IAP friendly sign-in page carried by this image, if the app has
-  // one. Read the bucket off the services as they were BEFORE the update above:
-  // Terraform injects IAP_SIGNIN_BUCKET into the app container, so its presence
-  // is what tells us this environment expects a page (see ./signin.js).
-  //
-  // Runs last, and never fails the deploy. The page is cosmetic, static and
-  // pre-auth — the module README calls a few minutes of staleness a non-outage —
-  // so failing a production promote over it would trade a real problem for a
-  // trivial one. A warning annotation makes the skew visible on the run instead.
-  const signin = { published: false }
-  const bucket = signinBucket(services, repo)
-  if (bucket) {
-    try {
-      Object.assign(signin, await publishSigninPage({ image, bucket, oci: await openSharedImage() }))
-      if (signin.published) {
-        core.info(`published sign-in page: gs://${bucket}/${signin.objectKey} (${signin.bytes} bytes)`)
-      } else {
-        core.warning(
-          `${bucket} expects a sign-in page but ${image} does not carry one; ` +
-          'leaving the existing object in place. Expected in a rollback to a ' +
-          'release built before the image carried the page.'
-        )
-      }
-    } catch (error) {
-      core.warning(`sign-in page not published (deploy unaffected): ${error.message}`)
-    }
-  }
-
   if (rollback) apigPlan = await prepareGateway(gateway)
   const apig = await finishGateway(apigPlan, { rollback })
 
-  return { deployedImage: image, services: updatedServices, signin, sourcemaps, apig }
+  return { deployedImage: image, services: updatedServices, sourcemaps, apig }
 }
 
 // Step 0: render the image's gateway spec and create its config, before
@@ -178,7 +151,7 @@ async function prepareGateway ({ image, services, repo, runtimeProject, openShar
   }
 }
 
-// Step 6: point the gateway at the prepared config. By now the services run
+// Step 5: point the gateway at the prepared config. By now the services run
 // the new image, so a failure fails the deploy, as a companion failure does on
 // ECS: the gateway must serve the spec matching the code. Re-running is cheap
 // (the config already exists). A rollback only warns.
