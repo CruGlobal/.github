@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.28.0](https://github.com/CruGlobal/.github/compare/v2.27.0...v2.28.0) (2026-12-15)
+
+
+### Features
+
+* **v2:** let a hotfix start its branch again from what production runs ([#608](https://github.com/CruGlobal/.github/issues/608)) ([28c08ab](https://github.com/CruGlobal/.github/commit/28c08aba63f79c65e8c4afbf27fb135c6c5145cd))
+
+
+### Bug Fixes
+
+* **v1:** refuse v1 ECS deploys to apps on pipeline v2 (main copy) ([#610](https://github.com/CruGlobal/.github/issues/610)) ([07fff1b](https://github.com/CruGlobal/.github/commit/07fff1bc2d94d3414e23e656bf06f9ec256a5bcc))
+* **v2:** refuse a hotfix push a ruleset blocks, and lead workflow refusals with the normal release ([#607](https://github.com/CruGlobal/.github/issues/607)) ([41d5c64](https://github.com/CruGlobal/.github/commit/41d5c64db33d829cb584c45714413bd5205ccbcf))
+* **v2:** stop publishing the IAP sign-in page ([#606](https://github.com/CruGlobal/.github/issues/606)) ([7993b57](https://github.com/CruGlobal/.github/commit/7993b57b59e23e37158556dc3816848f7cd1eb11))
+
 ## [2.27.0](https://github.com/CruGlobal/.github/compare/v2.26.0...v2.27.0) (2026-12-14)
 
 
