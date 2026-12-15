@@ -1,4 +1,4 @@
-/*! cruglobal-dot-github v2.27.0 | MIT */
+/*! cruglobal-dot-github v2.28.0 | MIT */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -38363,7 +38363,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.6",
+      version: "3.998.7",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -38463,7 +38463,7 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.3",
+        "@aws-sdk/core": "^3.981.4",
         "@aws-sdk/signature-v4-multi-region": "^3.996.53",
         "@aws-sdk/types": "^3.975.2",
         "@smithy/core": "^3.42.0",
@@ -46932,7 +46932,7 @@ var require_dist_cjs18 = __commonJS({
   "node_modules/@aws-sdk/dynamodb-codec/dist-cjs/index.js"(exports2) {
     var { JsonCodec: JsonCodec3, JsonShapeSerializer: JsonShapeSerializer3, JsonShapeDeserializer: JsonShapeDeserializer3, JsonCodec2: JsonCodec22, JsonShapeSerializer2: JsonShapeSerializer22, JsonShapeDeserializer2: JsonShapeDeserializer22 } = (init_protocols2(), __toCommonJS(protocols_exports2));
     var { NormalizedSchema: NormalizedSchema2 } = (init_schema(), __toCommonJS(schema_exports));
-    var { toBase64: toBase643, fromBase64: fromBase642 } = (init_serde(), __toCommonJS(serde_exports));
+    var { toBase64: toBase643, writeKey: writeKey3, fromBase64: fromBase642 } = (init_serde(), __toCommonJS(serde_exports));
     var DynamoDBJsonCodec = class extends JsonCodec3 {
       constructor() {
         super({
@@ -46982,6 +46982,9 @@ var require_dist_cjs18 = __commonJS({
               out.M = {};
               for (const [k5, v] of Object.entries(av.M)) {
                 if (v != null) {
+                  if (k5 === "__proto__") {
+                    writeKey3(out.M);
+                  }
                   out.M[k5] = this._write(ns, v, container);
                 }
               }
@@ -47013,6 +47016,9 @@ var require_dist_cjs18 = __commonJS({
             if (["B", "BS", "L", "M"].includes(k5)) {
               continue;
             }
+            if (k5 === "__proto__") {
+              writeKey3(out);
+            }
             out[k5] = this.copyRemoveNulls(_v);
           }
         }
@@ -47038,6 +47044,9 @@ var require_dist_cjs18 = __commonJS({
             }
             if (av.M && typeof av.M === "object") {
               for (const [k5, v] of Object.entries(av.M)) {
+                if (k5 === "__proto__") {
+                  writeKey3(out.M);
+                }
                 out.M[k5] = this._read(ns, v);
               }
             }
@@ -52107,7 +52116,7 @@ var require_dist_cjs19 = __commonJS({
     ];
     var DescribeEndpointsCommand = class extends command5(_ep05, _mw05, "DescribeEndpoints", DescribeEndpoints$) {
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };

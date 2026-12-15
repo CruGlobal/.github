@@ -1,4 +1,4 @@
-/*! cruglobal-dot-github v2.27.0 | MIT */
+/*! cruglobal-dot-github v2.28.0 | MIT */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -31187,7 +31187,7 @@ var require_package2 = __commonJS({
   "node_modules/google-auth-library/package.json"(exports2, module2) {
     module2.exports = {
       name: "google-auth-library",
-      version: "11.3.4",
+      version: "11.4.0",
       author: "Google Inc.",
       description: "Google APIs Authentication Client Library for Node.js",
       engines: {
@@ -37804,9 +37804,509 @@ var require_protos = __commonJS({
                         java_package: "com.google.cloud.secretmanager.v1",
                         objc_class_prefix: "GSM",
                         php_namespace: "Google\\Cloud\\SecretManager\\V1",
-                        ruby_package: "Google::Cloud::SecretManager::V1"
+                        ruby_package: "Google::Cloud::SecretManager::V1",
+                        "(google.api.resource_definition).type": "cloudkms.googleapis.com/CryptoKey",
+                        "(google.api.resource_definition).pattern": "projects/{project}/locations/{location}/keyRings/{key_ring}/cryptoKeys/{crypto_key}"
                       },
                       nested: {
+                        SecretOperationsService: {
+                          options: {
+                            "(google.api.default_host)": "secretmanager.googleapis.com",
+                            "(google.api.oauth_scopes)": "https://www.googleapis.com/auth/cloud-platform"
+                          },
+                          methods: {
+                            ListBackups: {
+                              requestType: "ListBackupsRequest",
+                              responseType: "ListBackupsResponse",
+                              options: {
+                                "(google.api.http).get": "/v1/{parent=projects/*/locations/*}/backups",
+                                "(google.api.method_signature)": "parent"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    get: "/v1/{parent=projects/*/locations/*}/backups"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "parent"
+                                }
+                              ]
+                            },
+                            GetBackup: {
+                              requestType: "GetBackupRequest",
+                              responseType: "Backup",
+                              options: {
+                                "(google.api.http).get": "/v1/{name=projects/*/locations/*/backups/*}",
+                                "(google.api.method_signature)": "name"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    get: "/v1/{name=projects/*/locations/*/backups/*}"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "name"
+                                }
+                              ]
+                            },
+                            CreateBackup: {
+                              requestType: "CreateBackupRequest",
+                              responseType: "google.longrunning.Operation",
+                              options: {
+                                "(google.api.http).post": "/v1/{parent=projects/*/locations/*}/backups",
+                                "(google.api.http).body": "backup",
+                                "(google.api.method_signature)": "parent,backup,backup_id",
+                                "(google.longrunning.operation_info).response_type": "Backup",
+                                "(google.longrunning.operation_info).metadata_type": "OperationMetadata"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    post: "/v1/{parent=projects/*/locations/*}/backups",
+                                    body: "backup"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "parent,backup,backup_id"
+                                },
+                                {
+                                  "(google.longrunning.operation_info)": {
+                                    response_type: "Backup",
+                                    metadata_type: "OperationMetadata"
+                                  }
+                                }
+                              ]
+                            },
+                            UpdateBackup: {
+                              requestType: "UpdateBackupRequest",
+                              responseType: "google.longrunning.Operation",
+                              options: {
+                                "(google.api.http).patch": "/v1/{backup.name=projects/*/locations/*/backups/*}",
+                                "(google.api.http).body": "backup",
+                                "(google.api.method_signature)": "backup,update_mask",
+                                "(google.longrunning.operation_info).response_type": "Backup",
+                                "(google.longrunning.operation_info).metadata_type": "OperationMetadata"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    patch: "/v1/{backup.name=projects/*/locations/*/backups/*}",
+                                    body: "backup"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "backup,update_mask"
+                                },
+                                {
+                                  "(google.longrunning.operation_info)": {
+                                    response_type: "Backup",
+                                    metadata_type: "OperationMetadata"
+                                  }
+                                }
+                              ]
+                            },
+                            DeleteBackup: {
+                              requestType: "DeleteBackupRequest",
+                              responseType: "google.longrunning.Operation",
+                              options: {
+                                "(google.api.http).delete": "/v1/{name=projects/*/locations/*/backups/*}",
+                                "(google.api.method_signature)": "name",
+                                "(google.longrunning.operation_info).response_type": "google.protobuf.Empty",
+                                "(google.longrunning.operation_info).metadata_type": "OperationMetadata"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    delete: "/v1/{name=projects/*/locations/*/backups/*}"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "name"
+                                },
+                                {
+                                  "(google.longrunning.operation_info)": {
+                                    response_type: "google.protobuf.Empty",
+                                    metadata_type: "OperationMetadata"
+                                  }
+                                }
+                              ]
+                            },
+                            RestoreBackup: {
+                              requestType: "RestoreBackupRequest",
+                              responseType: "google.longrunning.Operation",
+                              options: {
+                                "(google.api.http).post": "/v1/{name=projects/*/locations/*/backups/*}:restore",
+                                "(google.api.http).body": "*",
+                                "(google.api.method_signature)": "name,destination_secret_parent,destination_secret_id",
+                                "(google.longrunning.operation_info).response_type": "google.cloud.secretmanager.v1.Secret",
+                                "(google.longrunning.operation_info).metadata_type": "OperationMetadata"
+                              },
+                              parsedOptions: [
+                                {
+                                  "(google.api.http)": {
+                                    post: "/v1/{name=projects/*/locations/*/backups/*}:restore",
+                                    body: "*"
+                                  }
+                                },
+                                {
+                                  "(google.api.method_signature)": "name,destination_secret_parent,destination_secret_id"
+                                },
+                                {
+                                  "(google.longrunning.operation_info)": {
+                                    response_type: "google.cloud.secretmanager.v1.Secret",
+                                    metadata_type: "OperationMetadata"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        ListBackupsRequest: {
+                          fields: {
+                            parent: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).child_type": "secretmanager.googleapis.com/Backup"
+                              }
+                            },
+                            pageSize: {
+                              type: "int32",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            pageToken: {
+                              type: "string",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            filter: {
+                              type: "string",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            orderBy: {
+                              type: "string",
+                              id: 5,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            }
+                          }
+                        },
+                        ListBackupsResponse: {
+                          fields: {
+                            backups: {
+                              rule: "repeated",
+                              type: "Backup",
+                              id: 1
+                            },
+                            nextPageToken: {
+                              type: "string",
+                              id: 2
+                            },
+                            unreachable: {
+                              rule: "repeated",
+                              type: "string",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "UNORDERED_LIST"
+                              }
+                            }
+                          }
+                        },
+                        GetBackupRequest: {
+                          fields: {
+                            name: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).type": "secretmanager.googleapis.com/Backup"
+                              }
+                            }
+                          }
+                        },
+                        CreateBackupRequest: {
+                          fields: {
+                            parent: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).child_type": "secretmanager.googleapis.com/Backup"
+                              }
+                            },
+                            backupId: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            },
+                            backup: {
+                              type: "Backup",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            }
+                          }
+                        },
+                        UpdateBackupRequest: {
+                          fields: {
+                            updateMask: {
+                              type: "google.protobuf.FieldMask",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            backup: {
+                              type: "Backup",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            }
+                          }
+                        },
+                        DeleteBackupRequest: {
+                          fields: {
+                            name: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).type": "secretmanager.googleapis.com/Backup"
+                              }
+                            },
+                            etag: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            }
+                          }
+                        },
+                        RestoreBackupRequest: {
+                          fields: {
+                            name: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).type": "secretmanager.googleapis.com/Backup"
+                              }
+                            },
+                            destinationSecretParent: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED",
+                                "(google.api.resource_reference).child_type": "secretmanager.googleapis.com/Secret"
+                              }
+                            },
+                            destinationSecretId: {
+                              type: "string",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "REQUIRED"
+                              }
+                            },
+                            kmsKeyName: {
+                              type: "string",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL",
+                                "(google.api.resource_reference).type": "cloudkms.googleapis.com/CryptoKey"
+                              }
+                            }
+                          }
+                        },
+                        OperationMetadata: {
+                          fields: {
+                            createTime: {
+                              type: "google.protobuf.Timestamp",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            endTime: {
+                              type: "google.protobuf.Timestamp",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            target: {
+                              type: "string",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            verb: {
+                              type: "string",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            statusMessage: {
+                              type: "string",
+                              id: 5,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            requestedCancellation: {
+                              type: "bool",
+                              id: 6,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            apiVersion: {
+                              type: "string",
+                              id: 7,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            progress: {
+                              type: "Progress",
+                              id: 8,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            }
+                          },
+                          nested: {
+                            Progress: {
+                              fields: {
+                                totalVersionCount: {
+                                  type: "int32",
+                                  id: 1,
+                                  options: {
+                                    "(google.api.field_behavior)": "OUTPUT_ONLY"
+                                  }
+                                },
+                                completedVersionCount: {
+                                  type: "int32",
+                                  id: 2,
+                                  options: {
+                                    "(google.api.field_behavior)": "OUTPUT_ONLY"
+                                  }
+                                },
+                                failedVersionCount: {
+                                  type: "int32",
+                                  id: 3,
+                                  options: {
+                                    "(google.api.field_behavior)": "OUTPUT_ONLY"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        },
+                        Backup: {
+                          options: {
+                            "(google.api.resource).type": "secretmanager.googleapis.com/Backup",
+                            "(google.api.resource).pattern": "projects/{project}/locations/{location}/backups/{backup}",
+                            "(google.api.resource).plural": "backups",
+                            "(google.api.resource).singular": "backup"
+                          },
+                          fields: {
+                            name: {
+                              type: "string",
+                              id: 1,
+                              options: {
+                                "(google.api.field_behavior)": "IDENTIFIER"
+                              }
+                            },
+                            sourceSecret: {
+                              type: "string",
+                              id: 2,
+                              options: {
+                                "(google.api.field_behavior)": "IMMUTABLE",
+                                "(google.api.resource_reference).type": "secretmanager.googleapis.com/Secret"
+                              }
+                            },
+                            createTime: {
+                              type: "google.protobuf.Timestamp",
+                              id: 3,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            updateTime: {
+                              type: "google.protobuf.Timestamp",
+                              id: 4,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            sourceSecretCreateTime: {
+                              type: "google.protobuf.Timestamp",
+                              id: 5,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            versionCount: {
+                              type: "int32",
+                              id: 6,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            labels: {
+                              keyType: "string",
+                              type: "string",
+                              id: 7,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            },
+                            state: {
+                              type: "State",
+                              id: 8,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
+                            },
+                            etag: {
+                              type: "string",
+                              id: 11,
+                              options: {
+                                "(google.api.field_behavior)": "OPTIONAL"
+                              }
+                            }
+                          },
+                          nested: {
+                            State: {
+                              values: {
+                                STATE_UNSPECIFIED: 0,
+                                CREATING: 1,
+                                ACTIVE: 2,
+                                UPDATING: 3,
+                                FAILED: 4
+                              }
+                            }
+                          }
+                        },
                         Secret: {
                           options: {
                             "(google.api.resource).type": "secretmanager.googleapis.com/Secret",
@@ -37936,9 +38436,23 @@ var require_protos = __commonJS({
                               options: {
                                 "(google.api.field_behavior)": "OUTPUT_ONLY"
                               }
+                            },
+                            state: {
+                              type: "State",
+                              id: 19,
+                              options: {
+                                "(google.api.field_behavior)": "OUTPUT_ONLY"
+                              }
                             }
                           },
                           nested: {
+                            State: {
+                              values: {
+                                STATE_UNSPECIFIED: 0,
+                                STATE_ACTIVE: 1,
+                                STATE_RESTORING: 2
+                              }
+                            },
                             SecretType: {
                               values: {
                                 SECRET_TYPE_UNSPECIFIED: 0,
@@ -40097,112 +40611,13 @@ var require_protos = __commonJS({
             },
             api: {
               options: {
-                go_package: "google.golang.org/genproto/googleapis/api;api",
+                go_package: "google.golang.org/genproto/googleapis/api/annotations;annotations",
                 java_multiple_files: true,
-                java_outer_classname: "LaunchStageProto",
+                java_outer_classname: "ResourceProto",
                 java_package: "com.google.api",
                 objc_class_prefix: "GAPI"
               },
               nested: {
-                fieldBehavior: {
-                  rule: "repeated",
-                  type: "google.api.FieldBehavior",
-                  id: 1052,
-                  extend: "google.protobuf.FieldOptions",
-                  options: {
-                    packed: false
-                  }
-                },
-                FieldBehavior: {
-                  values: {
-                    FIELD_BEHAVIOR_UNSPECIFIED: 0,
-                    OPTIONAL: 1,
-                    REQUIRED: 2,
-                    OUTPUT_ONLY: 3,
-                    INPUT_ONLY: 4,
-                    IMMUTABLE: 5,
-                    UNORDERED_LIST: 6,
-                    NON_EMPTY_DEFAULT: 7,
-                    IDENTIFIER: 8
-                  }
-                },
-                resourceReference: {
-                  type: "google.api.ResourceReference",
-                  id: 1055,
-                  extend: "google.protobuf.FieldOptions"
-                },
-                resourceDefinition: {
-                  rule: "repeated",
-                  type: "google.api.ResourceDescriptor",
-                  id: 1053,
-                  extend: "google.protobuf.FileOptions"
-                },
-                resource: {
-                  type: "google.api.ResourceDescriptor",
-                  id: 1053,
-                  extend: "google.protobuf.MessageOptions"
-                },
-                ResourceDescriptor: {
-                  fields: {
-                    type: {
-                      type: "string",
-                      id: 1
-                    },
-                    pattern: {
-                      rule: "repeated",
-                      type: "string",
-                      id: 2
-                    },
-                    nameField: {
-                      type: "string",
-                      id: 3
-                    },
-                    history: {
-                      type: "History",
-                      id: 4
-                    },
-                    plural: {
-                      type: "string",
-                      id: 5
-                    },
-                    singular: {
-                      type: "string",
-                      id: 6
-                    },
-                    style: {
-                      rule: "repeated",
-                      type: "Style",
-                      id: 10
-                    }
-                  },
-                  nested: {
-                    History: {
-                      values: {
-                        HISTORY_UNSPECIFIED: 0,
-                        ORIGINALLY_SINGLE_PATTERN: 1,
-                        FUTURE_MULTI_PATTERN: 2
-                      }
-                    },
-                    Style: {
-                      values: {
-                        STYLE_UNSPECIFIED: 0,
-                        DECLARATIVE_FRIENDLY: 1
-                      }
-                    }
-                  }
-                },
-                ResourceReference: {
-                  fields: {
-                    type: {
-                      type: "string",
-                      id: 1
-                    },
-                    childType: {
-                      type: "string",
-                      id: 2
-                    }
-                  }
-                },
                 http: {
                   type: "HttpRule",
                   id: 72295728,
@@ -40717,6 +41132,105 @@ var require_protos = __commonJS({
                     BETA: 3,
                     GA: 4,
                     DEPRECATED: 5
+                  }
+                },
+                fieldBehavior: {
+                  rule: "repeated",
+                  type: "google.api.FieldBehavior",
+                  id: 1052,
+                  extend: "google.protobuf.FieldOptions",
+                  options: {
+                    packed: false
+                  }
+                },
+                FieldBehavior: {
+                  values: {
+                    FIELD_BEHAVIOR_UNSPECIFIED: 0,
+                    OPTIONAL: 1,
+                    REQUIRED: 2,
+                    OUTPUT_ONLY: 3,
+                    INPUT_ONLY: 4,
+                    IMMUTABLE: 5,
+                    UNORDERED_LIST: 6,
+                    NON_EMPTY_DEFAULT: 7,
+                    IDENTIFIER: 8
+                  }
+                },
+                resourceReference: {
+                  type: "google.api.ResourceReference",
+                  id: 1055,
+                  extend: "google.protobuf.FieldOptions"
+                },
+                resourceDefinition: {
+                  rule: "repeated",
+                  type: "google.api.ResourceDescriptor",
+                  id: 1053,
+                  extend: "google.protobuf.FileOptions"
+                },
+                resource: {
+                  type: "google.api.ResourceDescriptor",
+                  id: 1053,
+                  extend: "google.protobuf.MessageOptions"
+                },
+                ResourceDescriptor: {
+                  fields: {
+                    type: {
+                      type: "string",
+                      id: 1
+                    },
+                    pattern: {
+                      rule: "repeated",
+                      type: "string",
+                      id: 2
+                    },
+                    nameField: {
+                      type: "string",
+                      id: 3
+                    },
+                    history: {
+                      type: "History",
+                      id: 4
+                    },
+                    plural: {
+                      type: "string",
+                      id: 5
+                    },
+                    singular: {
+                      type: "string",
+                      id: 6
+                    },
+                    style: {
+                      rule: "repeated",
+                      type: "Style",
+                      id: 10
+                    }
+                  },
+                  nested: {
+                    History: {
+                      values: {
+                        HISTORY_UNSPECIFIED: 0,
+                        ORIGINALLY_SINGLE_PATTERN: 1,
+                        FUTURE_MULTI_PATTERN: 2
+                      }
+                    },
+                    Style: {
+                      values: {
+                        STYLE_UNSPECIFIED: 0,
+                        DECLARATIVE_FRIENDLY: 1
+                      }
+                    }
+                  }
+                },
+                ResourceReference: {
+                  fields: {
+                    type: {
+                      type: "string",
+                      id: 1
+                    },
+                    childType: {
+                      type: "string",
+                      id: 2
+                    }
                   }
                 }
               }
@@ -42274,6 +42788,9 @@ var require_protos = __commonJS({
                     }
                   }
                 },
+                Empty: {
+                  fields: {}
+                },
                 FieldMask: {
                   fields: {
                     paths: {
@@ -42282,9 +42799,6 @@ var require_protos = __commonJS({
                       id: 1
                     }
                   }
-                },
-                Empty: {
-                  fields: {}
                 }
               }
             },
@@ -42624,6 +43138,234 @@ var require_protos = __commonJS({
                       rule: "repeated",
                       type: "google.protobuf.Any",
                       id: 3
+                    }
+                  }
+                }
+              }
+            },
+            longrunning: {
+              options: {
+                csharp_namespace: "Google.LongRunning",
+                go_package: "cloud.google.com/go/longrunning/autogen/longrunningpb;longrunningpb",
+                java_multiple_files: true,
+                java_outer_classname: "OperationsProto",
+                java_package: "com.google.longrunning",
+                objc_class_prefix: "GLRUN",
+                php_namespace: "Google\\LongRunning"
+              },
+              nested: {
+                operationInfo: {
+                  type: "google.longrunning.OperationInfo",
+                  id: 1049,
+                  extend: "google.protobuf.MethodOptions"
+                },
+                Operations: {
+                  options: {
+                    "(google.api.default_host)": "longrunning.googleapis.com"
+                  },
+                  methods: {
+                    ListOperations: {
+                      requestType: "ListOperationsRequest",
+                      responseType: "ListOperationsResponse",
+                      options: {
+                        "(google.api.http).get": "/v1/{name=operations}",
+                        "(google.api.method_signature)": "name,filter"
+                      },
+                      parsedOptions: [
+                        {
+                          "(google.api.http)": {
+                            get: "/v1/{name=operations}"
+                          }
+                        },
+                        {
+                          "(google.api.method_signature)": "name,filter"
+                        }
+                      ]
+                    },
+                    GetOperation: {
+                      requestType: "GetOperationRequest",
+                      responseType: "Operation",
+                      options: {
+                        "(google.api.http).get": "/v1/{name=operations/**}",
+                        "(google.api.method_signature)": "name"
+                      },
+                      parsedOptions: [
+                        {
+                          "(google.api.http)": {
+                            get: "/v1/{name=operations/**}"
+                          }
+                        },
+                        {
+                          "(google.api.method_signature)": "name"
+                        }
+                      ]
+                    },
+                    DeleteOperation: {
+                      requestType: "DeleteOperationRequest",
+                      responseType: "google.protobuf.Empty",
+                      options: {
+                        "(google.api.http).delete": "/v1/{name=operations/**}",
+                        "(google.api.method_signature)": "name"
+                      },
+                      parsedOptions: [
+                        {
+                          "(google.api.http)": {
+                            delete: "/v1/{name=operations/**}"
+                          }
+                        },
+                        {
+                          "(google.api.method_signature)": "name"
+                        }
+                      ]
+                    },
+                    CancelOperation: {
+                      requestType: "CancelOperationRequest",
+                      responseType: "google.protobuf.Empty",
+                      options: {
+                        "(google.api.http).post": "/v1/{name=operations/**}:cancel",
+                        "(google.api.http).body": "*",
+                        "(google.api.method_signature)": "name"
+                      },
+                      parsedOptions: [
+                        {
+                          "(google.api.http)": {
+                            post: "/v1/{name=operations/**}:cancel",
+                            body: "*"
+                          }
+                        },
+                        {
+                          "(google.api.method_signature)": "name"
+                        }
+                      ]
+                    },
+                    WaitOperation: {
+                      requestType: "WaitOperationRequest",
+                      responseType: "Operation"
+                    }
+                  }
+                },
+                Operation: {
+                  oneofs: {
+                    result: {
+                      oneof: [
+                        "error",
+                        "response"
+                      ]
+                    }
+                  },
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 1
+                    },
+                    metadata: {
+                      type: "google.protobuf.Any",
+                      id: 2
+                    },
+                    done: {
+                      type: "bool",
+                      id: 3
+                    },
+                    error: {
+                      type: "google.rpc.Status",
+                      id: 4
+                    },
+                    response: {
+                      type: "google.protobuf.Any",
+                      id: 5
+                    }
+                  }
+                },
+                GetOperationRequest: {
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 1
+                    }
+                  }
+                },
+                ListOperationsRequest: {
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 4
+                    },
+                    filter: {
+                      type: "string",
+                      id: 1
+                    },
+                    pageSize: {
+                      type: "int32",
+                      id: 2
+                    },
+                    pageToken: {
+                      type: "string",
+                      id: 3
+                    },
+                    returnPartialSuccess: {
+                      type: "bool",
+                      id: 5
+                    }
+                  }
+                },
+                ListOperationsResponse: {
+                  fields: {
+                    operations: {
+                      rule: "repeated",
+                      type: "Operation",
+                      id: 1
+                    },
+                    nextPageToken: {
+                      type: "string",
+                      id: 2
+                    },
+                    unreachable: {
+                      rule: "repeated",
+                      type: "string",
+                      id: 3,
+                      options: {
+                        "(google.api.field_behavior)": "UNORDERED_LIST"
+                      }
+                    }
+                  }
+                },
+                CancelOperationRequest: {
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 1
+                    }
+                  }
+                },
+                DeleteOperationRequest: {
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 1
+                    }
+                  }
+                },
+                WaitOperationRequest: {
+                  fields: {
+                    name: {
+                      type: "string",
+                      id: 1
+                    },
+                    timeout: {
+                      type: "google.protobuf.Duration",
+                      id: 2
+                    }
+                  }
+                },
+                OperationInfo: {
+                  fields: {
+                    responseType: {
+                      type: "string",
+                      id: 1
+                    },
+                    metadataType: {
+                      type: "string",
+                      id: 2
                     }
                   }
                 }
@@ -106460,7 +107202,7 @@ var require_package5 = __commonJS({
   "node_modules/@google-cloud/secret-manager/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/secret-manager",
-      version: "8.0.0",
+      version: "8.1.0",
       description: "Secrets client for Node.js",
       repository: {
         type: "git",
@@ -106645,6 +107387,7 @@ var require_secret_manager_service_client = __commonJS({
         }
         this._protos = this._gaxGrpc.loadProtoJSON(jsonProtos);
         this.pathTemplates = {
+          backupPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/backups/{backup}"),
           projectPathTemplate: new this._gaxModule.PathTemplate("projects/{project}"),
           projectLocationSecretSecretVersionPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/secrets/{secret}/versions/{secret_version}"),
           projectLocationSecretsPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/secrets/{secret}"),
@@ -106798,13 +107541,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("createSecret request %j", request);
+        this._log.debug("createSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("createSecret response %j", response);
+          this._log.debug("createSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.createSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("createSecret response %j", response);
+          this._log.debug("createSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -106832,13 +107575,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("addSecretVersion request %j", request);
+        this._log.debug("addSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("addSecretVersion response %j", response);
+          this._log.debug("addSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.addSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("addSecretVersion response %j", response);
+          this._log.debug("addSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -106866,13 +107609,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getSecret request %j", request);
+        this._log.debug("getSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getSecret response %j", response);
+          this._log.debug("getSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getSecret response %j", response);
+          this._log.debug("getSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -106900,13 +107643,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("updateSecret request %j", request);
+        this._log.debug("updateSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("updateSecret response %j", response);
+          this._log.debug("updateSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.updateSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("updateSecret response %j", response);
+          this._log.debug("updateSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -106934,13 +107677,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("deleteSecret request %j", request);
+        this._log.debug("deleteSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("deleteSecret response %j", response);
+          this._log.debug("deleteSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.deleteSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("deleteSecret response %j", response);
+          this._log.debug("deleteSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -106968,13 +107711,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getSecretVersion request %j", request);
+        this._log.debug("getSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getSecretVersion response %j", response);
+          this._log.debug("getSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getSecretVersion response %j", response);
+          this._log.debug("getSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107002,13 +107745,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("accessSecretVersion request %j", request);
+        this._log.debug("accessSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("accessSecretVersion response %j", response);
+          this._log.debug("accessSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.accessSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("accessSecretVersion response %j", response);
+          this._log.debug("accessSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107036,13 +107779,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("disableSecretVersion request %j", request);
+        this._log.debug("disableSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("disableSecretVersion response %j", response);
+          this._log.debug("disableSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.disableSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("disableSecretVersion response %j", response);
+          this._log.debug("disableSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107070,13 +107813,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("enableSecretVersion request %j", request);
+        this._log.debug("enableSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("enableSecretVersion response %j", response);
+          this._log.debug("enableSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.enableSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("enableSecretVersion response %j", response);
+          this._log.debug("enableSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107104,13 +107847,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("destroySecretVersion request %j", request);
+        this._log.debug("destroySecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("destroySecretVersion response %j", response);
+          this._log.debug("destroySecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.destroySecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("destroySecretVersion response %j", response);
+          this._log.debug("destroySecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107138,13 +107881,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("setIamPolicy request %j", request);
+        this._log.debug("setIamPolicy request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107172,13 +107915,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getIamPolicy request %j", request);
+        this._log.debug("getIamPolicy request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107206,13 +107949,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("testIamPermissions request %j", request);
+        this._log.debug("testIamPermissions request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107240,13 +107983,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("enableManagedRotation request %j", request);
+        this._log.debug("enableManagedRotation request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("enableManagedRotation response %j", response);
+          this._log.debug("enableManagedRotation response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.enableManagedRotation(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("enableManagedRotation response %j", response);
+          this._log.debug("enableManagedRotation response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107274,13 +108017,13 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("rotateSecret request %j", request);
+        this._log.debug("rotateSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("rotateSecret response %j", response);
+          this._log.debug("rotateSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.rotateSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("rotateSecret response %j", response);
+          this._log.debug("rotateSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -107309,12 +108052,12 @@ var require_secret_manager_service_client = __commonJS({
           throw err2;
         });
         const wrappedCallback = callback ? (error3, values, nextPageRequest, rawResponse) => {
-          this._log.info("listSecrets values %j", values);
+          this._log.debug("listSecrets values %j", values);
           callback(error3, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listSecrets request %j", request);
+        this._log.debug("listSecrets request %j", request);
         return this.innerApiCalls.listSecrets(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listSecrets values %j", response);
+          this._log.debug("listSecrets values %j", response);
           return [response, input, output];
         });
       }
@@ -107363,7 +108106,7 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecrets stream %j", request);
+        this._log.debug("listSecrets stream %j", request);
         return this.descriptors.page.listSecrets.createStream(this.innerApiCalls.listSecrets, request, callSettings);
       }
       /**
@@ -107414,7 +108157,7 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecrets iterate %j", request);
+        this._log.debug("listSecrets iterate %j", request);
         return this.descriptors.page.listSecrets.asyncIterate(this.innerApiCalls["listSecrets"], request, callSettings);
       }
       listSecretVersions(request, optionsOrCallback, callback) {
@@ -107436,12 +108179,12 @@ var require_secret_manager_service_client = __commonJS({
           throw err2;
         });
         const wrappedCallback = callback ? (error3, values, nextPageRequest, rawResponse) => {
-          this._log.info("listSecretVersions values %j", values);
+          this._log.debug("listSecretVersions values %j", values);
           callback(error3, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listSecretVersions request %j", request);
+        this._log.debug("listSecretVersions request %j", request);
         return this.innerApiCalls.listSecretVersions(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listSecretVersions values %j", response);
+          this._log.debug("listSecretVersions values %j", response);
           return [response, input, output];
         });
       }
@@ -107491,7 +108234,7 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecretVersions stream %j", request);
+        this._log.debug("listSecretVersions stream %j", request);
         return this.descriptors.page.listSecretVersions.createStream(this.innerApiCalls.listSecretVersions, request, callSettings);
       }
       /**
@@ -107543,7 +108286,7 @@ var require_secret_manager_service_client = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecretVersions iterate %j", request);
+        this._log.debug("listSecretVersions iterate %j", request);
         return this.descriptors.page.listSecretVersions.asyncIterate(this.innerApiCalls["listSecretVersions"], request, callSettings);
       }
       /**
@@ -107604,6 +108347,51 @@ var require_secret_manager_service_client = __commonJS({
       // --------------------
       // -- Path templates --
       // --------------------
+      /**
+       * Return a fully-qualified backup resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} backup
+       * @returns {string} Resource name string.
+       */
+      backupPath(project, location, backup) {
+        return this.pathTemplates.backupPathTemplate.render({
+          project,
+          location,
+          backup
+        });
+      }
+      /**
+       * Parse the project from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).project;
+      }
+      /**
+       * Parse the location from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).location;
+      }
+      /**
+       * Parse the backup from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the backup.
+       */
+      matchBackupFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).backup;
+      }
       /**
        * Return a fully-qualified project resource name string.
        *
@@ -107939,15 +108727,1336 @@ var require_secret_manager_service_client = __commonJS({
   }
 });
 
+// node_modules/@google-cloud/secret-manager/build/src/v1/secret_operations_service_client_config.json
+var require_secret_operations_service_client_config = __commonJS({
+  "node_modules/@google-cloud/secret-manager/build/src/v1/secret_operations_service_client_config.json"(exports2, module2) {
+    module2.exports = {
+      interfaces: {
+        "google.cloud.secretmanager.v1.SecretOperationsService": {
+          retry_codes: {
+            non_idempotent: [],
+            idempotent: [
+              "DEADLINE_EXCEEDED",
+              "UNAVAILABLE"
+            ]
+          },
+          retry_params: {
+            default: {
+              initial_retry_delay_millis: 100,
+              retry_delay_multiplier: 1.3,
+              max_retry_delay_millis: 6e4,
+              initial_rpc_timeout_millis: 6e4,
+              rpc_timeout_multiplier: 1,
+              max_rpc_timeout_millis: 6e4,
+              total_timeout_millis: 6e5
+            }
+          },
+          methods: {
+            ListBackups: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            GetBackup: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            CreateBackup: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            UpdateBackup: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            DeleteBackup: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            },
+            RestoreBackup: {
+              timeout_millis: 6e4,
+              retry_codes_name: "non_idempotent",
+              retry_params_name: "default"
+            }
+          }
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@google-cloud/secret-manager/build/src/v1/secret_operations_service_client.js
+var require_secret_operations_service_client = __commonJS({
+  "node_modules/@google-cloud/secret-manager/build/src/v1/secret_operations_service_client.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.SecretOperationsServiceClient = void 0;
+    var jsonProtos = require_protos();
+    var google_gax_1 = require_src10();
+    var gapicConfig = require_secret_operations_service_client_config();
+    var version = require_package5().version;
+    var SecretOperationsServiceClient = class {
+      _terminated = false;
+      _opts;
+      _providedCustomServicePath;
+      _gaxModule;
+      _gaxGrpc;
+      _protos;
+      _defaults;
+      _universeDomain;
+      _servicePath;
+      _log = google_gax_1.loggingUtils.log("secret-manager");
+      auth;
+      descriptors = {
+        page: {},
+        stream: {},
+        longrunning: {},
+        batching: {}
+      };
+      warn;
+      innerApiCalls;
+      locationsClient;
+      pathTemplates;
+      operationsClient;
+      secretOperationsServiceStub;
+      /**
+       * Construct an instance of SecretOperationsServiceClient.
+       *
+       * @param {object} [options] - The configuration object.
+       * The options accepted by the constructor are described in detail
+       * in [this document](https://github.com/googleapis/gax-nodejs/blob/main/client-libraries.md#creating-the-client-instance).
+       * The common options are:
+       * @param {object} [options.credentials] - Credentials object.
+       * @param {string} [options.credentials.client_email]
+       * @param {string} [options.credentials.private_key]
+       * @param {string} [options.email] - Account email address. Required when
+       *     using a .pem or .p12 keyFilename.
+       * @param {string} [options.keyFilename] - Full path to the a .json, .pem, or
+       *     .p12 key downloaded from the Google Developers Console. If you provide
+       *     a path to a JSON file, the projectId option below is not necessary.
+       *     NOTE: .pem and .p12 require you to specify options.email as well.
+       * @param {number} [options.port] - The port on which to connect to
+       *     the remote host.
+       * @param {string} [options.projectId] - The project ID from the Google
+       *     Developer's Console, e.g. 'grape-spaceship-123'. We will also check
+       *     the environment variable GCLOUD_PROJECT for your project ID. If your
+       *     app is running in an environment which supports
+       *     {@link https://cloud.google.com/docs/authentication/application-default-credentials Application Default Credentials},
+       *     your project ID will be detected automatically.
+       * @param {string} [options.apiEndpoint] - The domain name of the
+       *     API remote host.
+       * @param {gax.ClientConfig} [options.clientConfig] - Client configuration override.
+       *     Follows the structure of {@link gapicConfig}.
+       * @param {boolean} [options.fallback] - Use HTTP/1.1 REST mode.
+       *     For more information, please check the
+       *     {@link https://github.com/googleapis/gax-nodejs/blob/main/client-libraries.md#http11-rest-api-mode documentation}.
+       * @param {gax} [gaxInstance]: loaded instance of `google-gax`. Useful if you
+       *     need to avoid loading the default gRPC version and want to use the fallback
+       *     HTTP implementation. Load only fallback version and pass it to the constructor:
+       *     ```
+       *     const gax = require('google-gax/build/src/fallback'); // avoids loading google-gax with gRPC
+       *     const client = new SecretOperationsServiceClient({fallback: true}, gax);
+       *     ```
+       */
+      constructor(opts, gaxInstance) {
+        const staticMembers = this.constructor;
+        if (opts?.universe_domain && opts?.universeDomain && opts?.universe_domain !== opts?.universeDomain) {
+          throw new Error("Please set either universe_domain or universeDomain, but not both.");
+        }
+        const universeDomainEnvVar = typeof process === "object" && typeof process.env === "object" ? process.env["GOOGLE_CLOUD_UNIVERSE_DOMAIN"] : void 0;
+        this._universeDomain = opts?.universeDomain ?? opts?.universe_domain ?? universeDomainEnvVar ?? "googleapis.com";
+        this._servicePath = "secretmanager." + this._universeDomain;
+        const servicePath = opts?.servicePath || opts?.apiEndpoint || this._servicePath;
+        this._providedCustomServicePath = !!(opts?.servicePath || opts?.apiEndpoint);
+        const port = opts?.port || staticMembers.port;
+        const clientConfig = opts?.clientConfig ?? {};
+        const fallback2 = opts?.fallback ?? (typeof window !== "undefined" && typeof window?.fetch === "function");
+        opts = Object.assign({ servicePath, port, clientConfig, fallback: fallback2 }, opts);
+        opts.numericEnums = true;
+        if (servicePath !== this._servicePath && !("scopes" in opts)) {
+          opts["scopes"] = staticMembers.scopes;
+        }
+        if (!gaxInstance) {
+          gaxInstance = require_src10();
+        }
+        this._gaxModule = opts.fallback ? gaxInstance.fallback : gaxInstance;
+        this._gaxGrpc = new this._gaxModule.GrpcClient(opts);
+        this._opts = opts;
+        this.auth = this._gaxGrpc.auth;
+        this.auth.useJWTAccessWithScope = true;
+        this.auth.defaultServicePath = this._servicePath;
+        if (servicePath === this._servicePath) {
+          this.auth.defaultScopes = staticMembers.scopes;
+        }
+        this.locationsClient = new this._gaxModule.LocationsClient(this._gaxGrpc, opts);
+        const clientHeader = [`gax/${this._gaxModule.version}`, `gapic/${version}`];
+        if (typeof process === "object" && "versions" in process) {
+          clientHeader.push(`gl-node/${process.versions.node}`);
+        } else {
+          clientHeader.push(`gl-web/${this._gaxModule.version}`);
+        }
+        if (!opts.fallback) {
+          clientHeader.push(`grpc/${this._gaxGrpc.grpcVersion}`);
+        } else {
+          clientHeader.push(`rest/${this._gaxGrpc.grpcVersion}`);
+        }
+        if (opts.libName && opts.libVersion) {
+          clientHeader.push(`${opts.libName}/${opts.libVersion}`);
+        }
+        this._protos = this._gaxGrpc.loadProtoJSON(jsonProtos);
+        this.pathTemplates = {
+          backupPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/backups/{backup}"),
+          cryptoKeyPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/keyRings/{key_ring}/cryptoKeys/{crypto_key}"),
+          locationPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}"),
+          projectPathTemplate: new this._gaxModule.PathTemplate("projects/{project}"),
+          projectLocationSecretSecretVersionPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/secrets/{secret}/versions/{secret_version}"),
+          projectLocationSecretsPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/locations/{location}/secrets/{secret}"),
+          projectSecretSecretVersionPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/secrets/{secret}/versions/{secret_version}"),
+          projectSecretsPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/secrets/{secret}"),
+          topicPathTemplate: new this._gaxModule.PathTemplate("projects/{project}/topics/{topic}")
+        };
+        this.descriptors.page = {
+          listBackups: new this._gaxModule.PageDescriptor("pageToken", "nextPageToken", "backups")
+        };
+        const protoFilesRoot = this._gaxModule.protobufFromJSON(jsonProtos);
+        const lroOptions = {
+          auth: this.auth,
+          grpc: "grpc" in this._gaxGrpc ? this._gaxGrpc.grpc : void 0
+        };
+        if (opts.fallback) {
+          lroOptions.protoJson = protoFilesRoot;
+          lroOptions.httpRules = [
+            {
+              selector: "google.cloud.location.Locations.GetLocation",
+              get: "/v1/{name=projects/*/locations/*}"
+            },
+            {
+              selector: "google.cloud.location.Locations.ListLocations",
+              get: "/v1/{name=projects/*}/locations"
+            },
+            {
+              selector: "google.longrunning.Operations.CancelOperation",
+              post: "/v1/{name=projects/*/locations/*/operations/*}:cancel"
+            },
+            {
+              selector: "google.longrunning.Operations.GetOperation",
+              get: "/v1/{name=projects/*/locations/*/operations/*}"
+            },
+            {
+              selector: "google.longrunning.Operations.ListOperations",
+              get: "/v1/{name=projects/*/locations/*}/operations"
+            }
+          ];
+        }
+        this.operationsClient = this._gaxModule.lro(lroOptions).operationsClient(opts);
+        const createBackupResponse = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.Backup");
+        const createBackupMetadata = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.OperationMetadata");
+        const updateBackupResponse = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.Backup");
+        const updateBackupMetadata = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.OperationMetadata");
+        const deleteBackupResponse = protoFilesRoot.lookup(".google.protobuf.Empty");
+        const deleteBackupMetadata = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.OperationMetadata");
+        const restoreBackupResponse = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.Secret");
+        const restoreBackupMetadata = protoFilesRoot.lookup(".google.cloud.secretmanager.v1.OperationMetadata");
+        this.descriptors.longrunning = {
+          createBackup: new this._gaxModule.LongrunningDescriptor(this.operationsClient, createBackupResponse.decode.bind(createBackupResponse), createBackupMetadata.decode.bind(createBackupMetadata)),
+          updateBackup: new this._gaxModule.LongrunningDescriptor(this.operationsClient, updateBackupResponse.decode.bind(updateBackupResponse), updateBackupMetadata.decode.bind(updateBackupMetadata)),
+          deleteBackup: new this._gaxModule.LongrunningDescriptor(this.operationsClient, deleteBackupResponse.decode.bind(deleteBackupResponse), deleteBackupMetadata.decode.bind(deleteBackupMetadata)),
+          restoreBackup: new this._gaxModule.LongrunningDescriptor(this.operationsClient, restoreBackupResponse.decode.bind(restoreBackupResponse), restoreBackupMetadata.decode.bind(restoreBackupMetadata))
+        };
+        const internalTelemetryInfo = {
+          gcpClientService: "secret-manager",
+          gcpVersion: "v1",
+          gcpRepo: "googleapis/google-cloud-node",
+          gcpArtifact: "@google-cloud/secret-manager"
+        };
+        this._defaults = this._gaxGrpc.constructSettings("google.cloud.secretmanager.v1.SecretOperationsService", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") }, opts.enableTelemetryTracing, internalTelemetryInfo);
+        this.innerApiCalls = {};
+        this.warn = this._gaxModule.warn;
+      }
+      /**
+       * Initialize the client.
+       * Performs asynchronous operations (such as authentication) and prepares the client.
+       * This function will be called automatically when any class method is called for the
+       * first time, but if you need to initialize it before calling an actual method,
+       * feel free to call initialize() directly.
+       *
+       * You can await on this method if you want to make sure the client is initialized.
+       *
+       * @returns {Promise} A promise that resolves to an authenticated service stub.
+       */
+      initialize() {
+        if (this.secretOperationsServiceStub) {
+          return this.secretOperationsServiceStub;
+        }
+        this.secretOperationsServiceStub = this._gaxGrpc.createStub(this._opts.fallback ? this._protos.lookupService("google.cloud.secretmanager.v1.SecretOperationsService") : (
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          this._protos.google.cloud.secretmanager.v1.SecretOperationsService
+        ), this._opts, this._providedCustomServicePath);
+        const secretOperationsServiceStubMethods = [
+          "listBackups",
+          "getBackup",
+          "createBackup",
+          "updateBackup",
+          "deleteBackup",
+          "restoreBackup"
+        ];
+        for (const methodName of secretOperationsServiceStubMethods) {
+          const callPromise = this.secretOperationsServiceStub.then((stub) => (...args) => {
+            if (this._terminated) {
+              return Promise.reject("The client has already been closed.");
+            }
+            const func = stub[methodName];
+            return func.apply(stub, args);
+          }, (err2) => () => {
+            throw err2;
+          });
+          const descriptor = this.descriptors.page[methodName] || this.descriptors.longrunning[methodName] || void 0;
+          const apiCall = this._gaxModule.createApiCall(callPromise, this._defaults[methodName], descriptor, this._opts.fallback);
+          this.innerApiCalls[methodName] = apiCall;
+        }
+        return this.secretOperationsServiceStub;
+      }
+      /**
+       * The DNS address for this API service.
+       * @deprecated Use the apiEndpoint method of the client instance.
+       * @returns {string} The DNS address for this service.
+       */
+      static get servicePath() {
+        if (typeof process === "object" && typeof process.emitWarning === "function") {
+          process.emitWarning("Static servicePath is deprecated, please use the instance method instead.", "DeprecationWarning");
+        }
+        return "secretmanager.googleapis.com";
+      }
+      /**
+       * The DNS address for this API service - same as servicePath.
+       * @deprecated Use the apiEndpoint method of the client instance.
+       * @returns {string} The DNS address for this service.
+       */
+      static get apiEndpoint() {
+        if (typeof process === "object" && typeof process.emitWarning === "function") {
+          process.emitWarning("Static apiEndpoint is deprecated, please use the instance method instead.", "DeprecationWarning");
+        }
+        return "secretmanager.googleapis.com";
+      }
+      /**
+       * The DNS address for this API service.
+       * @returns {string} The DNS address for this service.
+       */
+      get apiEndpoint() {
+        return this._servicePath;
+      }
+      get universeDomain() {
+        return this._universeDomain;
+      }
+      /**
+       * The port for this API service.
+       * @returns {number} The default port for this service.
+       */
+      static get port() {
+        return 443;
+      }
+      /**
+       * The scopes needed to make gRPC calls for every method defined
+       * in this service.
+       * @returns {string[]} List of default scopes.
+       */
+      static get scopes() {
+        return ["https://www.googleapis.com/auth/cloud-platform"];
+      }
+      /**
+       * Return the project ID used by this class.
+       * @returns {Promise} A promise that resolves to string containing the project ID.
+       */
+      getProjectId(callback) {
+        if (callback) {
+          this.auth.getProjectId(callback);
+          return;
+        }
+        return this.auth.getProjectId();
+      }
+      getBackup(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        this._log.debug("getBackup request %j", request);
+        const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
+          this._log.debug("getBackup response %j", response);
+          callback(error3, response, options2, rawResponse);
+        } : void 0;
+        return this.innerApiCalls.getBackup(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
+          this._log.debug("getBackup response %j", response);
+          return [response, options2, rawResponse];
+        }).catch((error3) => {
+          if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
+            const protos = this._gaxModule.protobuf.Root.fromJSON(jsonProtos);
+            error3.statusDetails = (0, google_gax_1.decodeAnyProtosInArray)(error3.statusDetails, protos);
+          }
+          throw error3;
+        });
+      }
+      createBackup(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          parent: request.parent ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        const wrappedCallback = callback ? (error3, response, rawResponse, _) => {
+          this._log.debug("createBackup response %j", rawResponse);
+          callback(error3, response, rawResponse, _);
+        } : void 0;
+        this._log.debug("createBackup request %j", request);
+        return this.innerApiCalls.createBackup(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
+          this._log.debug("createBackup response %j", rawResponse);
+          return [response, rawResponse, _];
+        });
+      }
+      /**
+       * Check the status of the long running operation returned by `createBackup()`.
+       * @param {String} name
+       *   The operation name that will be passed.
+       * @returns {Promise} - The promise which resolves to an object.
+       *   The decoded operation object has result and metadata field to get information from.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#long-running-operations | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v1/secret_operations_service.create_backup.js</caption>
+       * region_tag:secretmanager_v1_generated_SecretOperationsService_CreateBackup_async
+       */
+      async checkCreateBackupProgress(name) {
+        this._log.info("createBackup long-running");
+        const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
+        const [operation2] = await this.operationsClient.getOperation(request);
+        const decodeOperation = new this._gaxModule.Operation(operation2, this.descriptors.longrunning.createBackup, this._gaxModule.createDefaultBackoffSettings());
+        return decodeOperation;
+      }
+      updateBackup(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          "backup.name": request.backup.name ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        const wrappedCallback = callback ? (error3, response, rawResponse, _) => {
+          this._log.debug("updateBackup response %j", rawResponse);
+          callback(error3, response, rawResponse, _);
+        } : void 0;
+        this._log.debug("updateBackup request %j", request);
+        return this.innerApiCalls.updateBackup(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
+          this._log.debug("updateBackup response %j", rawResponse);
+          return [response, rawResponse, _];
+        });
+      }
+      /**
+       * Check the status of the long running operation returned by `updateBackup()`.
+       * @param {String} name
+       *   The operation name that will be passed.
+       * @returns {Promise} - The promise which resolves to an object.
+       *   The decoded operation object has result and metadata field to get information from.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#long-running-operations | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v1/secret_operations_service.update_backup.js</caption>
+       * region_tag:secretmanager_v1_generated_SecretOperationsService_UpdateBackup_async
+       */
+      async checkUpdateBackupProgress(name) {
+        this._log.info("updateBackup long-running");
+        const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
+        const [operation2] = await this.operationsClient.getOperation(request);
+        const decodeOperation = new this._gaxModule.Operation(operation2, this.descriptors.longrunning.updateBackup, this._gaxModule.createDefaultBackoffSettings());
+        return decodeOperation;
+      }
+      deleteBackup(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        const wrappedCallback = callback ? (error3, response, rawResponse, _) => {
+          this._log.debug("deleteBackup response %j", rawResponse);
+          callback(error3, response, rawResponse, _);
+        } : void 0;
+        this._log.debug("deleteBackup request %j", request);
+        return this.innerApiCalls.deleteBackup(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
+          this._log.debug("deleteBackup response %j", rawResponse);
+          return [response, rawResponse, _];
+        });
+      }
+      /**
+       * Check the status of the long running operation returned by `deleteBackup()`.
+       * @param {String} name
+       *   The operation name that will be passed.
+       * @returns {Promise} - The promise which resolves to an object.
+       *   The decoded operation object has result and metadata field to get information from.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#long-running-operations | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v1/secret_operations_service.delete_backup.js</caption>
+       * region_tag:secretmanager_v1_generated_SecretOperationsService_DeleteBackup_async
+       */
+      async checkDeleteBackupProgress(name) {
+        this._log.info("deleteBackup long-running");
+        const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
+        const [operation2] = await this.operationsClient.getOperation(request);
+        const decodeOperation = new this._gaxModule.Operation(operation2, this.descriptors.longrunning.deleteBackup, this._gaxModule.createDefaultBackoffSettings());
+        return decodeOperation;
+      }
+      restoreBackup(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        const wrappedCallback = callback ? (error3, response, rawResponse, _) => {
+          this._log.debug("restoreBackup response %j", rawResponse);
+          callback(error3, response, rawResponse, _);
+        } : void 0;
+        this._log.debug("restoreBackup request %j", request);
+        return this.innerApiCalls.restoreBackup(request, options, wrappedCallback)?.then(([response, rawResponse, _]) => {
+          this._log.debug("restoreBackup response %j", rawResponse);
+          return [response, rawResponse, _];
+        });
+      }
+      /**
+       * Check the status of the long running operation returned by `restoreBackup()`.
+       * @param {String} name
+       *   The operation name that will be passed.
+       * @returns {Promise} - The promise which resolves to an object.
+       *   The decoded operation object has result and metadata field to get information from.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#long-running-operations | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v1/secret_operations_service.restore_backup.js</caption>
+       * region_tag:secretmanager_v1_generated_SecretOperationsService_RestoreBackup_async
+       */
+      async checkRestoreBackupProgress(name) {
+        this._log.info("restoreBackup long-running");
+        const request = new this._gaxModule.operationsProtos.google.longrunning.GetOperationRequest({ name });
+        const [operation2] = await this.operationsClient.getOperation(request);
+        const decodeOperation = new this._gaxModule.Operation(operation2, this.descriptors.longrunning.restoreBackup, this._gaxModule.createDefaultBackoffSettings());
+        return decodeOperation;
+      }
+      listBackups(request, optionsOrCallback, callback) {
+        request = request || {};
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          parent: request.parent ?? ""
+        });
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        const wrappedCallback = callback ? (error3, values, nextPageRequest, rawResponse) => {
+          this._log.debug("listBackups values %j", values);
+          callback(error3, values, nextPageRequest, rawResponse);
+        } : void 0;
+        this._log.debug("listBackups request %j", request);
+        return this.innerApiCalls.listBackups(request, options, wrappedCallback)?.then(([response, input, output]) => {
+          this._log.debug("listBackups values %j", response);
+          return [response, input, output];
+        });
+      }
+      /**
+       * Equivalent to `listBackups`, but returns a NodeJS Stream object.
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.parent
+       *   Required. The resource name of the location associated with the
+       *   {@link protos.google.cloud.secretmanager.v1.Backup|Backups}, in the format
+       *   `projects/{project}/locations/{location}`.
+       * @param {number} [request.pageSize]
+       *   Optional. Maximum number of backups to return. The service may return fewer
+       *   than this value. If unspecified, at most 50 backups will be returned. The
+       *   maximum value is 1000; values above 1000 will be coerced to 1000.
+       * @param {string} [request.pageToken]
+       *   Optional. A token identifying a page of results the server should return.
+       * @param {string} [request.filter]
+       *   Optional. Filter expression to restrict the returned
+       *   {@link protos.google.cloud.secretmanager.v1.Backup|Backups}.
+       * @param {string} [request.orderBy]
+       *   Optional. Field specification for sorting the results in the response.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html|CallOptions} for more details.
+       * @returns {Stream}
+       *   An object stream which emits an object representing {@link protos.google.cloud.secretmanager.v1.Backup|Backup} on 'data' event.
+       *   The client library will perform auto-pagination by default: it will call the API as many
+       *   times as needed. Note that it can affect your quota.
+       *   We recommend using `listBackupsAsync()`
+       *   method described below for async iteration which you can stop as needed.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#auto-pagination | documentation }
+       *   for more details and examples.
+       */
+      listBackupsStream(request, options) {
+        request = request || {};
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          parent: request.parent ?? ""
+        });
+        const defaultCallSettings = this._defaults["listBackups"];
+        const callSettings = defaultCallSettings.merge(options);
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        this._log.debug("listBackups stream %j", request);
+        return this.descriptors.page.listBackups.createStream(this.innerApiCalls.listBackups, request, callSettings);
+      }
+      /**
+       * Equivalent to `listBackups`, but returns an iterable object.
+       *
+       * `for`-`await`-`of` syntax is used with the iterable to get response elements on-demand.
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.parent
+       *   Required. The resource name of the location associated with the
+       *   {@link protos.google.cloud.secretmanager.v1.Backup|Backups}, in the format
+       *   `projects/{project}/locations/{location}`.
+       * @param {number} [request.pageSize]
+       *   Optional. Maximum number of backups to return. The service may return fewer
+       *   than this value. If unspecified, at most 50 backups will be returned. The
+       *   maximum value is 1000; values above 1000 will be coerced to 1000.
+       * @param {string} [request.pageToken]
+       *   Optional. A token identifying a page of results the server should return.
+       * @param {string} [request.filter]
+       *   Optional. Filter expression to restrict the returned
+       *   {@link protos.google.cloud.secretmanager.v1.Backup|Backups}.
+       * @param {string} [request.orderBy]
+       *   Optional. Field specification for sorting the results in the response.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html|CallOptions} for more details.
+       * @returns {Object}
+       *   An iterable Object that allows {@link https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols | async iteration }.
+       *   When you iterate the returned iterable, each element will be an object representing
+       *   {@link protos.google.cloud.secretmanager.v1.Backup|Backup}. The API will be called under the hood as needed, once per the page,
+       *   so you can stop the iteration when you don't need more results.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#auto-pagination | documentation }
+       *   for more details and examples.
+       * @example <caption>include:samples/generated/v1/secret_operations_service.list_backups.js</caption>
+       * region_tag:secretmanager_v1_generated_SecretOperationsService_ListBackups_async
+       */
+      listBackupsAsync(request, options) {
+        request = request || {};
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          parent: request.parent ?? ""
+        });
+        const defaultCallSettings = this._defaults["listBackups"];
+        const callSettings = defaultCallSettings.merge(options);
+        this.initialize().catch((err2) => {
+          throw err2;
+        });
+        this._log.debug("listBackups iterate %j", request);
+        return this.descriptors.page.listBackups.asyncIterate(this.innerApiCalls["listBackups"], request, callSettings);
+      }
+      /**
+       * Gets information about a location.
+       *
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.name
+       *   Resource name for the location.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html | CallOptions} for more details.
+       * @returns {Promise} - The promise which resolves to an array.
+       *   The first element of the array is an object representing {@link google.cloud.location.Location | Location}.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#regular-methods | documentation }
+       *   for more details and examples.
+       * @example
+       * ```
+       * const [response] = await client.getLocation(request);
+       * ```
+       */
+      getLocation(request, options, callback) {
+        return this.locationsClient.getLocation(request, options, callback);
+      }
+      /**
+       * Lists information about the supported locations for this service. Returns an iterable object.
+       *
+       * `for`-`await`-`of` syntax is used with the iterable to get response elements on-demand.
+       * @param {Object} request
+       *   The request object that will be sent.
+       * @param {string} request.name
+       *   The resource that owns the locations collection, if applicable.
+       * @param {string} request.filter
+       *   The standard list filter.
+       * @param {number} request.pageSize
+       *   The standard list page size.
+       * @param {string} request.pageToken
+       *   The standard list page token.
+       * @param {object} [options]
+       *   Call options. See {@link https://googleapis.dev/nodejs/google-gax/latest/interfaces/CallOptions.html|CallOptions} for more details.
+       * @returns {Object}
+       *   An iterable Object that allows {@link https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols | async iteration }.
+       *   When you iterate the returned iterable, each element will be an object representing
+       *   {@link google.cloud.location.Location | Location}. The API will be called under the hood as needed, once per the page,
+       *   so you can stop the iteration when you don't need more results.
+       *   Please see the {@link https://github.com/googleapis/gax-nodejs/blob/master/client-libraries.md#auto-pagination | documentation }
+       *   for more details and examples.
+       * @example
+       * ```
+       * const iterable = client.listLocationsAsync(request);
+       * for await (const response of iterable) {
+       *   // process response
+       * }
+       * ```
+       */
+      listLocationsAsync(request, options) {
+        return this.locationsClient.listLocationsAsync(request, options);
+      }
+      /**
+       * Gets the latest state of a long-running operation.  Clients can use this
+       * method to poll the operation result at intervals as recommended by the API
+       * service.
+       *
+       * @param {Object} request - The request object that will be sent.
+       * @param {string} request.name - The name of the operation resource.
+       * @param {Object=} options
+       *   Optional parameters. You can override the default settings for this call,
+       *   e.g, timeout, retries, paginations, etc. See {@link
+       *   https://googleapis.github.io/gax-nodejs/global.html#CallOptions | gax.CallOptions}
+       *   for the details.
+       * @param {function(?Error, ?Object)=} callback
+       *   The function which will be called with the result of the API call.
+       *
+       *   The second parameter to the callback is an object representing
+       *   {@link google.longrunning.Operation | google.longrunning.Operation}.
+       * @return {Promise} - The promise which resolves to an array.
+       *   The first element of the array is an object representing
+       * {@link google.longrunning.Operation | google.longrunning.Operation}.
+       * The promise has a method named "cancel" which cancels the ongoing API call.
+       *
+       * @example
+       * ```
+       * const client = longrunning.operationsClient();
+       * const name = '';
+       * const [response] = await client.getOperation({name});
+       * // doThingsWith(response)
+       * ```
+       */
+      getOperation(request, optionsOrCallback, callback) {
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        return this.operationsClient.getOperation(request, options, callback);
+      }
+      /**
+       * Lists operations that match the specified filter in the request. If the
+       * server doesn't support this method, it returns `UNIMPLEMENTED`. Returns an iterable object.
+       *
+       * For-await-of syntax is used with the iterable to recursively get response element on-demand.
+       *
+       * @param {Object} request - The request object that will be sent.
+       * @param {string} request.name - The name of the operation collection.
+       * @param {string} request.filter - The standard list filter.
+       * @param {number=} request.pageSize -
+       *   The maximum number of resources contained in the underlying API
+       *   response. If page streaming is performed per-resource, this
+       *   parameter does not affect the return value. If page streaming is
+       *   performed per-page, this determines the maximum number of
+       *   resources in a page.
+       * @param {Object=} options
+       *   Optional parameters. You can override the default settings for this call,
+       *   e.g, timeout, retries, paginations, etc. See {@link
+       *   https://googleapis.github.io/gax-nodejs/global.html#CallOptions | gax.CallOptions} for the
+       *   details.
+       * @returns {Object}
+       *   An iterable Object that conforms to {@link https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Iteration_protocols | iteration protocols}.
+       *
+       * @example
+       * ```
+       * const client = longrunning.operationsClient();
+       * for await (const response of client.listOperationsAsync(request));
+       * // doThingsWith(response)
+       * ```
+       */
+      listOperationsAsync(request, options) {
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        return this.operationsClient.listOperationsAsync(request, options);
+      }
+      /**
+       * Starts asynchronous cancellation on a long-running operation.  The server
+       * makes a best effort to cancel the operation, but success is not
+       * guaranteed.  If the server doesn't support this method, it returns
+       * `google.rpc.Code.UNIMPLEMENTED`.  Clients can use
+       * {@link Operations.GetOperation} or
+       * other methods to check whether the cancellation succeeded or whether the
+       * operation completed despite cancellation. On successful cancellation,
+       * the operation is not deleted; instead, it becomes an operation with
+       * an {@link Operation.error} value with a {@link google.rpc.Status.code} of
+       * 1, corresponding to `Code.CANCELLED`.
+       *
+       * @param {Object} request - The request object that will be sent.
+       * @param {string} request.name - The name of the operation resource to be cancelled.
+       * @param {Object=} options
+       *   Optional parameters. You can override the default settings for this call,
+       * e.g, timeout, retries, paginations, etc. See {@link
+       * https://googleapis.github.io/gax-nodejs/global.html#CallOptions | gax.CallOptions} for the
+       * details.
+       * @param {function(?Error)=} callback
+       *   The function which will be called with the result of the API call.
+       * @return {Promise} - The promise which resolves when API call finishes.
+       *   The promise has a method named "cancel" which cancels the ongoing API
+       * call.
+       *
+       * @example
+       * ```
+       * const client = longrunning.operationsClient();
+       * await client.cancelOperation({name: ''});
+       * ```
+       */
+      cancelOperation(request, optionsOrCallback, callback) {
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        return this.operationsClient.cancelOperation(request, options, callback);
+      }
+      /**
+       * Deletes a long-running operation. This method indicates that the client is
+       * no longer interested in the operation result. It does not cancel the
+       * operation. If the server doesn't support this method, it returns
+       * `google.rpc.Code.UNIMPLEMENTED`.
+       *
+       * @param {Object} request - The request object that will be sent.
+       * @param {string} request.name - The name of the operation resource to be deleted.
+       * @param {Object=} options
+       *   Optional parameters. You can override the default settings for this call,
+       * e.g, timeout, retries, paginations, etc. See {@link
+       * https://googleapis.github.io/gax-nodejs/global.html#CallOptions | gax.CallOptions}
+       * for the details.
+       * @param {function(?Error)=} callback
+       *   The function which will be called with the result of the API call.
+       * @return {Promise} - The promise which resolves when API call finishes.
+       *   The promise has a method named "cancel" which cancels the ongoing API
+       * call.
+       *
+       * @example
+       * ```
+       * const client = longrunning.operationsClient();
+       * await client.deleteOperation({name: ''});
+       * ```
+       */
+      deleteOperation(request, optionsOrCallback, callback) {
+        let options;
+        if (typeof optionsOrCallback === "function" && callback === void 0) {
+          callback = optionsOrCallback;
+          options = {};
+        } else {
+          options = optionsOrCallback;
+        }
+        options = options || {};
+        options.otherArgs = options.otherArgs || {};
+        options.otherArgs.headers = options.otherArgs.headers || {};
+        options.otherArgs.headers["x-goog-request-params"] = this._gaxModule.routingHeader.fromParams({
+          name: request.name ?? ""
+        });
+        return this.operationsClient.deleteOperation(request, options, callback);
+      }
+      // --------------------
+      // -- Path templates --
+      // --------------------
+      /**
+       * Return a fully-qualified backup resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} backup
+       * @returns {string} Resource name string.
+       */
+      backupPath(project, location, backup) {
+        return this.pathTemplates.backupPathTemplate.render({
+          project,
+          location,
+          backup
+        });
+      }
+      /**
+       * Parse the project from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).project;
+      }
+      /**
+       * Parse the location from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).location;
+      }
+      /**
+       * Parse the backup from Backup resource.
+       *
+       * @param {string} backupName
+       *   A fully-qualified path representing Backup resource.
+       * @returns {string} A string representing the backup.
+       */
+      matchBackupFromBackupName(backupName) {
+        return this.pathTemplates.backupPathTemplate.match(backupName).backup;
+      }
+      /**
+       * Return a fully-qualified cryptoKey resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} key_ring
+       * @param {string} crypto_key
+       * @returns {string} Resource name string.
+       */
+      cryptoKeyPath(project, location, keyRing, cryptoKey) {
+        return this.pathTemplates.cryptoKeyPathTemplate.render({
+          project,
+          location,
+          key_ring: keyRing,
+          crypto_key: cryptoKey
+        });
+      }
+      /**
+       * Parse the project from CryptoKey resource.
+       *
+       * @param {string} cryptoKeyName
+       *   A fully-qualified path representing CryptoKey resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromCryptoKeyName(cryptoKeyName) {
+        return this.pathTemplates.cryptoKeyPathTemplate.match(cryptoKeyName).project;
+      }
+      /**
+       * Parse the location from CryptoKey resource.
+       *
+       * @param {string} cryptoKeyName
+       *   A fully-qualified path representing CryptoKey resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromCryptoKeyName(cryptoKeyName) {
+        return this.pathTemplates.cryptoKeyPathTemplate.match(cryptoKeyName).location;
+      }
+      /**
+       * Parse the key_ring from CryptoKey resource.
+       *
+       * @param {string} cryptoKeyName
+       *   A fully-qualified path representing CryptoKey resource.
+       * @returns {string} A string representing the key_ring.
+       */
+      matchKeyRingFromCryptoKeyName(cryptoKeyName) {
+        return this.pathTemplates.cryptoKeyPathTemplate.match(cryptoKeyName).key_ring;
+      }
+      /**
+       * Parse the crypto_key from CryptoKey resource.
+       *
+       * @param {string} cryptoKeyName
+       *   A fully-qualified path representing CryptoKey resource.
+       * @returns {string} A string representing the crypto_key.
+       */
+      matchCryptoKeyFromCryptoKeyName(cryptoKeyName) {
+        return this.pathTemplates.cryptoKeyPathTemplate.match(cryptoKeyName).crypto_key;
+      }
+      /**
+       * Return a fully-qualified location resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @returns {string} Resource name string.
+       */
+      locationPath(project, location) {
+        return this.pathTemplates.locationPathTemplate.render({
+          project,
+          location
+        });
+      }
+      /**
+       * Parse the project from Location resource.
+       *
+       * @param {string} locationName
+       *   A fully-qualified path representing Location resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromLocationName(locationName) {
+        return this.pathTemplates.locationPathTemplate.match(locationName).project;
+      }
+      /**
+       * Parse the location from Location resource.
+       *
+       * @param {string} locationName
+       *   A fully-qualified path representing Location resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromLocationName(locationName) {
+        return this.pathTemplates.locationPathTemplate.match(locationName).location;
+      }
+      /**
+       * Return a fully-qualified project resource name string.
+       *
+       * @param {string} project
+       * @returns {string} Resource name string.
+       */
+      projectPath(project) {
+        return this.pathTemplates.projectPathTemplate.render({
+          project
+        });
+      }
+      /**
+       * Parse the project from Project resource.
+       *
+       * @param {string} projectName
+       *   A fully-qualified path representing Project resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromProjectName(projectName) {
+        return this.pathTemplates.projectPathTemplate.match(projectName).project;
+      }
+      /**
+       * Return a fully-qualified projectLocationSecretSecretVersion resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} secret
+       * @param {string} secret_version
+       * @returns {string} Resource name string.
+       */
+      projectLocationSecretSecretVersionPath(project, location, secret, secretVersion) {
+        return this.pathTemplates.projectLocationSecretSecretVersionPathTemplate.render({
+          project,
+          location,
+          secret,
+          secret_version: secretVersion
+        });
+      }
+      /**
+       * Parse the project from ProjectLocationSecretSecretVersion resource.
+       *
+       * @param {string} projectLocationSecretSecretVersionName
+       *   A fully-qualified path representing project_location_secret_secret_version resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromProjectLocationSecretSecretVersionName(projectLocationSecretSecretVersionName) {
+        return this.pathTemplates.projectLocationSecretSecretVersionPathTemplate.match(projectLocationSecretSecretVersionName).project;
+      }
+      /**
+       * Parse the location from ProjectLocationSecretSecretVersion resource.
+       *
+       * @param {string} projectLocationSecretSecretVersionName
+       *   A fully-qualified path representing project_location_secret_secret_version resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromProjectLocationSecretSecretVersionName(projectLocationSecretSecretVersionName) {
+        return this.pathTemplates.projectLocationSecretSecretVersionPathTemplate.match(projectLocationSecretSecretVersionName).location;
+      }
+      /**
+       * Parse the secret from ProjectLocationSecretSecretVersion resource.
+       *
+       * @param {string} projectLocationSecretSecretVersionName
+       *   A fully-qualified path representing project_location_secret_secret_version resource.
+       * @returns {string} A string representing the secret.
+       */
+      matchSecretFromProjectLocationSecretSecretVersionName(projectLocationSecretSecretVersionName) {
+        return this.pathTemplates.projectLocationSecretSecretVersionPathTemplate.match(projectLocationSecretSecretVersionName).secret;
+      }
+      /**
+       * Parse the secret_version from ProjectLocationSecretSecretVersion resource.
+       *
+       * @param {string} projectLocationSecretSecretVersionName
+       *   A fully-qualified path representing project_location_secret_secret_version resource.
+       * @returns {string} A string representing the secret_version.
+       */
+      matchSecretVersionFromProjectLocationSecretSecretVersionName(projectLocationSecretSecretVersionName) {
+        return this.pathTemplates.projectLocationSecretSecretVersionPathTemplate.match(projectLocationSecretSecretVersionName).secret_version;
+      }
+      /**
+       * Return a fully-qualified projectLocationSecrets resource name string.
+       *
+       * @param {string} project
+       * @param {string} location
+       * @param {string} secret
+       * @returns {string} Resource name string.
+       */
+      projectLocationSecretsPath(project, location, secret) {
+        return this.pathTemplates.projectLocationSecretsPathTemplate.render({
+          project,
+          location,
+          secret
+        });
+      }
+      /**
+       * Parse the project from ProjectLocationSecrets resource.
+       *
+       * @param {string} projectLocationSecretsName
+       *   A fully-qualified path representing project_location_secrets resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromProjectLocationSecretsName(projectLocationSecretsName) {
+        return this.pathTemplates.projectLocationSecretsPathTemplate.match(projectLocationSecretsName).project;
+      }
+      /**
+       * Parse the location from ProjectLocationSecrets resource.
+       *
+       * @param {string} projectLocationSecretsName
+       *   A fully-qualified path representing project_location_secrets resource.
+       * @returns {string} A string representing the location.
+       */
+      matchLocationFromProjectLocationSecretsName(projectLocationSecretsName) {
+        return this.pathTemplates.projectLocationSecretsPathTemplate.match(projectLocationSecretsName).location;
+      }
+      /**
+       * Parse the secret from ProjectLocationSecrets resource.
+       *
+       * @param {string} projectLocationSecretsName
+       *   A fully-qualified path representing project_location_secrets resource.
+       * @returns {string} A string representing the secret.
+       */
+      matchSecretFromProjectLocationSecretsName(projectLocationSecretsName) {
+        return this.pathTemplates.projectLocationSecretsPathTemplate.match(projectLocationSecretsName).secret;
+      }
+      /**
+       * Return a fully-qualified projectSecretSecretVersion resource name string.
+       *
+       * @param {string} project
+       * @param {string} secret
+       * @param {string} secret_version
+       * @returns {string} Resource name string.
+       */
+      projectSecretSecretVersionPath(project, secret, secretVersion) {
+        return this.pathTemplates.projectSecretSecretVersionPathTemplate.render({
+          project,
+          secret,
+          secret_version: secretVersion
+        });
+      }
+      /**
+       * Parse the project from ProjectSecretSecretVersion resource.
+       *
+       * @param {string} projectSecretSecretVersionName
+       *   A fully-qualified path representing project_secret_secret_version resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromProjectSecretSecretVersionName(projectSecretSecretVersionName) {
+        return this.pathTemplates.projectSecretSecretVersionPathTemplate.match(projectSecretSecretVersionName).project;
+      }
+      /**
+       * Parse the secret from ProjectSecretSecretVersion resource.
+       *
+       * @param {string} projectSecretSecretVersionName
+       *   A fully-qualified path representing project_secret_secret_version resource.
+       * @returns {string} A string representing the secret.
+       */
+      matchSecretFromProjectSecretSecretVersionName(projectSecretSecretVersionName) {
+        return this.pathTemplates.projectSecretSecretVersionPathTemplate.match(projectSecretSecretVersionName).secret;
+      }
+      /**
+       * Parse the secret_version from ProjectSecretSecretVersion resource.
+       *
+       * @param {string} projectSecretSecretVersionName
+       *   A fully-qualified path representing project_secret_secret_version resource.
+       * @returns {string} A string representing the secret_version.
+       */
+      matchSecretVersionFromProjectSecretSecretVersionName(projectSecretSecretVersionName) {
+        return this.pathTemplates.projectSecretSecretVersionPathTemplate.match(projectSecretSecretVersionName).secret_version;
+      }
+      /**
+       * Return a fully-qualified projectSecrets resource name string.
+       *
+       * @param {string} project
+       * @param {string} secret
+       * @returns {string} Resource name string.
+       */
+      projectSecretsPath(project, secret) {
+        return this.pathTemplates.projectSecretsPathTemplate.render({
+          project,
+          secret
+        });
+      }
+      /**
+       * Parse the project from ProjectSecrets resource.
+       *
+       * @param {string} projectSecretsName
+       *   A fully-qualified path representing project_secrets resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromProjectSecretsName(projectSecretsName) {
+        return this.pathTemplates.projectSecretsPathTemplate.match(projectSecretsName).project;
+      }
+      /**
+       * Parse the secret from ProjectSecrets resource.
+       *
+       * @param {string} projectSecretsName
+       *   A fully-qualified path representing project_secrets resource.
+       * @returns {string} A string representing the secret.
+       */
+      matchSecretFromProjectSecretsName(projectSecretsName) {
+        return this.pathTemplates.projectSecretsPathTemplate.match(projectSecretsName).secret;
+      }
+      /**
+       * Return a fully-qualified topic resource name string.
+       *
+       * @param {string} project
+       * @param {string} topic
+       * @returns {string} Resource name string.
+       */
+      topicPath(project, topic) {
+        return this.pathTemplates.topicPathTemplate.render({
+          project,
+          topic
+        });
+      }
+      /**
+       * Parse the project from Topic resource.
+       *
+       * @param {string} topicName
+       *   A fully-qualified path representing Topic resource.
+       * @returns {string} A string representing the project.
+       */
+      matchProjectFromTopicName(topicName) {
+        return this.pathTemplates.topicPathTemplate.match(topicName).project;
+      }
+      /**
+       * Parse the topic from Topic resource.
+       *
+       * @param {string} topicName
+       *   A fully-qualified path representing Topic resource.
+       * @returns {string} A string representing the topic.
+       */
+      matchTopicFromTopicName(topicName) {
+        return this.pathTemplates.topicPathTemplate.match(topicName).topic;
+      }
+      /**
+       * Terminate the gRPC channel and close the client.
+       *
+       * The client will no longer be usable and all future behavior is undefined.
+       * @returns {Promise} A promise that resolves when the client is closed.
+       */
+      close() {
+        if (this.secretOperationsServiceStub && !this._terminated) {
+          return this.secretOperationsServiceStub.then((stub) => {
+            this._log.info("ending gRPC channel");
+            this._terminated = true;
+            stub.close();
+            this.locationsClient.close().catch((err2) => {
+              throw err2;
+            });
+            void this.operationsClient.close();
+          });
+        }
+        return Promise.resolve();
+      }
+    };
+    exports2.SecretOperationsServiceClient = SecretOperationsServiceClient;
+  }
+});
+
 // node_modules/@google-cloud/secret-manager/build/src/v1/index.js
 var require_v1 = __commonJS({
   "node_modules/@google-cloud/secret-manager/build/src/v1/index.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.SecretManagerServiceClient = void 0;
+    exports2.SecretOperationsServiceClient = exports2.SecretManagerServiceClient = void 0;
     var secret_manager_service_client_1 = require_secret_manager_service_client();
     Object.defineProperty(exports2, "SecretManagerServiceClient", { enumerable: true, get: function() {
       return secret_manager_service_client_1.SecretManagerServiceClient;
+    } });
+    var secret_operations_service_client_1 = require_secret_operations_service_client();
+    Object.defineProperty(exports2, "SecretOperationsServiceClient", { enumerable: true, get: function() {
+      return secret_operations_service_client_1.SecretOperationsServiceClient;
     } });
   }
 });
@@ -108342,13 +110451,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("createSecret request %j", request);
+        this._log.debug("createSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("createSecret response %j", response);
+          this._log.debug("createSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.createSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("createSecret response %j", response);
+          this._log.debug("createSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108376,13 +110485,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("addSecretVersion request %j", request);
+        this._log.debug("addSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("addSecretVersion response %j", response);
+          this._log.debug("addSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.addSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("addSecretVersion response %j", response);
+          this._log.debug("addSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108410,13 +110519,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getSecret request %j", request);
+        this._log.debug("getSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getSecret response %j", response);
+          this._log.debug("getSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getSecret response %j", response);
+          this._log.debug("getSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108444,13 +110553,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("updateSecret request %j", request);
+        this._log.debug("updateSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("updateSecret response %j", response);
+          this._log.debug("updateSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.updateSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("updateSecret response %j", response);
+          this._log.debug("updateSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108478,13 +110587,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("deleteSecret request %j", request);
+        this._log.debug("deleteSecret request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("deleteSecret response %j", response);
+          this._log.debug("deleteSecret response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.deleteSecret(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("deleteSecret response %j", response);
+          this._log.debug("deleteSecret response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108512,13 +110621,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getSecretVersion request %j", request);
+        this._log.debug("getSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getSecretVersion response %j", response);
+          this._log.debug("getSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getSecretVersion response %j", response);
+          this._log.debug("getSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108546,13 +110655,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("accessSecretVersion request %j", request);
+        this._log.debug("accessSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("accessSecretVersion response %j", response);
+          this._log.debug("accessSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.accessSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("accessSecretVersion response %j", response);
+          this._log.debug("accessSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108580,13 +110689,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("disableSecretVersion request %j", request);
+        this._log.debug("disableSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("disableSecretVersion response %j", response);
+          this._log.debug("disableSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.disableSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("disableSecretVersion response %j", response);
+          this._log.debug("disableSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108614,13 +110723,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("enableSecretVersion request %j", request);
+        this._log.debug("enableSecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("enableSecretVersion response %j", response);
+          this._log.debug("enableSecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.enableSecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("enableSecretVersion response %j", response);
+          this._log.debug("enableSecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108648,13 +110757,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("destroySecretVersion request %j", request);
+        this._log.debug("destroySecretVersion request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("destroySecretVersion response %j", response);
+          this._log.debug("destroySecretVersion response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.destroySecretVersion(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("destroySecretVersion response %j", response);
+          this._log.debug("destroySecretVersion response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108682,13 +110791,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("setIamPolicy request %j", request);
+        this._log.debug("setIamPolicy request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.setIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("setIamPolicy response %j", response);
+          this._log.debug("setIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108716,13 +110825,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("getIamPolicy request %j", request);
+        this._log.debug("getIamPolicy request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.getIamPolicy(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("getIamPolicy response %j", response);
+          this._log.debug("getIamPolicy response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108750,13 +110859,13 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("testIamPermissions request %j", request);
+        this._log.debug("testIamPermissions request %j", request);
         const wrappedCallback = callback ? (error3, response, options2, rawResponse) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           callback(error3, response, options2, rawResponse);
         } : void 0;
         return this.innerApiCalls.testIamPermissions(request, options, wrappedCallback)?.then(([response, options2, rawResponse]) => {
-          this._log.info("testIamPermissions response %j", response);
+          this._log.debug("testIamPermissions response %j", response);
           return [response, options2, rawResponse];
         }).catch((error3) => {
           if (error3 && "statusDetails" in error3 && error3.statusDetails instanceof Array) {
@@ -108785,12 +110894,12 @@ var require_secret_manager_service_client2 = __commonJS({
           throw err2;
         });
         const wrappedCallback = callback ? (error3, values, nextPageRequest, rawResponse) => {
-          this._log.info("listSecrets values %j", values);
+          this._log.debug("listSecrets values %j", values);
           callback(error3, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listSecrets request %j", request);
+        this._log.debug("listSecrets request %j", request);
         return this.innerApiCalls.listSecrets(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listSecrets values %j", response);
+          this._log.debug("listSecrets values %j", response);
           return [response, input, output];
         });
       }
@@ -108839,7 +110948,7 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecrets stream %j", request);
+        this._log.debug("listSecrets stream %j", request);
         return this.descriptors.page.listSecrets.createStream(this.innerApiCalls.listSecrets, request, callSettings);
       }
       /**
@@ -108890,7 +110999,7 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecrets iterate %j", request);
+        this._log.debug("listSecrets iterate %j", request);
         return this.descriptors.page.listSecrets.asyncIterate(this.innerApiCalls["listSecrets"], request, callSettings);
       }
       listSecretVersions(request, optionsOrCallback, callback) {
@@ -108912,12 +111021,12 @@ var require_secret_manager_service_client2 = __commonJS({
           throw err2;
         });
         const wrappedCallback = callback ? (error3, values, nextPageRequest, rawResponse) => {
-          this._log.info("listSecretVersions values %j", values);
+          this._log.debug("listSecretVersions values %j", values);
           callback(error3, values, nextPageRequest, rawResponse);
         } : void 0;
-        this._log.info("listSecretVersions request %j", request);
+        this._log.debug("listSecretVersions request %j", request);
         return this.innerApiCalls.listSecretVersions(request, options, wrappedCallback)?.then(([response, input, output]) => {
-          this._log.info("listSecretVersions values %j", response);
+          this._log.debug("listSecretVersions values %j", response);
           return [response, input, output];
         });
       }
@@ -108967,7 +111076,7 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecretVersions stream %j", request);
+        this._log.debug("listSecretVersions stream %j", request);
         return this.descriptors.page.listSecretVersions.createStream(this.innerApiCalls.listSecretVersions, request, callSettings);
       }
       /**
@@ -109019,7 +111128,7 @@ var require_secret_manager_service_client2 = __commonJS({
         this.initialize().catch((err2) => {
           throw err2;
         });
-        this._log.info("listSecretVersions iterate %j", request);
+        this._log.debug("listSecretVersions iterate %j", request);
         return this.descriptors.page.listSecretVersions.asyncIterate(this.innerApiCalls["listSecretVersions"], request, callSettings);
       }
       /**
@@ -109493,6 +111602,1323 @@ var require_protos2 = __commonJS({
             var secretmanager = {};
             secretmanager.v1 = (function() {
               var v1 = {};
+              v1.SecretOperationsService = (function() {
+                function SecretOperationsService(rpcImpl, requestDelimited, responseDelimited) {
+                  $protobuf.rpc.Service.call(this, rpcImpl, requestDelimited, responseDelimited);
+                }
+                (SecretOperationsService.prototype = Object.create($protobuf.rpc.Service.prototype)).constructor = SecretOperationsService;
+                SecretOperationsService.create = function create(rpcImpl, requestDelimited, responseDelimited) {
+                  return new this(rpcImpl, requestDelimited, responseDelimited);
+                };
+                Object.defineProperty(SecretOperationsService.prototype.listBackups = function listBackups(request, callback) {
+                  return this.rpcCall(listBackups, $root.google.cloud.secretmanager.v1.ListBackupsRequest, $root.google.cloud.secretmanager.v1.ListBackupsResponse, request, callback);
+                }, "name", { value: "ListBackups" });
+                Object.defineProperty(SecretOperationsService.prototype.getBackup = function getBackup(request, callback) {
+                  return this.rpcCall(getBackup, $root.google.cloud.secretmanager.v1.GetBackupRequest, $root.google.cloud.secretmanager.v1.Backup, request, callback);
+                }, "name", { value: "GetBackup" });
+                Object.defineProperty(SecretOperationsService.prototype.createBackup = function createBackup(request, callback) {
+                  return this.rpcCall(createBackup, $root.google.cloud.secretmanager.v1.CreateBackupRequest, $root.google.longrunning.Operation, request, callback);
+                }, "name", { value: "CreateBackup" });
+                Object.defineProperty(SecretOperationsService.prototype.updateBackup = function updateBackup(request, callback) {
+                  return this.rpcCall(updateBackup, $root.google.cloud.secretmanager.v1.UpdateBackupRequest, $root.google.longrunning.Operation, request, callback);
+                }, "name", { value: "UpdateBackup" });
+                Object.defineProperty(SecretOperationsService.prototype.deleteBackup = function deleteBackup(request, callback) {
+                  return this.rpcCall(deleteBackup, $root.google.cloud.secretmanager.v1.DeleteBackupRequest, $root.google.longrunning.Operation, request, callback);
+                }, "name", { value: "DeleteBackup" });
+                Object.defineProperty(SecretOperationsService.prototype.restoreBackup = function restoreBackup(request, callback) {
+                  return this.rpcCall(restoreBackup, $root.google.cloud.secretmanager.v1.RestoreBackupRequest, $root.google.longrunning.Operation, request, callback);
+                }, "name", { value: "RestoreBackup" });
+                return SecretOperationsService;
+              })();
+              v1.ListBackupsRequest = (function() {
+                function ListBackupsRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                ListBackupsRequest.prototype.parent = "";
+                ListBackupsRequest.prototype.pageSize = 0;
+                ListBackupsRequest.prototype.pageToken = "";
+                ListBackupsRequest.prototype.filter = "";
+                ListBackupsRequest.prototype.orderBy = "";
+                ListBackupsRequest.create = function create(properties) {
+                  return new ListBackupsRequest(properties);
+                };
+                ListBackupsRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.parent != null && Object.hasOwnProperty.call(message, "parent")) writer.uint32(10).string(message.parent);
+                  if (message.pageSize != null && Object.hasOwnProperty.call(message, "pageSize")) writer.uint32(16).int32(message.pageSize);
+                  if (message.pageToken != null && Object.hasOwnProperty.call(message, "pageToken")) writer.uint32(26).string(message.pageToken);
+                  if (message.filter != null && Object.hasOwnProperty.call(message, "filter")) writer.uint32(34).string(message.filter);
+                  if (message.orderBy != null && Object.hasOwnProperty.call(message, "orderBy")) writer.uint32(42).string(message.orderBy);
+                  return writer;
+                };
+                ListBackupsRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                ListBackupsRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.ListBackupsRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.parent = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.pageSize = reader.int32();
+                        break;
+                      }
+                      case 3: {
+                        message.pageToken = reader.string();
+                        break;
+                      }
+                      case 4: {
+                        message.filter = reader.string();
+                        break;
+                      }
+                      case 5: {
+                        message.orderBy = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                ListBackupsRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                ListBackupsRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.parent != null && message.hasOwnProperty("parent")) {
+                    if (!$util.isString(message.parent)) return "parent: string expected";
+                  }
+                  if (message.pageSize != null && message.hasOwnProperty("pageSize")) {
+                    if (!$util.isInteger(message.pageSize)) return "pageSize: integer expected";
+                  }
+                  if (message.pageToken != null && message.hasOwnProperty("pageToken")) {
+                    if (!$util.isString(message.pageToken)) return "pageToken: string expected";
+                  }
+                  if (message.filter != null && message.hasOwnProperty("filter")) {
+                    if (!$util.isString(message.filter)) return "filter: string expected";
+                  }
+                  if (message.orderBy != null && message.hasOwnProperty("orderBy")) {
+                    if (!$util.isString(message.orderBy)) return "orderBy: string expected";
+                  }
+                  return null;
+                };
+                ListBackupsRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.ListBackupsRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.ListBackupsRequest();
+                  if (object.parent != null) message.parent = String(object.parent);
+                  if (object.pageSize != null) message.pageSize = object.pageSize | 0;
+                  if (object.pageToken != null) message.pageToken = String(object.pageToken);
+                  if (object.filter != null) message.filter = String(object.filter);
+                  if (object.orderBy != null) message.orderBy = String(object.orderBy);
+                  return message;
+                };
+                ListBackupsRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.parent = "";
+                    object.pageSize = 0;
+                    object.pageToken = "";
+                    object.filter = "";
+                    object.orderBy = "";
+                  }
+                  if (message.parent != null && message.hasOwnProperty("parent")) object.parent = message.parent;
+                  if (message.pageSize != null && message.hasOwnProperty("pageSize")) object.pageSize = message.pageSize;
+                  if (message.pageToken != null && message.hasOwnProperty("pageToken")) object.pageToken = message.pageToken;
+                  if (message.filter != null && message.hasOwnProperty("filter")) object.filter = message.filter;
+                  if (message.orderBy != null && message.hasOwnProperty("orderBy")) object.orderBy = message.orderBy;
+                  return object;
+                };
+                ListBackupsRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                ListBackupsRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.ListBackupsRequest";
+                };
+                return ListBackupsRequest;
+              })();
+              v1.ListBackupsResponse = (function() {
+                function ListBackupsResponse(properties) {
+                  this.backups = [];
+                  this.unreachable = [];
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                ListBackupsResponse.prototype.backups = $util.emptyArray;
+                ListBackupsResponse.prototype.nextPageToken = "";
+                ListBackupsResponse.prototype.unreachable = $util.emptyArray;
+                ListBackupsResponse.create = function create(properties) {
+                  return new ListBackupsResponse(properties);
+                };
+                ListBackupsResponse.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.backups != null && message.backups.length) for (var i6 = 0; i6 < message.backups.length; ++i6) $root.google.cloud.secretmanager.v1.Backup.encode(message.backups[i6], writer.uint32(10).fork()).ldelim();
+                  if (message.nextPageToken != null && Object.hasOwnProperty.call(message, "nextPageToken")) writer.uint32(18).string(message.nextPageToken);
+                  if (message.unreachable != null && message.unreachable.length) for (var i6 = 0; i6 < message.unreachable.length; ++i6) writer.uint32(26).string(message.unreachable[i6]);
+                  return writer;
+                };
+                ListBackupsResponse.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                ListBackupsResponse.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.ListBackupsResponse();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        if (!(message.backups && message.backups.length)) message.backups = [];
+                        message.backups.push($root.google.cloud.secretmanager.v1.Backup.decode(reader, reader.uint32(), void 0, long + 1));
+                        break;
+                      }
+                      case 2: {
+                        message.nextPageToken = reader.string();
+                        break;
+                      }
+                      case 3: {
+                        if (!(message.unreachable && message.unreachable.length)) message.unreachable = [];
+                        message.unreachable.push(reader.string());
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                ListBackupsResponse.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                ListBackupsResponse.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.backups != null && message.hasOwnProperty("backups")) {
+                    if (!Array.isArray(message.backups)) return "backups: array expected";
+                    for (var i6 = 0; i6 < message.backups.length; ++i6) {
+                      var error3 = $root.google.cloud.secretmanager.v1.Backup.verify(message.backups[i6], long + 1);
+                      if (error3) return "backups." + error3;
+                    }
+                  }
+                  if (message.nextPageToken != null && message.hasOwnProperty("nextPageToken")) {
+                    if (!$util.isString(message.nextPageToken)) return "nextPageToken: string expected";
+                  }
+                  if (message.unreachable != null && message.hasOwnProperty("unreachable")) {
+                    if (!Array.isArray(message.unreachable)) return "unreachable: array expected";
+                    for (var i6 = 0; i6 < message.unreachable.length; ++i6) if (!$util.isString(message.unreachable[i6])) return "unreachable: string[] expected";
+                  }
+                  return null;
+                };
+                ListBackupsResponse.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.ListBackupsResponse) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.ListBackupsResponse();
+                  if (object.backups) {
+                    if (!Array.isArray(object.backups)) throw TypeError(".google.cloud.secretmanager.v1.ListBackupsResponse.backups: array expected");
+                    message.backups = [];
+                    for (var i6 = 0; i6 < object.backups.length; ++i6) {
+                      if (typeof object.backups[i6] !== "object") throw TypeError(".google.cloud.secretmanager.v1.ListBackupsResponse.backups: object expected");
+                      message.backups[i6] = $root.google.cloud.secretmanager.v1.Backup.fromObject(object.backups[i6], long + 1);
+                    }
+                  }
+                  if (object.nextPageToken != null) message.nextPageToken = String(object.nextPageToken);
+                  if (object.unreachable) {
+                    if (!Array.isArray(object.unreachable)) throw TypeError(".google.cloud.secretmanager.v1.ListBackupsResponse.unreachable: array expected");
+                    message.unreachable = [];
+                    for (var i6 = 0; i6 < object.unreachable.length; ++i6) message.unreachable[i6] = String(object.unreachable[i6]);
+                  }
+                  return message;
+                };
+                ListBackupsResponse.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.arrays || options.defaults) {
+                    object.backups = [];
+                    object.unreachable = [];
+                  }
+                  if (options.defaults) object.nextPageToken = "";
+                  if (message.backups && message.backups.length) {
+                    object.backups = [];
+                    for (var j5 = 0; j5 < message.backups.length; ++j5) object.backups[j5] = $root.google.cloud.secretmanager.v1.Backup.toObject(message.backups[j5], options);
+                  }
+                  if (message.nextPageToken != null && message.hasOwnProperty("nextPageToken")) object.nextPageToken = message.nextPageToken;
+                  if (message.unreachable && message.unreachable.length) {
+                    object.unreachable = [];
+                    for (var j5 = 0; j5 < message.unreachable.length; ++j5) object.unreachable[j5] = message.unreachable[j5];
+                  }
+                  return object;
+                };
+                ListBackupsResponse.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                ListBackupsResponse.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.ListBackupsResponse";
+                };
+                return ListBackupsResponse;
+              })();
+              v1.GetBackupRequest = (function() {
+                function GetBackupRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                GetBackupRequest.prototype.name = "";
+                GetBackupRequest.create = function create(properties) {
+                  return new GetBackupRequest(properties);
+                };
+                GetBackupRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+                  return writer;
+                };
+                GetBackupRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                GetBackupRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.GetBackupRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.name = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                GetBackupRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                GetBackupRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.name != null && message.hasOwnProperty("name")) {
+                    if (!$util.isString(message.name)) return "name: string expected";
+                  }
+                  return null;
+                };
+                GetBackupRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.GetBackupRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.GetBackupRequest();
+                  if (object.name != null) message.name = String(object.name);
+                  return message;
+                };
+                GetBackupRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) object.name = "";
+                  if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+                  return object;
+                };
+                GetBackupRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                GetBackupRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.GetBackupRequest";
+                };
+                return GetBackupRequest;
+              })();
+              v1.CreateBackupRequest = (function() {
+                function CreateBackupRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                CreateBackupRequest.prototype.parent = "";
+                CreateBackupRequest.prototype.backupId = "";
+                CreateBackupRequest.prototype.backup = null;
+                CreateBackupRequest.create = function create(properties) {
+                  return new CreateBackupRequest(properties);
+                };
+                CreateBackupRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.parent != null && Object.hasOwnProperty.call(message, "parent")) writer.uint32(10).string(message.parent);
+                  if (message.backupId != null && Object.hasOwnProperty.call(message, "backupId")) writer.uint32(18).string(message.backupId);
+                  if (message.backup != null && Object.hasOwnProperty.call(message, "backup")) $root.google.cloud.secretmanager.v1.Backup.encode(message.backup, writer.uint32(26).fork()).ldelim();
+                  return writer;
+                };
+                CreateBackupRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                CreateBackupRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.CreateBackupRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.parent = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.backupId = reader.string();
+                        break;
+                      }
+                      case 3: {
+                        message.backup = $root.google.cloud.secretmanager.v1.Backup.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                CreateBackupRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                CreateBackupRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.parent != null && message.hasOwnProperty("parent")) {
+                    if (!$util.isString(message.parent)) return "parent: string expected";
+                  }
+                  if (message.backupId != null && message.hasOwnProperty("backupId")) {
+                    if (!$util.isString(message.backupId)) return "backupId: string expected";
+                  }
+                  if (message.backup != null && message.hasOwnProperty("backup")) {
+                    var error3 = $root.google.cloud.secretmanager.v1.Backup.verify(message.backup, long + 1);
+                    if (error3) return "backup." + error3;
+                  }
+                  return null;
+                };
+                CreateBackupRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.CreateBackupRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.CreateBackupRequest();
+                  if (object.parent != null) message.parent = String(object.parent);
+                  if (object.backupId != null) message.backupId = String(object.backupId);
+                  if (object.backup != null) {
+                    if (typeof object.backup !== "object") throw TypeError(".google.cloud.secretmanager.v1.CreateBackupRequest.backup: object expected");
+                    message.backup = $root.google.cloud.secretmanager.v1.Backup.fromObject(object.backup, long + 1);
+                  }
+                  return message;
+                };
+                CreateBackupRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.parent = "";
+                    object.backupId = "";
+                    object.backup = null;
+                  }
+                  if (message.parent != null && message.hasOwnProperty("parent")) object.parent = message.parent;
+                  if (message.backupId != null && message.hasOwnProperty("backupId")) object.backupId = message.backupId;
+                  if (message.backup != null && message.hasOwnProperty("backup")) object.backup = $root.google.cloud.secretmanager.v1.Backup.toObject(message.backup, options);
+                  return object;
+                };
+                CreateBackupRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                CreateBackupRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.CreateBackupRequest";
+                };
+                return CreateBackupRequest;
+              })();
+              v1.UpdateBackupRequest = (function() {
+                function UpdateBackupRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                UpdateBackupRequest.prototype.updateMask = null;
+                UpdateBackupRequest.prototype.backup = null;
+                UpdateBackupRequest.create = function create(properties) {
+                  return new UpdateBackupRequest(properties);
+                };
+                UpdateBackupRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.updateMask != null && Object.hasOwnProperty.call(message, "updateMask")) $root.google.protobuf.FieldMask.encode(message.updateMask, writer.uint32(10).fork()).ldelim();
+                  if (message.backup != null && Object.hasOwnProperty.call(message, "backup")) $root.google.cloud.secretmanager.v1.Backup.encode(message.backup, writer.uint32(18).fork()).ldelim();
+                  return writer;
+                };
+                UpdateBackupRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                UpdateBackupRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.UpdateBackupRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.updateMask = $root.google.protobuf.FieldMask.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 2: {
+                        message.backup = $root.google.cloud.secretmanager.v1.Backup.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                UpdateBackupRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                UpdateBackupRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.updateMask != null && message.hasOwnProperty("updateMask")) {
+                    var error3 = $root.google.protobuf.FieldMask.verify(message.updateMask, long + 1);
+                    if (error3) return "updateMask." + error3;
+                  }
+                  if (message.backup != null && message.hasOwnProperty("backup")) {
+                    var error3 = $root.google.cloud.secretmanager.v1.Backup.verify(message.backup, long + 1);
+                    if (error3) return "backup." + error3;
+                  }
+                  return null;
+                };
+                UpdateBackupRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.UpdateBackupRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.UpdateBackupRequest();
+                  if (object.updateMask != null) {
+                    if (typeof object.updateMask !== "object") throw TypeError(".google.cloud.secretmanager.v1.UpdateBackupRequest.updateMask: object expected");
+                    message.updateMask = $root.google.protobuf.FieldMask.fromObject(object.updateMask, long + 1);
+                  }
+                  if (object.backup != null) {
+                    if (typeof object.backup !== "object") throw TypeError(".google.cloud.secretmanager.v1.UpdateBackupRequest.backup: object expected");
+                    message.backup = $root.google.cloud.secretmanager.v1.Backup.fromObject(object.backup, long + 1);
+                  }
+                  return message;
+                };
+                UpdateBackupRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.updateMask = null;
+                    object.backup = null;
+                  }
+                  if (message.updateMask != null && message.hasOwnProperty("updateMask")) object.updateMask = $root.google.protobuf.FieldMask.toObject(message.updateMask, options);
+                  if (message.backup != null && message.hasOwnProperty("backup")) object.backup = $root.google.cloud.secretmanager.v1.Backup.toObject(message.backup, options);
+                  return object;
+                };
+                UpdateBackupRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                UpdateBackupRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.UpdateBackupRequest";
+                };
+                return UpdateBackupRequest;
+              })();
+              v1.DeleteBackupRequest = (function() {
+                function DeleteBackupRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                DeleteBackupRequest.prototype.name = "";
+                DeleteBackupRequest.prototype.etag = "";
+                DeleteBackupRequest.create = function create(properties) {
+                  return new DeleteBackupRequest(properties);
+                };
+                DeleteBackupRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+                  if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(18).string(message.etag);
+                  return writer;
+                };
+                DeleteBackupRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                DeleteBackupRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.DeleteBackupRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.name = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.etag = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                DeleteBackupRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                DeleteBackupRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.name != null && message.hasOwnProperty("name")) {
+                    if (!$util.isString(message.name)) return "name: string expected";
+                  }
+                  if (message.etag != null && message.hasOwnProperty("etag")) {
+                    if (!$util.isString(message.etag)) return "etag: string expected";
+                  }
+                  return null;
+                };
+                DeleteBackupRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.DeleteBackupRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.DeleteBackupRequest();
+                  if (object.name != null) message.name = String(object.name);
+                  if (object.etag != null) message.etag = String(object.etag);
+                  return message;
+                };
+                DeleteBackupRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.name = "";
+                    object.etag = "";
+                  }
+                  if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+                  if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
+                  return object;
+                };
+                DeleteBackupRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                DeleteBackupRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.DeleteBackupRequest";
+                };
+                return DeleteBackupRequest;
+              })();
+              v1.RestoreBackupRequest = (function() {
+                function RestoreBackupRequest(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                RestoreBackupRequest.prototype.name = "";
+                RestoreBackupRequest.prototype.destinationSecretParent = "";
+                RestoreBackupRequest.prototype.destinationSecretId = "";
+                RestoreBackupRequest.prototype.kmsKeyName = "";
+                RestoreBackupRequest.create = function create(properties) {
+                  return new RestoreBackupRequest(properties);
+                };
+                RestoreBackupRequest.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+                  if (message.destinationSecretParent != null && Object.hasOwnProperty.call(message, "destinationSecretParent")) writer.uint32(18).string(message.destinationSecretParent);
+                  if (message.destinationSecretId != null && Object.hasOwnProperty.call(message, "destinationSecretId")) writer.uint32(26).string(message.destinationSecretId);
+                  if (message.kmsKeyName != null && Object.hasOwnProperty.call(message, "kmsKeyName")) writer.uint32(34).string(message.kmsKeyName);
+                  return writer;
+                };
+                RestoreBackupRequest.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                RestoreBackupRequest.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.RestoreBackupRequest();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.name = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.destinationSecretParent = reader.string();
+                        break;
+                      }
+                      case 3: {
+                        message.destinationSecretId = reader.string();
+                        break;
+                      }
+                      case 4: {
+                        message.kmsKeyName = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                RestoreBackupRequest.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                RestoreBackupRequest.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.name != null && message.hasOwnProperty("name")) {
+                    if (!$util.isString(message.name)) return "name: string expected";
+                  }
+                  if (message.destinationSecretParent != null && message.hasOwnProperty("destinationSecretParent")) {
+                    if (!$util.isString(message.destinationSecretParent)) return "destinationSecretParent: string expected";
+                  }
+                  if (message.destinationSecretId != null && message.hasOwnProperty("destinationSecretId")) {
+                    if (!$util.isString(message.destinationSecretId)) return "destinationSecretId: string expected";
+                  }
+                  if (message.kmsKeyName != null && message.hasOwnProperty("kmsKeyName")) {
+                    if (!$util.isString(message.kmsKeyName)) return "kmsKeyName: string expected";
+                  }
+                  return null;
+                };
+                RestoreBackupRequest.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.RestoreBackupRequest) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.RestoreBackupRequest();
+                  if (object.name != null) message.name = String(object.name);
+                  if (object.destinationSecretParent != null) message.destinationSecretParent = String(object.destinationSecretParent);
+                  if (object.destinationSecretId != null) message.destinationSecretId = String(object.destinationSecretId);
+                  if (object.kmsKeyName != null) message.kmsKeyName = String(object.kmsKeyName);
+                  return message;
+                };
+                RestoreBackupRequest.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.name = "";
+                    object.destinationSecretParent = "";
+                    object.destinationSecretId = "";
+                    object.kmsKeyName = "";
+                  }
+                  if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+                  if (message.destinationSecretParent != null && message.hasOwnProperty("destinationSecretParent")) object.destinationSecretParent = message.destinationSecretParent;
+                  if (message.destinationSecretId != null && message.hasOwnProperty("destinationSecretId")) object.destinationSecretId = message.destinationSecretId;
+                  if (message.kmsKeyName != null && message.hasOwnProperty("kmsKeyName")) object.kmsKeyName = message.kmsKeyName;
+                  return object;
+                };
+                RestoreBackupRequest.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                RestoreBackupRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.RestoreBackupRequest";
+                };
+                return RestoreBackupRequest;
+              })();
+              v1.OperationMetadata = (function() {
+                function OperationMetadata(properties) {
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                OperationMetadata.prototype.createTime = null;
+                OperationMetadata.prototype.endTime = null;
+                OperationMetadata.prototype.target = "";
+                OperationMetadata.prototype.verb = "";
+                OperationMetadata.prototype.statusMessage = "";
+                OperationMetadata.prototype.requestedCancellation = false;
+                OperationMetadata.prototype.apiVersion = "";
+                OperationMetadata.prototype.progress = null;
+                OperationMetadata.create = function create(properties) {
+                  return new OperationMetadata(properties);
+                };
+                OperationMetadata.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.createTime != null && Object.hasOwnProperty.call(message, "createTime")) $root.google.protobuf.Timestamp.encode(message.createTime, writer.uint32(10).fork()).ldelim();
+                  if (message.endTime != null && Object.hasOwnProperty.call(message, "endTime")) $root.google.protobuf.Timestamp.encode(message.endTime, writer.uint32(18).fork()).ldelim();
+                  if (message.target != null && Object.hasOwnProperty.call(message, "target")) writer.uint32(26).string(message.target);
+                  if (message.verb != null && Object.hasOwnProperty.call(message, "verb")) writer.uint32(34).string(message.verb);
+                  if (message.statusMessage != null && Object.hasOwnProperty.call(message, "statusMessage")) writer.uint32(42).string(message.statusMessage);
+                  if (message.requestedCancellation != null && Object.hasOwnProperty.call(message, "requestedCancellation")) writer.uint32(48).bool(message.requestedCancellation);
+                  if (message.apiVersion != null && Object.hasOwnProperty.call(message, "apiVersion")) writer.uint32(58).string(message.apiVersion);
+                  if (message.progress != null && Object.hasOwnProperty.call(message, "progress")) $root.google.cloud.secretmanager.v1.OperationMetadata.Progress.encode(message.progress, writer.uint32(66).fork()).ldelim();
+                  return writer;
+                };
+                OperationMetadata.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                OperationMetadata.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.OperationMetadata();
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.createTime = $root.google.protobuf.Timestamp.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 2: {
+                        message.endTime = $root.google.protobuf.Timestamp.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 3: {
+                        message.target = reader.string();
+                        break;
+                      }
+                      case 4: {
+                        message.verb = reader.string();
+                        break;
+                      }
+                      case 5: {
+                        message.statusMessage = reader.string();
+                        break;
+                      }
+                      case 6: {
+                        message.requestedCancellation = reader.bool();
+                        break;
+                      }
+                      case 7: {
+                        message.apiVersion = reader.string();
+                        break;
+                      }
+                      case 8: {
+                        message.progress = $root.google.cloud.secretmanager.v1.OperationMetadata.Progress.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                OperationMetadata.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                OperationMetadata.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.createTime != null && message.hasOwnProperty("createTime")) {
+                    var error3 = $root.google.protobuf.Timestamp.verify(message.createTime, long + 1);
+                    if (error3) return "createTime." + error3;
+                  }
+                  if (message.endTime != null && message.hasOwnProperty("endTime")) {
+                    var error3 = $root.google.protobuf.Timestamp.verify(message.endTime, long + 1);
+                    if (error3) return "endTime." + error3;
+                  }
+                  if (message.target != null && message.hasOwnProperty("target")) {
+                    if (!$util.isString(message.target)) return "target: string expected";
+                  }
+                  if (message.verb != null && message.hasOwnProperty("verb")) {
+                    if (!$util.isString(message.verb)) return "verb: string expected";
+                  }
+                  if (message.statusMessage != null && message.hasOwnProperty("statusMessage")) {
+                    if (!$util.isString(message.statusMessage)) return "statusMessage: string expected";
+                  }
+                  if (message.requestedCancellation != null && message.hasOwnProperty("requestedCancellation")) {
+                    if (typeof message.requestedCancellation !== "boolean") return "requestedCancellation: boolean expected";
+                  }
+                  if (message.apiVersion != null && message.hasOwnProperty("apiVersion")) {
+                    if (!$util.isString(message.apiVersion)) return "apiVersion: string expected";
+                  }
+                  if (message.progress != null && message.hasOwnProperty("progress")) {
+                    var error3 = $root.google.cloud.secretmanager.v1.OperationMetadata.Progress.verify(message.progress, long + 1);
+                    if (error3) return "progress." + error3;
+                  }
+                  return null;
+                };
+                OperationMetadata.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.OperationMetadata) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.OperationMetadata();
+                  if (object.createTime != null) {
+                    if (typeof object.createTime !== "object") throw TypeError(".google.cloud.secretmanager.v1.OperationMetadata.createTime: object expected");
+                    message.createTime = $root.google.protobuf.Timestamp.fromObject(object.createTime, long + 1);
+                  }
+                  if (object.endTime != null) {
+                    if (typeof object.endTime !== "object") throw TypeError(".google.cloud.secretmanager.v1.OperationMetadata.endTime: object expected");
+                    message.endTime = $root.google.protobuf.Timestamp.fromObject(object.endTime, long + 1);
+                  }
+                  if (object.target != null) message.target = String(object.target);
+                  if (object.verb != null) message.verb = String(object.verb);
+                  if (object.statusMessage != null) message.statusMessage = String(object.statusMessage);
+                  if (object.requestedCancellation != null) message.requestedCancellation = Boolean(object.requestedCancellation);
+                  if (object.apiVersion != null) message.apiVersion = String(object.apiVersion);
+                  if (object.progress != null) {
+                    if (typeof object.progress !== "object") throw TypeError(".google.cloud.secretmanager.v1.OperationMetadata.progress: object expected");
+                    message.progress = $root.google.cloud.secretmanager.v1.OperationMetadata.Progress.fromObject(object.progress, long + 1);
+                  }
+                  return message;
+                };
+                OperationMetadata.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.defaults) {
+                    object.createTime = null;
+                    object.endTime = null;
+                    object.target = "";
+                    object.verb = "";
+                    object.statusMessage = "";
+                    object.requestedCancellation = false;
+                    object.apiVersion = "";
+                    object.progress = null;
+                  }
+                  if (message.createTime != null && message.hasOwnProperty("createTime")) object.createTime = $root.google.protobuf.Timestamp.toObject(message.createTime, options);
+                  if (message.endTime != null && message.hasOwnProperty("endTime")) object.endTime = $root.google.protobuf.Timestamp.toObject(message.endTime, options);
+                  if (message.target != null && message.hasOwnProperty("target")) object.target = message.target;
+                  if (message.verb != null && message.hasOwnProperty("verb")) object.verb = message.verb;
+                  if (message.statusMessage != null && message.hasOwnProperty("statusMessage")) object.statusMessage = message.statusMessage;
+                  if (message.requestedCancellation != null && message.hasOwnProperty("requestedCancellation")) object.requestedCancellation = message.requestedCancellation;
+                  if (message.apiVersion != null && message.hasOwnProperty("apiVersion")) object.apiVersion = message.apiVersion;
+                  if (message.progress != null && message.hasOwnProperty("progress")) object.progress = $root.google.cloud.secretmanager.v1.OperationMetadata.Progress.toObject(message.progress, options);
+                  return object;
+                };
+                OperationMetadata.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                OperationMetadata.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.OperationMetadata";
+                };
+                OperationMetadata.Progress = (function() {
+                  function Progress(properties) {
+                    if (properties) {
+                      for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                    }
+                  }
+                  Progress.prototype.totalVersionCount = 0;
+                  Progress.prototype.completedVersionCount = 0;
+                  Progress.prototype.failedVersionCount = 0;
+                  Progress.create = function create(properties) {
+                    return new Progress(properties);
+                  };
+                  Progress.encode = function encode(message, writer) {
+                    if (!writer) writer = $Writer.create();
+                    if (message.totalVersionCount != null && Object.hasOwnProperty.call(message, "totalVersionCount")) writer.uint32(8).int32(message.totalVersionCount);
+                    if (message.completedVersionCount != null && Object.hasOwnProperty.call(message, "completedVersionCount")) writer.uint32(16).int32(message.completedVersionCount);
+                    if (message.failedVersionCount != null && Object.hasOwnProperty.call(message, "failedVersionCount")) writer.uint32(24).int32(message.failedVersionCount);
+                    return writer;
+                  };
+                  Progress.encodeDelimited = function encodeDelimited(message, writer) {
+                    return this.encode(message, writer).ldelim();
+                  };
+                  Progress.decode = function decode(reader, length, error3, long) {
+                    if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                    if (long === void 0) long = 0;
+                    if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.OperationMetadata.Progress();
+                    while (reader.pos < end2) {
+                      var tag = reader.uint32();
+                      if (tag === error3) break;
+                      switch (tag >>> 3) {
+                        case 1: {
+                          message.totalVersionCount = reader.int32();
+                          break;
+                        }
+                        case 2: {
+                          message.completedVersionCount = reader.int32();
+                          break;
+                        }
+                        case 3: {
+                          message.failedVersionCount = reader.int32();
+                          break;
+                        }
+                        default:
+                          reader.skipType(tag & 7, long);
+                          break;
+                      }
+                    }
+                    return message;
+                  };
+                  Progress.decodeDelimited = function decodeDelimited(reader) {
+                    if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                    return this.decode(reader, reader.uint32());
+                  };
+                  Progress.verify = function verify(message, long) {
+                    if (typeof message !== "object" || message === null) return "object expected";
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                    if (message.totalVersionCount != null && message.hasOwnProperty("totalVersionCount")) {
+                      if (!$util.isInteger(message.totalVersionCount)) return "totalVersionCount: integer expected";
+                    }
+                    if (message.completedVersionCount != null && message.hasOwnProperty("completedVersionCount")) {
+                      if (!$util.isInteger(message.completedVersionCount)) return "completedVersionCount: integer expected";
+                    }
+                    if (message.failedVersionCount != null && message.hasOwnProperty("failedVersionCount")) {
+                      if (!$util.isInteger(message.failedVersionCount)) return "failedVersionCount: integer expected";
+                    }
+                    return null;
+                  };
+                  Progress.fromObject = function fromObject(object, long) {
+                    if (object instanceof $root.google.cloud.secretmanager.v1.OperationMetadata.Progress) return object;
+                    if (long === void 0) long = 0;
+                    if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                    var message = new $root.google.cloud.secretmanager.v1.OperationMetadata.Progress();
+                    if (object.totalVersionCount != null) message.totalVersionCount = object.totalVersionCount | 0;
+                    if (object.completedVersionCount != null) message.completedVersionCount = object.completedVersionCount | 0;
+                    if (object.failedVersionCount != null) message.failedVersionCount = object.failedVersionCount | 0;
+                    return message;
+                  };
+                  Progress.toObject = function toObject(message, options) {
+                    if (!options) options = {};
+                    var object = {};
+                    if (options.defaults) {
+                      object.totalVersionCount = 0;
+                      object.completedVersionCount = 0;
+                      object.failedVersionCount = 0;
+                    }
+                    if (message.totalVersionCount != null && message.hasOwnProperty("totalVersionCount")) object.totalVersionCount = message.totalVersionCount;
+                    if (message.completedVersionCount != null && message.hasOwnProperty("completedVersionCount")) object.completedVersionCount = message.completedVersionCount;
+                    if (message.failedVersionCount != null && message.hasOwnProperty("failedVersionCount")) object.failedVersionCount = message.failedVersionCount;
+                    return object;
+                  };
+                  Progress.prototype.toJSON = function toJSON() {
+                    return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                  };
+                  Progress.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                    if (typeUrlPrefix === void 0) {
+                      typeUrlPrefix = "type.googleapis.com";
+                    }
+                    return typeUrlPrefix + "/google.cloud.secretmanager.v1.OperationMetadata.Progress";
+                  };
+                  return Progress;
+                })();
+                return OperationMetadata;
+              })();
+              v1.Backup = (function() {
+                function Backup(properties) {
+                  this.labels = {};
+                  if (properties) {
+                    for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+                  }
+                }
+                Backup.prototype.name = "";
+                Backup.prototype.sourceSecret = "";
+                Backup.prototype.createTime = null;
+                Backup.prototype.updateTime = null;
+                Backup.prototype.sourceSecretCreateTime = null;
+                Backup.prototype.versionCount = 0;
+                Backup.prototype.labels = $util.emptyObject;
+                Backup.prototype.state = 0;
+                Backup.prototype.etag = "";
+                Backup.create = function create(properties) {
+                  return new Backup(properties);
+                };
+                Backup.encode = function encode(message, writer) {
+                  if (!writer) writer = $Writer.create();
+                  if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+                  if (message.sourceSecret != null && Object.hasOwnProperty.call(message, "sourceSecret")) writer.uint32(18).string(message.sourceSecret);
+                  if (message.createTime != null && Object.hasOwnProperty.call(message, "createTime")) $root.google.protobuf.Timestamp.encode(message.createTime, writer.uint32(26).fork()).ldelim();
+                  if (message.updateTime != null && Object.hasOwnProperty.call(message, "updateTime")) $root.google.protobuf.Timestamp.encode(message.updateTime, writer.uint32(34).fork()).ldelim();
+                  if (message.sourceSecretCreateTime != null && Object.hasOwnProperty.call(message, "sourceSecretCreateTime")) $root.google.protobuf.Timestamp.encode(message.sourceSecretCreateTime, writer.uint32(42).fork()).ldelim();
+                  if (message.versionCount != null && Object.hasOwnProperty.call(message, "versionCount")) writer.uint32(48).int32(message.versionCount);
+                  if (message.labels != null && Object.hasOwnProperty.call(message, "labels")) for (var keys = Object.keys(message.labels), i6 = 0; i6 < keys.length; ++i6) writer.uint32(58).fork().uint32(10).string(keys[i6]).uint32(18).string(message.labels[keys[i6]]).ldelim();
+                  if (message.state != null && Object.hasOwnProperty.call(message, "state")) writer.uint32(64).int32(message.state);
+                  if (message.etag != null && Object.hasOwnProperty.call(message, "etag")) writer.uint32(90).string(message.etag);
+                  return writer;
+                };
+                Backup.encodeDelimited = function encodeDelimited(message, writer) {
+                  return this.encode(message, writer).ldelim();
+                };
+                Backup.decode = function decode(reader, length, error3, long) {
+                  if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+                  if (long === void 0) long = 0;
+                  if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.cloud.secretmanager.v1.Backup(), key, value;
+                  while (reader.pos < end2) {
+                    var tag = reader.uint32();
+                    if (tag === error3) break;
+                    switch (tag >>> 3) {
+                      case 1: {
+                        message.name = reader.string();
+                        break;
+                      }
+                      case 2: {
+                        message.sourceSecret = reader.string();
+                        break;
+                      }
+                      case 3: {
+                        message.createTime = $root.google.protobuf.Timestamp.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 4: {
+                        message.updateTime = $root.google.protobuf.Timestamp.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 5: {
+                        message.sourceSecretCreateTime = $root.google.protobuf.Timestamp.decode(reader, reader.uint32(), void 0, long + 1);
+                        break;
+                      }
+                      case 6: {
+                        message.versionCount = reader.int32();
+                        break;
+                      }
+                      case 7: {
+                        if (message.labels === $util.emptyObject) message.labels = {};
+                        var end22 = reader.uint32() + reader.pos;
+                        key = "";
+                        value = "";
+                        while (reader.pos < end22) {
+                          var tag2 = reader.uint32();
+                          switch (tag2 >>> 3) {
+                            case 1:
+                              key = reader.string();
+                              break;
+                            case 2:
+                              value = reader.string();
+                              break;
+                            default:
+                              reader.skipType(tag2 & 7, long);
+                              break;
+                          }
+                        }
+                        if (key === "__proto__") $util.makeProp(message.labels, key);
+                        message.labels[key] = value;
+                        break;
+                      }
+                      case 8: {
+                        message.state = reader.int32();
+                        break;
+                      }
+                      case 11: {
+                        message.etag = reader.string();
+                        break;
+                      }
+                      default:
+                        reader.skipType(tag & 7, long);
+                        break;
+                    }
+                  }
+                  return message;
+                };
+                Backup.decodeDelimited = function decodeDelimited(reader) {
+                  if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+                  return this.decode(reader, reader.uint32());
+                };
+                Backup.verify = function verify(message, long) {
+                  if (typeof message !== "object" || message === null) return "object expected";
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+                  if (message.name != null && message.hasOwnProperty("name")) {
+                    if (!$util.isString(message.name)) return "name: string expected";
+                  }
+                  if (message.sourceSecret != null && message.hasOwnProperty("sourceSecret")) {
+                    if (!$util.isString(message.sourceSecret)) return "sourceSecret: string expected";
+                  }
+                  if (message.createTime != null && message.hasOwnProperty("createTime")) {
+                    var error3 = $root.google.protobuf.Timestamp.verify(message.createTime, long + 1);
+                    if (error3) return "createTime." + error3;
+                  }
+                  if (message.updateTime != null && message.hasOwnProperty("updateTime")) {
+                    var error3 = $root.google.protobuf.Timestamp.verify(message.updateTime, long + 1);
+                    if (error3) return "updateTime." + error3;
+                  }
+                  if (message.sourceSecretCreateTime != null && message.hasOwnProperty("sourceSecretCreateTime")) {
+                    var error3 = $root.google.protobuf.Timestamp.verify(message.sourceSecretCreateTime, long + 1);
+                    if (error3) return "sourceSecretCreateTime." + error3;
+                  }
+                  if (message.versionCount != null && message.hasOwnProperty("versionCount")) {
+                    if (!$util.isInteger(message.versionCount)) return "versionCount: integer expected";
+                  }
+                  if (message.labels != null && message.hasOwnProperty("labels")) {
+                    if (!$util.isObject(message.labels)) return "labels: object expected";
+                    var key = Object.keys(message.labels);
+                    for (var i6 = 0; i6 < key.length; ++i6) if (!$util.isString(message.labels[key[i6]])) return "labels: string{k:string} expected";
+                  }
+                  if (message.state != null && message.hasOwnProperty("state")) switch (message.state) {
+                    default:
+                      return "state: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                    case 3:
+                    case 4:
+                      break;
+                  }
+                  if (message.etag != null && message.hasOwnProperty("etag")) {
+                    if (!$util.isString(message.etag)) return "etag: string expected";
+                  }
+                  return null;
+                };
+                Backup.fromObject = function fromObject(object, long) {
+                  if (object instanceof $root.google.cloud.secretmanager.v1.Backup) return object;
+                  if (long === void 0) long = 0;
+                  if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+                  var message = new $root.google.cloud.secretmanager.v1.Backup();
+                  if (object.name != null) message.name = String(object.name);
+                  if (object.sourceSecret != null) message.sourceSecret = String(object.sourceSecret);
+                  if (object.createTime != null) {
+                    if (typeof object.createTime !== "object") throw TypeError(".google.cloud.secretmanager.v1.Backup.createTime: object expected");
+                    message.createTime = $root.google.protobuf.Timestamp.fromObject(object.createTime, long + 1);
+                  }
+                  if (object.updateTime != null) {
+                    if (typeof object.updateTime !== "object") throw TypeError(".google.cloud.secretmanager.v1.Backup.updateTime: object expected");
+                    message.updateTime = $root.google.protobuf.Timestamp.fromObject(object.updateTime, long + 1);
+                  }
+                  if (object.sourceSecretCreateTime != null) {
+                    if (typeof object.sourceSecretCreateTime !== "object") throw TypeError(".google.cloud.secretmanager.v1.Backup.sourceSecretCreateTime: object expected");
+                    message.sourceSecretCreateTime = $root.google.protobuf.Timestamp.fromObject(object.sourceSecretCreateTime, long + 1);
+                  }
+                  if (object.versionCount != null) message.versionCount = object.versionCount | 0;
+                  if (object.labels) {
+                    if (typeof object.labels !== "object") throw TypeError(".google.cloud.secretmanager.v1.Backup.labels: object expected");
+                    message.labels = {};
+                    for (var keys = Object.keys(object.labels), i6 = 0; i6 < keys.length; ++i6) {
+                      if (keys[i6] === "__proto__") $util.makeProp(message.labels, keys[i6]);
+                      message.labels[keys[i6]] = String(object.labels[keys[i6]]);
+                    }
+                  }
+                  switch (object.state) {
+                    default:
+                      if (typeof object.state === "number") {
+                        message.state = object.state;
+                        break;
+                      }
+                      break;
+                    case "STATE_UNSPECIFIED":
+                    case 0:
+                      message.state = 0;
+                      break;
+                    case "CREATING":
+                    case 1:
+                      message.state = 1;
+                      break;
+                    case "ACTIVE":
+                    case 2:
+                      message.state = 2;
+                      break;
+                    case "UPDATING":
+                    case 3:
+                      message.state = 3;
+                      break;
+                    case "FAILED":
+                    case 4:
+                      message.state = 4;
+                      break;
+                  }
+                  if (object.etag != null) message.etag = String(object.etag);
+                  return message;
+                };
+                Backup.toObject = function toObject(message, options) {
+                  if (!options) options = {};
+                  var object = {};
+                  if (options.objects || options.defaults) object.labels = {};
+                  if (options.defaults) {
+                    object.name = "";
+                    object.sourceSecret = "";
+                    object.createTime = null;
+                    object.updateTime = null;
+                    object.sourceSecretCreateTime = null;
+                    object.versionCount = 0;
+                    object.state = options.enums === String ? "STATE_UNSPECIFIED" : 0;
+                    object.etag = "";
+                  }
+                  if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+                  if (message.sourceSecret != null && message.hasOwnProperty("sourceSecret")) object.sourceSecret = message.sourceSecret;
+                  if (message.createTime != null && message.hasOwnProperty("createTime")) object.createTime = $root.google.protobuf.Timestamp.toObject(message.createTime, options);
+                  if (message.updateTime != null && message.hasOwnProperty("updateTime")) object.updateTime = $root.google.protobuf.Timestamp.toObject(message.updateTime, options);
+                  if (message.sourceSecretCreateTime != null && message.hasOwnProperty("sourceSecretCreateTime")) object.sourceSecretCreateTime = $root.google.protobuf.Timestamp.toObject(message.sourceSecretCreateTime, options);
+                  if (message.versionCount != null && message.hasOwnProperty("versionCount")) object.versionCount = message.versionCount;
+                  var keys2;
+                  if (message.labels && (keys2 = Object.keys(message.labels)).length) {
+                    object.labels = {};
+                    for (var j5 = 0; j5 < keys2.length; ++j5) {
+                      if (keys2[j5] === "__proto__") $util.makeProp(object.labels, keys2[j5]);
+                      object.labels[keys2[j5]] = message.labels[keys2[j5]];
+                    }
+                  }
+                  if (message.state != null && message.hasOwnProperty("state")) object.state = options.enums === String ? $root.google.cloud.secretmanager.v1.Backup.State[message.state] === void 0 ? message.state : $root.google.cloud.secretmanager.v1.Backup.State[message.state] : message.state;
+                  if (message.etag != null && message.hasOwnProperty("etag")) object.etag = message.etag;
+                  return object;
+                };
+                Backup.prototype.toJSON = function toJSON() {
+                  return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+                };
+                Backup.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+                  if (typeUrlPrefix === void 0) {
+                    typeUrlPrefix = "type.googleapis.com";
+                  }
+                  return typeUrlPrefix + "/google.cloud.secretmanager.v1.Backup";
+                };
+                Backup.State = (function() {
+                  var valuesById = {}, values = Object.create(valuesById);
+                  values[valuesById[0] = "STATE_UNSPECIFIED"] = 0;
+                  values[valuesById[1] = "CREATING"] = 1;
+                  values[valuesById[2] = "ACTIVE"] = 2;
+                  values[valuesById[3] = "UPDATING"] = 3;
+                  values[valuesById[4] = "FAILED"] = 4;
+                  return values;
+                })();
+                return Backup;
+              })();
               v1.Secret = (function() {
                 function Secret(properties) {
                   this.labels = {};
@@ -109520,6 +112946,7 @@ var require_protos2 = __commonJS({
                 Secret.prototype.tags = $util.emptyObject;
                 Secret.prototype.secretType = 0;
                 Secret.prototype.policyMember = null;
+                Secret.prototype.state = 0;
                 var $oneOfFields;
                 Object.defineProperty(Secret.prototype, "expiration", { get: $util.oneOfGetter($oneOfFields = ["expireTime", "ttl"]), set: $util.oneOfSetter($oneOfFields) });
                 Secret.create = function create(properties) {
@@ -109543,6 +112970,7 @@ var require_protos2 = __commonJS({
                   if (message.tags != null && Object.hasOwnProperty.call(message, "tags")) for (var keys = Object.keys(message.tags), i6 = 0; i6 < keys.length; ++i6) writer.uint32(130).fork().uint32(10).string(keys[i6]).uint32(18).string(message.tags[keys[i6]]).ldelim();
                   if (message.secretType != null && Object.hasOwnProperty.call(message, "secretType")) writer.uint32(136).int32(message.secretType);
                   if (message.policyMember != null && Object.hasOwnProperty.call(message, "policyMember")) $root.google.iam.v1.ResourcePolicyMember.encode(message.policyMember, writer.uint32(146).fork()).ldelim();
+                  if (message.state != null && Object.hasOwnProperty.call(message, "state")) writer.uint32(152).int32(message.state);
                   return writer;
                 };
                 Secret.encodeDelimited = function encodeDelimited(message, writer) {
@@ -109698,6 +113126,10 @@ var require_protos2 = __commonJS({
                         message.policyMember = $root.google.iam.v1.ResourcePolicyMember.decode(reader, reader.uint32(), void 0, long + 1);
                         break;
                       }
+                      case 19: {
+                        message.state = reader.int32();
+                        break;
+                      }
                       default:
                         reader.skipType(tag & 7, long);
                         break;
@@ -109796,6 +113228,14 @@ var require_protos2 = __commonJS({
                   if (message.policyMember != null && message.hasOwnProperty("policyMember")) {
                     var error3 = $root.google.iam.v1.ResourcePolicyMember.verify(message.policyMember, long + 1);
                     if (error3) return "policyMember." + error3;
+                  }
+                  if (message.state != null && message.hasOwnProperty("state")) switch (message.state) {
+                    default:
+                      return "state: enum value expected";
+                    case 0:
+                    case 1:
+                    case 2:
+                      break;
                   }
                   return null;
                 };
@@ -109913,6 +113353,26 @@ var require_protos2 = __commonJS({
                     if (typeof object.policyMember !== "object") throw TypeError(".google.cloud.secretmanager.v1.Secret.policyMember: object expected");
                     message.policyMember = $root.google.iam.v1.ResourcePolicyMember.fromObject(object.policyMember, long + 1);
                   }
+                  switch (object.state) {
+                    default:
+                      if (typeof object.state === "number") {
+                        message.state = object.state;
+                        break;
+                      }
+                      break;
+                    case "STATE_UNSPECIFIED":
+                    case 0:
+                      message.state = 0;
+                      break;
+                    case "STATE_ACTIVE":
+                    case 1:
+                      message.state = 1;
+                      break;
+                    case "STATE_RESTORING":
+                    case 2:
+                      message.state = 2;
+                      break;
+                  }
                   return message;
                 };
                 Secret.toObject = function toObject(message, options) {
@@ -109935,6 +113395,7 @@ var require_protos2 = __commonJS({
                     object.customerManagedEncryption = null;
                     object.secretType = options.enums === String ? "SECRET_TYPE_UNSPECIFIED" : 0;
                     object.policyMember = null;
+                    object.state = options.enums === String ? "STATE_UNSPECIFIED" : 0;
                   }
                   if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
                   if (message.replication != null && message.hasOwnProperty("replication")) object.replication = $root.google.cloud.secretmanager.v1.Replication.toObject(message.replication, options);
@@ -109987,6 +113448,7 @@ var require_protos2 = __commonJS({
                   }
                   if (message.secretType != null && message.hasOwnProperty("secretType")) object.secretType = options.enums === String ? $root.google.cloud.secretmanager.v1.Secret.SecretType[message.secretType] === void 0 ? message.secretType : $root.google.cloud.secretmanager.v1.Secret.SecretType[message.secretType] : message.secretType;
                   if (message.policyMember != null && message.hasOwnProperty("policyMember")) object.policyMember = $root.google.iam.v1.ResourcePolicyMember.toObject(message.policyMember, options);
+                  if (message.state != null && message.hasOwnProperty("state")) object.state = options.enums === String ? $root.google.cloud.secretmanager.v1.Secret.State[message.state] === void 0 ? message.state : $root.google.cloud.secretmanager.v1.Secret.State[message.state] : message.state;
                   return object;
                 };
                 Secret.prototype.toJSON = function toJSON() {
@@ -109998,6 +113460,13 @@ var require_protos2 = __commonJS({
                   }
                   return typeUrlPrefix + "/google.cloud.secretmanager.v1.Secret";
                 };
+                Secret.State = (function() {
+                  var valuesById = {}, values = Object.create(valuesById);
+                  values[valuesById[0] = "STATE_UNSPECIFIED"] = 0;
+                  values[valuesById[1] = "STATE_ACTIVE"] = 1;
+                  values[valuesById[2] = "STATE_RESTORING"] = 2;
+                  return values;
+                })();
                 Secret.SecretType = (function() {
                   var valuesById = {}, values = Object.create(valuesById);
                   values[valuesById[0] = "SECRET_TYPE_UNSPECIFIED"] = 0;
@@ -116732,347 +120201,6 @@ var require_protos2 = __commonJS({
         })();
         google.api = (function() {
           var api = {};
-          api.FieldBehavior = (function() {
-            var valuesById = {}, values = Object.create(valuesById);
-            values[valuesById[0] = "FIELD_BEHAVIOR_UNSPECIFIED"] = 0;
-            values[valuesById[1] = "OPTIONAL"] = 1;
-            values[valuesById[2] = "REQUIRED"] = 2;
-            values[valuesById[3] = "OUTPUT_ONLY"] = 3;
-            values[valuesById[4] = "INPUT_ONLY"] = 4;
-            values[valuesById[5] = "IMMUTABLE"] = 5;
-            values[valuesById[6] = "UNORDERED_LIST"] = 6;
-            values[valuesById[7] = "NON_EMPTY_DEFAULT"] = 7;
-            values[valuesById[8] = "IDENTIFIER"] = 8;
-            return values;
-          })();
-          api.ResourceDescriptor = (function() {
-            function ResourceDescriptor(properties) {
-              this.pattern = [];
-              this.style = [];
-              if (properties) {
-                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
-              }
-            }
-            ResourceDescriptor.prototype.type = "";
-            ResourceDescriptor.prototype.pattern = $util.emptyArray;
-            ResourceDescriptor.prototype.nameField = "";
-            ResourceDescriptor.prototype.history = 0;
-            ResourceDescriptor.prototype.plural = "";
-            ResourceDescriptor.prototype.singular = "";
-            ResourceDescriptor.prototype.style = $util.emptyArray;
-            ResourceDescriptor.create = function create(properties) {
-              return new ResourceDescriptor(properties);
-            };
-            ResourceDescriptor.encode = function encode(message, writer) {
-              if (!writer) writer = $Writer.create();
-              if (message.type != null && Object.hasOwnProperty.call(message, "type")) writer.uint32(10).string(message.type);
-              if (message.pattern != null && message.pattern.length) for (var i6 = 0; i6 < message.pattern.length; ++i6) writer.uint32(18).string(message.pattern[i6]);
-              if (message.nameField != null && Object.hasOwnProperty.call(message, "nameField")) writer.uint32(26).string(message.nameField);
-              if (message.history != null && Object.hasOwnProperty.call(message, "history")) writer.uint32(32).int32(message.history);
-              if (message.plural != null && Object.hasOwnProperty.call(message, "plural")) writer.uint32(42).string(message.plural);
-              if (message.singular != null && Object.hasOwnProperty.call(message, "singular")) writer.uint32(50).string(message.singular);
-              if (message.style != null && message.style.length) {
-                writer.uint32(82).fork();
-                for (var i6 = 0; i6 < message.style.length; ++i6) writer.int32(message.style[i6]);
-                writer.ldelim();
-              }
-              return writer;
-            };
-            ResourceDescriptor.encodeDelimited = function encodeDelimited(message, writer) {
-              return this.encode(message, writer).ldelim();
-            };
-            ResourceDescriptor.decode = function decode(reader, length, error3, long) {
-              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
-              if (long === void 0) long = 0;
-              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
-              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.api.ResourceDescriptor();
-              while (reader.pos < end2) {
-                var tag = reader.uint32();
-                if (tag === error3) break;
-                switch (tag >>> 3) {
-                  case 1: {
-                    message.type = reader.string();
-                    break;
-                  }
-                  case 2: {
-                    if (!(message.pattern && message.pattern.length)) message.pattern = [];
-                    message.pattern.push(reader.string());
-                    break;
-                  }
-                  case 3: {
-                    message.nameField = reader.string();
-                    break;
-                  }
-                  case 4: {
-                    message.history = reader.int32();
-                    break;
-                  }
-                  case 5: {
-                    message.plural = reader.string();
-                    break;
-                  }
-                  case 6: {
-                    message.singular = reader.string();
-                    break;
-                  }
-                  case 10: {
-                    if (!(message.style && message.style.length)) message.style = [];
-                    if ((tag & 7) === 2) {
-                      var end22 = reader.uint32() + reader.pos;
-                      while (reader.pos < end22) message.style.push(reader.int32());
-                    } else message.style.push(reader.int32());
-                    break;
-                  }
-                  default:
-                    reader.skipType(tag & 7, long);
-                    break;
-                }
-              }
-              return message;
-            };
-            ResourceDescriptor.decodeDelimited = function decodeDelimited(reader) {
-              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
-              return this.decode(reader, reader.uint32());
-            };
-            ResourceDescriptor.verify = function verify(message, long) {
-              if (typeof message !== "object" || message === null) return "object expected";
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
-              if (message.type != null && message.hasOwnProperty("type")) {
-                if (!$util.isString(message.type)) return "type: string expected";
-              }
-              if (message.pattern != null && message.hasOwnProperty("pattern")) {
-                if (!Array.isArray(message.pattern)) return "pattern: array expected";
-                for (var i6 = 0; i6 < message.pattern.length; ++i6) if (!$util.isString(message.pattern[i6])) return "pattern: string[] expected";
-              }
-              if (message.nameField != null && message.hasOwnProperty("nameField")) {
-                if (!$util.isString(message.nameField)) return "nameField: string expected";
-              }
-              if (message.history != null && message.hasOwnProperty("history")) switch (message.history) {
-                default:
-                  return "history: enum value expected";
-                case 0:
-                case 1:
-                case 2:
-                  break;
-              }
-              if (message.plural != null && message.hasOwnProperty("plural")) {
-                if (!$util.isString(message.plural)) return "plural: string expected";
-              }
-              if (message.singular != null && message.hasOwnProperty("singular")) {
-                if (!$util.isString(message.singular)) return "singular: string expected";
-              }
-              if (message.style != null && message.hasOwnProperty("style")) {
-                if (!Array.isArray(message.style)) return "style: array expected";
-                for (var i6 = 0; i6 < message.style.length; ++i6) switch (message.style[i6]) {
-                  default:
-                    return "style: enum value[] expected";
-                  case 0:
-                  case 1:
-                    break;
-                }
-              }
-              return null;
-            };
-            ResourceDescriptor.fromObject = function fromObject(object, long) {
-              if (object instanceof $root.google.api.ResourceDescriptor) return object;
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
-              var message = new $root.google.api.ResourceDescriptor();
-              if (object.type != null) message.type = String(object.type);
-              if (object.pattern) {
-                if (!Array.isArray(object.pattern)) throw TypeError(".google.api.ResourceDescriptor.pattern: array expected");
-                message.pattern = [];
-                for (var i6 = 0; i6 < object.pattern.length; ++i6) message.pattern[i6] = String(object.pattern[i6]);
-              }
-              if (object.nameField != null) message.nameField = String(object.nameField);
-              switch (object.history) {
-                default:
-                  if (typeof object.history === "number") {
-                    message.history = object.history;
-                    break;
-                  }
-                  break;
-                case "HISTORY_UNSPECIFIED":
-                case 0:
-                  message.history = 0;
-                  break;
-                case "ORIGINALLY_SINGLE_PATTERN":
-                case 1:
-                  message.history = 1;
-                  break;
-                case "FUTURE_MULTI_PATTERN":
-                case 2:
-                  message.history = 2;
-                  break;
-              }
-              if (object.plural != null) message.plural = String(object.plural);
-              if (object.singular != null) message.singular = String(object.singular);
-              if (object.style) {
-                if (!Array.isArray(object.style)) throw TypeError(".google.api.ResourceDescriptor.style: array expected");
-                message.style = [];
-                for (var i6 = 0; i6 < object.style.length; ++i6) switch (object.style[i6]) {
-                  default:
-                    if (typeof object.style[i6] === "number") {
-                      message.style[i6] = object.style[i6];
-                      break;
-                    }
-                  case "STYLE_UNSPECIFIED":
-                  case 0:
-                    message.style[i6] = 0;
-                    break;
-                  case "DECLARATIVE_FRIENDLY":
-                  case 1:
-                    message.style[i6] = 1;
-                    break;
-                }
-              }
-              return message;
-            };
-            ResourceDescriptor.toObject = function toObject(message, options) {
-              if (!options) options = {};
-              var object = {};
-              if (options.arrays || options.defaults) {
-                object.pattern = [];
-                object.style = [];
-              }
-              if (options.defaults) {
-                object.type = "";
-                object.nameField = "";
-                object.history = options.enums === String ? "HISTORY_UNSPECIFIED" : 0;
-                object.plural = "";
-                object.singular = "";
-              }
-              if (message.type != null && message.hasOwnProperty("type")) object.type = message.type;
-              if (message.pattern && message.pattern.length) {
-                object.pattern = [];
-                for (var j5 = 0; j5 < message.pattern.length; ++j5) object.pattern[j5] = message.pattern[j5];
-              }
-              if (message.nameField != null && message.hasOwnProperty("nameField")) object.nameField = message.nameField;
-              if (message.history != null && message.hasOwnProperty("history")) object.history = options.enums === String ? $root.google.api.ResourceDescriptor.History[message.history] === void 0 ? message.history : $root.google.api.ResourceDescriptor.History[message.history] : message.history;
-              if (message.plural != null && message.hasOwnProperty("plural")) object.plural = message.plural;
-              if (message.singular != null && message.hasOwnProperty("singular")) object.singular = message.singular;
-              if (message.style && message.style.length) {
-                object.style = [];
-                for (var j5 = 0; j5 < message.style.length; ++j5) object.style[j5] = options.enums === String ? $root.google.api.ResourceDescriptor.Style[message.style[j5]] === void 0 ? message.style[j5] : $root.google.api.ResourceDescriptor.Style[message.style[j5]] : message.style[j5];
-              }
-              return object;
-            };
-            ResourceDescriptor.prototype.toJSON = function toJSON() {
-              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
-            };
-            ResourceDescriptor.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
-              if (typeUrlPrefix === void 0) {
-                typeUrlPrefix = "type.googleapis.com";
-              }
-              return typeUrlPrefix + "/google.api.ResourceDescriptor";
-            };
-            ResourceDescriptor.History = (function() {
-              var valuesById = {}, values = Object.create(valuesById);
-              values[valuesById[0] = "HISTORY_UNSPECIFIED"] = 0;
-              values[valuesById[1] = "ORIGINALLY_SINGLE_PATTERN"] = 1;
-              values[valuesById[2] = "FUTURE_MULTI_PATTERN"] = 2;
-              return values;
-            })();
-            ResourceDescriptor.Style = (function() {
-              var valuesById = {}, values = Object.create(valuesById);
-              values[valuesById[0] = "STYLE_UNSPECIFIED"] = 0;
-              values[valuesById[1] = "DECLARATIVE_FRIENDLY"] = 1;
-              return values;
-            })();
-            return ResourceDescriptor;
-          })();
-          api.ResourceReference = (function() {
-            function ResourceReference(properties) {
-              if (properties) {
-                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
-              }
-            }
-            ResourceReference.prototype.type = "";
-            ResourceReference.prototype.childType = "";
-            ResourceReference.create = function create(properties) {
-              return new ResourceReference(properties);
-            };
-            ResourceReference.encode = function encode(message, writer) {
-              if (!writer) writer = $Writer.create();
-              if (message.type != null && Object.hasOwnProperty.call(message, "type")) writer.uint32(10).string(message.type);
-              if (message.childType != null && Object.hasOwnProperty.call(message, "childType")) writer.uint32(18).string(message.childType);
-              return writer;
-            };
-            ResourceReference.encodeDelimited = function encodeDelimited(message, writer) {
-              return this.encode(message, writer).ldelim();
-            };
-            ResourceReference.decode = function decode(reader, length, error3, long) {
-              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
-              if (long === void 0) long = 0;
-              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
-              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.api.ResourceReference();
-              while (reader.pos < end2) {
-                var tag = reader.uint32();
-                if (tag === error3) break;
-                switch (tag >>> 3) {
-                  case 1: {
-                    message.type = reader.string();
-                    break;
-                  }
-                  case 2: {
-                    message.childType = reader.string();
-                    break;
-                  }
-                  default:
-                    reader.skipType(tag & 7, long);
-                    break;
-                }
-              }
-              return message;
-            };
-            ResourceReference.decodeDelimited = function decodeDelimited(reader) {
-              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
-              return this.decode(reader, reader.uint32());
-            };
-            ResourceReference.verify = function verify(message, long) {
-              if (typeof message !== "object" || message === null) return "object expected";
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
-              if (message.type != null && message.hasOwnProperty("type")) {
-                if (!$util.isString(message.type)) return "type: string expected";
-              }
-              if (message.childType != null && message.hasOwnProperty("childType")) {
-                if (!$util.isString(message.childType)) return "childType: string expected";
-              }
-              return null;
-            };
-            ResourceReference.fromObject = function fromObject(object, long) {
-              if (object instanceof $root.google.api.ResourceReference) return object;
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
-              var message = new $root.google.api.ResourceReference();
-              if (object.type != null) message.type = String(object.type);
-              if (object.childType != null) message.childType = String(object.childType);
-              return message;
-            };
-            ResourceReference.toObject = function toObject(message, options) {
-              if (!options) options = {};
-              var object = {};
-              if (options.defaults) {
-                object.type = "";
-                object.childType = "";
-              }
-              if (message.type != null && message.hasOwnProperty("type")) object.type = message.type;
-              if (message.childType != null && message.hasOwnProperty("childType")) object.childType = message.childType;
-              return object;
-            };
-            ResourceReference.prototype.toJSON = function toJSON() {
-              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
-            };
-            ResourceReference.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
-              if (typeUrlPrefix === void 0) {
-                typeUrlPrefix = "type.googleapis.com";
-              }
-              return typeUrlPrefix + "/google.api.ResourceReference";
-            };
-            return ResourceReference;
-          })();
           api.Http = (function() {
             function Http(properties) {
               this.rules = [];
@@ -120097,6 +123225,347 @@ var require_protos2 = __commonJS({
             values[valuesById[4] = "GA"] = 4;
             values[valuesById[5] = "DEPRECATED"] = 5;
             return values;
+          })();
+          api.FieldBehavior = (function() {
+            var valuesById = {}, values = Object.create(valuesById);
+            values[valuesById[0] = "FIELD_BEHAVIOR_UNSPECIFIED"] = 0;
+            values[valuesById[1] = "OPTIONAL"] = 1;
+            values[valuesById[2] = "REQUIRED"] = 2;
+            values[valuesById[3] = "OUTPUT_ONLY"] = 3;
+            values[valuesById[4] = "INPUT_ONLY"] = 4;
+            values[valuesById[5] = "IMMUTABLE"] = 5;
+            values[valuesById[6] = "UNORDERED_LIST"] = 6;
+            values[valuesById[7] = "NON_EMPTY_DEFAULT"] = 7;
+            values[valuesById[8] = "IDENTIFIER"] = 8;
+            return values;
+          })();
+          api.ResourceDescriptor = (function() {
+            function ResourceDescriptor(properties) {
+              this.pattern = [];
+              this.style = [];
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            ResourceDescriptor.prototype.type = "";
+            ResourceDescriptor.prototype.pattern = $util.emptyArray;
+            ResourceDescriptor.prototype.nameField = "";
+            ResourceDescriptor.prototype.history = 0;
+            ResourceDescriptor.prototype.plural = "";
+            ResourceDescriptor.prototype.singular = "";
+            ResourceDescriptor.prototype.style = $util.emptyArray;
+            ResourceDescriptor.create = function create(properties) {
+              return new ResourceDescriptor(properties);
+            };
+            ResourceDescriptor.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.type != null && Object.hasOwnProperty.call(message, "type")) writer.uint32(10).string(message.type);
+              if (message.pattern != null && message.pattern.length) for (var i6 = 0; i6 < message.pattern.length; ++i6) writer.uint32(18).string(message.pattern[i6]);
+              if (message.nameField != null && Object.hasOwnProperty.call(message, "nameField")) writer.uint32(26).string(message.nameField);
+              if (message.history != null && Object.hasOwnProperty.call(message, "history")) writer.uint32(32).int32(message.history);
+              if (message.plural != null && Object.hasOwnProperty.call(message, "plural")) writer.uint32(42).string(message.plural);
+              if (message.singular != null && Object.hasOwnProperty.call(message, "singular")) writer.uint32(50).string(message.singular);
+              if (message.style != null && message.style.length) {
+                writer.uint32(82).fork();
+                for (var i6 = 0; i6 < message.style.length; ++i6) writer.int32(message.style[i6]);
+                writer.ldelim();
+              }
+              return writer;
+            };
+            ResourceDescriptor.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            ResourceDescriptor.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.api.ResourceDescriptor();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.type = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    if (!(message.pattern && message.pattern.length)) message.pattern = [];
+                    message.pattern.push(reader.string());
+                    break;
+                  }
+                  case 3: {
+                    message.nameField = reader.string();
+                    break;
+                  }
+                  case 4: {
+                    message.history = reader.int32();
+                    break;
+                  }
+                  case 5: {
+                    message.plural = reader.string();
+                    break;
+                  }
+                  case 6: {
+                    message.singular = reader.string();
+                    break;
+                  }
+                  case 10: {
+                    if (!(message.style && message.style.length)) message.style = [];
+                    if ((tag & 7) === 2) {
+                      var end22 = reader.uint32() + reader.pos;
+                      while (reader.pos < end22) message.style.push(reader.int32());
+                    } else message.style.push(reader.int32());
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            ResourceDescriptor.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            ResourceDescriptor.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.type != null && message.hasOwnProperty("type")) {
+                if (!$util.isString(message.type)) return "type: string expected";
+              }
+              if (message.pattern != null && message.hasOwnProperty("pattern")) {
+                if (!Array.isArray(message.pattern)) return "pattern: array expected";
+                for (var i6 = 0; i6 < message.pattern.length; ++i6) if (!$util.isString(message.pattern[i6])) return "pattern: string[] expected";
+              }
+              if (message.nameField != null && message.hasOwnProperty("nameField")) {
+                if (!$util.isString(message.nameField)) return "nameField: string expected";
+              }
+              if (message.history != null && message.hasOwnProperty("history")) switch (message.history) {
+                default:
+                  return "history: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                  break;
+              }
+              if (message.plural != null && message.hasOwnProperty("plural")) {
+                if (!$util.isString(message.plural)) return "plural: string expected";
+              }
+              if (message.singular != null && message.hasOwnProperty("singular")) {
+                if (!$util.isString(message.singular)) return "singular: string expected";
+              }
+              if (message.style != null && message.hasOwnProperty("style")) {
+                if (!Array.isArray(message.style)) return "style: array expected";
+                for (var i6 = 0; i6 < message.style.length; ++i6) switch (message.style[i6]) {
+                  default:
+                    return "style: enum value[] expected";
+                  case 0:
+                  case 1:
+                    break;
+                }
+              }
+              return null;
+            };
+            ResourceDescriptor.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.api.ResourceDescriptor) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.api.ResourceDescriptor();
+              if (object.type != null) message.type = String(object.type);
+              if (object.pattern) {
+                if (!Array.isArray(object.pattern)) throw TypeError(".google.api.ResourceDescriptor.pattern: array expected");
+                message.pattern = [];
+                for (var i6 = 0; i6 < object.pattern.length; ++i6) message.pattern[i6] = String(object.pattern[i6]);
+              }
+              if (object.nameField != null) message.nameField = String(object.nameField);
+              switch (object.history) {
+                default:
+                  if (typeof object.history === "number") {
+                    message.history = object.history;
+                    break;
+                  }
+                  break;
+                case "HISTORY_UNSPECIFIED":
+                case 0:
+                  message.history = 0;
+                  break;
+                case "ORIGINALLY_SINGLE_PATTERN":
+                case 1:
+                  message.history = 1;
+                  break;
+                case "FUTURE_MULTI_PATTERN":
+                case 2:
+                  message.history = 2;
+                  break;
+              }
+              if (object.plural != null) message.plural = String(object.plural);
+              if (object.singular != null) message.singular = String(object.singular);
+              if (object.style) {
+                if (!Array.isArray(object.style)) throw TypeError(".google.api.ResourceDescriptor.style: array expected");
+                message.style = [];
+                for (var i6 = 0; i6 < object.style.length; ++i6) switch (object.style[i6]) {
+                  default:
+                    if (typeof object.style[i6] === "number") {
+                      message.style[i6] = object.style[i6];
+                      break;
+                    }
+                  case "STYLE_UNSPECIFIED":
+                  case 0:
+                    message.style[i6] = 0;
+                    break;
+                  case "DECLARATIVE_FRIENDLY":
+                  case 1:
+                    message.style[i6] = 1;
+                    break;
+                }
+              }
+              return message;
+            };
+            ResourceDescriptor.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.arrays || options.defaults) {
+                object.pattern = [];
+                object.style = [];
+              }
+              if (options.defaults) {
+                object.type = "";
+                object.nameField = "";
+                object.history = options.enums === String ? "HISTORY_UNSPECIFIED" : 0;
+                object.plural = "";
+                object.singular = "";
+              }
+              if (message.type != null && message.hasOwnProperty("type")) object.type = message.type;
+              if (message.pattern && message.pattern.length) {
+                object.pattern = [];
+                for (var j5 = 0; j5 < message.pattern.length; ++j5) object.pattern[j5] = message.pattern[j5];
+              }
+              if (message.nameField != null && message.hasOwnProperty("nameField")) object.nameField = message.nameField;
+              if (message.history != null && message.hasOwnProperty("history")) object.history = options.enums === String ? $root.google.api.ResourceDescriptor.History[message.history] === void 0 ? message.history : $root.google.api.ResourceDescriptor.History[message.history] : message.history;
+              if (message.plural != null && message.hasOwnProperty("plural")) object.plural = message.plural;
+              if (message.singular != null && message.hasOwnProperty("singular")) object.singular = message.singular;
+              if (message.style && message.style.length) {
+                object.style = [];
+                for (var j5 = 0; j5 < message.style.length; ++j5) object.style[j5] = options.enums === String ? $root.google.api.ResourceDescriptor.Style[message.style[j5]] === void 0 ? message.style[j5] : $root.google.api.ResourceDescriptor.Style[message.style[j5]] : message.style[j5];
+              }
+              return object;
+            };
+            ResourceDescriptor.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            ResourceDescriptor.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.api.ResourceDescriptor";
+            };
+            ResourceDescriptor.History = (function() {
+              var valuesById = {}, values = Object.create(valuesById);
+              values[valuesById[0] = "HISTORY_UNSPECIFIED"] = 0;
+              values[valuesById[1] = "ORIGINALLY_SINGLE_PATTERN"] = 1;
+              values[valuesById[2] = "FUTURE_MULTI_PATTERN"] = 2;
+              return values;
+            })();
+            ResourceDescriptor.Style = (function() {
+              var valuesById = {}, values = Object.create(valuesById);
+              values[valuesById[0] = "STYLE_UNSPECIFIED"] = 0;
+              values[valuesById[1] = "DECLARATIVE_FRIENDLY"] = 1;
+              return values;
+            })();
+            return ResourceDescriptor;
+          })();
+          api.ResourceReference = (function() {
+            function ResourceReference(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            ResourceReference.prototype.type = "";
+            ResourceReference.prototype.childType = "";
+            ResourceReference.create = function create(properties) {
+              return new ResourceReference(properties);
+            };
+            ResourceReference.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.type != null && Object.hasOwnProperty.call(message, "type")) writer.uint32(10).string(message.type);
+              if (message.childType != null && Object.hasOwnProperty.call(message, "childType")) writer.uint32(18).string(message.childType);
+              return writer;
+            };
+            ResourceReference.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            ResourceReference.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.api.ResourceReference();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.type = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    message.childType = reader.string();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            ResourceReference.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            ResourceReference.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.type != null && message.hasOwnProperty("type")) {
+                if (!$util.isString(message.type)) return "type: string expected";
+              }
+              if (message.childType != null && message.hasOwnProperty("childType")) {
+                if (!$util.isString(message.childType)) return "childType: string expected";
+              }
+              return null;
+            };
+            ResourceReference.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.api.ResourceReference) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.api.ResourceReference();
+              if (object.type != null) message.type = String(object.type);
+              if (object.childType != null) message.childType = String(object.childType);
+              return message;
+            };
+            ResourceReference.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) {
+                object.type = "";
+                object.childType = "";
+              }
+              if (message.type != null && message.hasOwnProperty("type")) object.type = message.type;
+              if (message.childType != null && message.hasOwnProperty("childType")) object.childType = message.childType;
+              return object;
+            };
+            ResourceReference.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            ResourceReference.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.api.ResourceReference";
+            };
+            return ResourceReference;
           })();
           return api;
         })();
@@ -124880,6 +128349,7 @@ var require_protos2 = __commonJS({
             MethodOptions.prototype.uninterpretedOption = $util.emptyArray;
             MethodOptions.prototype[".google.api.http"] = null;
             MethodOptions.prototype[".google.api.methodSignature"] = $util.emptyArray;
+            MethodOptions.prototype[".google.longrunning.operationInfo"] = null;
             MethodOptions.create = function create(properties) {
               return new MethodOptions(properties);
             };
@@ -124889,6 +128359,7 @@ var require_protos2 = __commonJS({
               if (message.idempotencyLevel != null && Object.hasOwnProperty.call(message, "idempotencyLevel")) writer.uint32(272).int32(message.idempotencyLevel);
               if (message.features != null && Object.hasOwnProperty.call(message, "features")) $root.google.protobuf.FeatureSet.encode(message.features, writer.uint32(282).fork()).ldelim();
               if (message.uninterpretedOption != null && message.uninterpretedOption.length) for (var i6 = 0; i6 < message.uninterpretedOption.length; ++i6) $root.google.protobuf.UninterpretedOption.encode(message.uninterpretedOption[i6], writer.uint32(7994).fork()).ldelim();
+              if (message[".google.longrunning.operationInfo"] != null && Object.hasOwnProperty.call(message, ".google.longrunning.operationInfo")) $root.google.longrunning.OperationInfo.encode(message[".google.longrunning.operationInfo"], writer.uint32(8394).fork()).ldelim();
               if (message[".google.api.methodSignature"] != null && message[".google.api.methodSignature"].length) for (var i6 = 0; i6 < message[".google.api.methodSignature"].length; ++i6) writer.uint32(8410).string(message[".google.api.methodSignature"][i6]);
               if (message[".google.api.http"] != null && Object.hasOwnProperty.call(message, ".google.api.http")) $root.google.api.HttpRule.encode(message[".google.api.http"], writer.uint32(578365826).fork()).ldelim();
               return writer;
@@ -124929,6 +128400,10 @@ var require_protos2 = __commonJS({
                   case 1051: {
                     if (!(message[".google.api.methodSignature"] && message[".google.api.methodSignature"].length)) message[".google.api.methodSignature"] = [];
                     message[".google.api.methodSignature"].push(reader.string());
+                    break;
+                  }
+                  case 1049: {
+                    message[".google.longrunning.operationInfo"] = $root.google.longrunning.OperationInfo.decode(reader, reader.uint32(), void 0, long + 1);
                     break;
                   }
                   default:
@@ -124975,6 +128450,10 @@ var require_protos2 = __commonJS({
               if (message[".google.api.methodSignature"] != null && message.hasOwnProperty(".google.api.methodSignature")) {
                 if (!Array.isArray(message[".google.api.methodSignature"])) return ".google.api.methodSignature: array expected";
                 for (var i6 = 0; i6 < message[".google.api.methodSignature"].length; ++i6) if (!$util.isString(message[".google.api.methodSignature"][i6])) return ".google.api.methodSignature: string[] expected";
+              }
+              if (message[".google.longrunning.operationInfo"] != null && message.hasOwnProperty(".google.longrunning.operationInfo")) {
+                var error3 = $root.google.longrunning.OperationInfo.verify(message[".google.longrunning.operationInfo"], long + 1);
+                if (error3) return ".google.longrunning.operationInfo." + error3;
               }
               return null;
             };
@@ -125025,6 +128504,10 @@ var require_protos2 = __commonJS({
                 message[".google.api.methodSignature"] = [];
                 for (var i6 = 0; i6 < object[".google.api.methodSignature"].length; ++i6) message[".google.api.methodSignature"][i6] = String(object[".google.api.methodSignature"][i6]);
               }
+              if (object[".google.longrunning.operationInfo"] != null) {
+                if (typeof object[".google.longrunning.operationInfo"] !== "object") throw TypeError(".google.protobuf.MethodOptions..google.longrunning.operationInfo: object expected");
+                message[".google.longrunning.operationInfo"] = $root.google.longrunning.OperationInfo.fromObject(object[".google.longrunning.operationInfo"], long + 1);
+              }
               return message;
             };
             MethodOptions.toObject = function toObject(message, options) {
@@ -125038,6 +128521,7 @@ var require_protos2 = __commonJS({
                 object.deprecated = false;
                 object.idempotencyLevel = options.enums === String ? "IDEMPOTENCY_UNKNOWN" : 0;
                 object.features = null;
+                object[".google.longrunning.operationInfo"] = null;
                 object[".google.api.http"] = null;
               }
               if (message.deprecated != null && message.hasOwnProperty("deprecated")) object.deprecated = message.deprecated;
@@ -125047,6 +128531,7 @@ var require_protos2 = __commonJS({
                 object.uninterpretedOption = [];
                 for (var j5 = 0; j5 < message.uninterpretedOption.length; ++j5) object.uninterpretedOption[j5] = $root.google.protobuf.UninterpretedOption.toObject(message.uninterpretedOption[j5], options);
               }
+              if (message[".google.longrunning.operationInfo"] != null && message.hasOwnProperty(".google.longrunning.operationInfo")) object[".google.longrunning.operationInfo"] = $root.google.longrunning.OperationInfo.toObject(message[".google.longrunning.operationInfo"], options);
               if (message[".google.api.methodSignature"] && message[".google.api.methodSignature"].length) {
                 object[".google.api.methodSignature"] = [];
                 for (var j5 = 0; j5 < message[".google.api.methodSignature"].length; ++j5) object[".google.api.methodSignature"][j5] = message[".google.api.methodSignature"][j5];
@@ -127261,6 +130746,68 @@ var require_protos2 = __commonJS({
             };
             return Any;
           })();
+          protobuf.Empty = (function() {
+            function Empty(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            Empty.create = function create(properties) {
+              return new Empty(properties);
+            };
+            Empty.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              return writer;
+            };
+            Empty.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            Empty.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.protobuf.Empty();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            Empty.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            Empty.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              return null;
+            };
+            Empty.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.protobuf.Empty) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              return new $root.google.protobuf.Empty();
+            };
+            Empty.toObject = function toObject() {
+              return {};
+            };
+            Empty.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            Empty.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.protobuf.Empty";
+            };
+            return Empty;
+          })();
           protobuf.FieldMask = (function() {
             function FieldMask(properties) {
               this.paths = [];
@@ -127347,68 +130894,6 @@ var require_protos2 = __commonJS({
               return typeUrlPrefix + "/google.protobuf.FieldMask";
             };
             return FieldMask;
-          })();
-          protobuf.Empty = (function() {
-            function Empty(properties) {
-              if (properties) {
-                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
-              }
-            }
-            Empty.create = function create(properties) {
-              return new Empty(properties);
-            };
-            Empty.encode = function encode(message, writer) {
-              if (!writer) writer = $Writer.create();
-              return writer;
-            };
-            Empty.encodeDelimited = function encodeDelimited(message, writer) {
-              return this.encode(message, writer).ldelim();
-            };
-            Empty.decode = function decode(reader, length, error3, long) {
-              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
-              if (long === void 0) long = 0;
-              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
-              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.protobuf.Empty();
-              while (reader.pos < end2) {
-                var tag = reader.uint32();
-                if (tag === error3) break;
-                switch (tag >>> 3) {
-                  default:
-                    reader.skipType(tag & 7, long);
-                    break;
-                }
-              }
-              return message;
-            };
-            Empty.decodeDelimited = function decodeDelimited(reader) {
-              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
-              return this.decode(reader, reader.uint32());
-            };
-            Empty.verify = function verify(message, long) {
-              if (typeof message !== "object" || message === null) return "object expected";
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
-              return null;
-            };
-            Empty.fromObject = function fromObject(object, long) {
-              if (object instanceof $root.google.protobuf.Empty) return object;
-              if (long === void 0) long = 0;
-              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
-              return new $root.google.protobuf.Empty();
-            };
-            Empty.toObject = function toObject() {
-              return {};
-            };
-            Empty.prototype.toJSON = function toJSON() {
-              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
-            };
-            Empty.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
-              if (typeUrlPrefix === void 0) {
-                typeUrlPrefix = "type.googleapis.com";
-              }
-              return typeUrlPrefix + "/google.protobuf.Empty";
-            };
-            return Empty;
           })();
           return protobuf;
         })();
@@ -129055,6 +132540,861 @@ var require_protos2 = __commonJS({
           })();
           return rpc;
         })();
+        google.longrunning = (function() {
+          var longrunning = {};
+          longrunning.Operations = (function() {
+            function Operations(rpcImpl, requestDelimited, responseDelimited) {
+              $protobuf.rpc.Service.call(this, rpcImpl, requestDelimited, responseDelimited);
+            }
+            (Operations.prototype = Object.create($protobuf.rpc.Service.prototype)).constructor = Operations;
+            Operations.create = function create(rpcImpl, requestDelimited, responseDelimited) {
+              return new this(rpcImpl, requestDelimited, responseDelimited);
+            };
+            Object.defineProperty(Operations.prototype.listOperations = function listOperations(request, callback) {
+              return this.rpcCall(listOperations, $root.google.longrunning.ListOperationsRequest, $root.google.longrunning.ListOperationsResponse, request, callback);
+            }, "name", { value: "ListOperations" });
+            Object.defineProperty(Operations.prototype.getOperation = function getOperation(request, callback) {
+              return this.rpcCall(getOperation, $root.google.longrunning.GetOperationRequest, $root.google.longrunning.Operation, request, callback);
+            }, "name", { value: "GetOperation" });
+            Object.defineProperty(Operations.prototype.deleteOperation = function deleteOperation(request, callback) {
+              return this.rpcCall(deleteOperation, $root.google.longrunning.DeleteOperationRequest, $root.google.protobuf.Empty, request, callback);
+            }, "name", { value: "DeleteOperation" });
+            Object.defineProperty(Operations.prototype.cancelOperation = function cancelOperation(request, callback) {
+              return this.rpcCall(cancelOperation, $root.google.longrunning.CancelOperationRequest, $root.google.protobuf.Empty, request, callback);
+            }, "name", { value: "CancelOperation" });
+            Object.defineProperty(Operations.prototype.waitOperation = function waitOperation(request, callback) {
+              return this.rpcCall(waitOperation, $root.google.longrunning.WaitOperationRequest, $root.google.longrunning.Operation, request, callback);
+            }, "name", { value: "WaitOperation" });
+            return Operations;
+          })();
+          longrunning.Operation = (function() {
+            function Operation(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            Operation.prototype.name = "";
+            Operation.prototype.metadata = null;
+            Operation.prototype.done = false;
+            Operation.prototype.error = null;
+            Operation.prototype.response = null;
+            var $oneOfFields;
+            Object.defineProperty(Operation.prototype, "result", { get: $util.oneOfGetter($oneOfFields = ["error", "response"]), set: $util.oneOfSetter($oneOfFields) });
+            Operation.create = function create(properties) {
+              return new Operation(properties);
+            };
+            Operation.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+              if (message.metadata != null && Object.hasOwnProperty.call(message, "metadata")) $root.google.protobuf.Any.encode(message.metadata, writer.uint32(18).fork()).ldelim();
+              if (message.done != null && Object.hasOwnProperty.call(message, "done")) writer.uint32(24).bool(message.done);
+              if (message.error != null && Object.hasOwnProperty.call(message, "error")) $root.google.rpc.Status.encode(message.error, writer.uint32(34).fork()).ldelim();
+              if (message.response != null && Object.hasOwnProperty.call(message, "response")) $root.google.protobuf.Any.encode(message.response, writer.uint32(42).fork()).ldelim();
+              return writer;
+            };
+            Operation.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            Operation.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.Operation();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    message.metadata = $root.google.protobuf.Any.decode(reader, reader.uint32(), void 0, long + 1);
+                    break;
+                  }
+                  case 3: {
+                    message.done = reader.bool();
+                    break;
+                  }
+                  case 4: {
+                    message.error = $root.google.rpc.Status.decode(reader, reader.uint32(), void 0, long + 1);
+                    break;
+                  }
+                  case 5: {
+                    message.response = $root.google.protobuf.Any.decode(reader, reader.uint32(), void 0, long + 1);
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            Operation.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            Operation.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              var properties = {};
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              if (message.metadata != null && message.hasOwnProperty("metadata")) {
+                var error3 = $root.google.protobuf.Any.verify(message.metadata, long + 1);
+                if (error3) return "metadata." + error3;
+              }
+              if (message.done != null && message.hasOwnProperty("done")) {
+                if (typeof message.done !== "boolean") return "done: boolean expected";
+              }
+              if (message.error != null && message.hasOwnProperty("error")) {
+                properties.result = 1;
+                {
+                  var error3 = $root.google.rpc.Status.verify(message.error, long + 1);
+                  if (error3) return "error." + error3;
+                }
+              }
+              if (message.response != null && message.hasOwnProperty("response")) {
+                if (properties.result === 1) return "result: multiple values";
+                properties.result = 1;
+                {
+                  var error3 = $root.google.protobuf.Any.verify(message.response, long + 1);
+                  if (error3) return "response." + error3;
+                }
+              }
+              return null;
+            };
+            Operation.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.Operation) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.Operation();
+              if (object.name != null) message.name = String(object.name);
+              if (object.metadata != null) {
+                if (typeof object.metadata !== "object") throw TypeError(".google.longrunning.Operation.metadata: object expected");
+                message.metadata = $root.google.protobuf.Any.fromObject(object.metadata, long + 1);
+              }
+              if (object.done != null) message.done = Boolean(object.done);
+              if (object.error != null) {
+                if (typeof object.error !== "object") throw TypeError(".google.longrunning.Operation.error: object expected");
+                message.error = $root.google.rpc.Status.fromObject(object.error, long + 1);
+              }
+              if (object.response != null) {
+                if (typeof object.response !== "object") throw TypeError(".google.longrunning.Operation.response: object expected");
+                message.response = $root.google.protobuf.Any.fromObject(object.response, long + 1);
+              }
+              return message;
+            };
+            Operation.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) {
+                object.name = "";
+                object.metadata = null;
+                object.done = false;
+              }
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              if (message.metadata != null && message.hasOwnProperty("metadata")) object.metadata = $root.google.protobuf.Any.toObject(message.metadata, options);
+              if (message.done != null && message.hasOwnProperty("done")) object.done = message.done;
+              if (message.error != null && message.hasOwnProperty("error")) {
+                object.error = $root.google.rpc.Status.toObject(message.error, options);
+                if (options.oneofs) object.result = "error";
+              }
+              if (message.response != null && message.hasOwnProperty("response")) {
+                object.response = $root.google.protobuf.Any.toObject(message.response, options);
+                if (options.oneofs) object.result = "response";
+              }
+              return object;
+            };
+            Operation.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            Operation.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.Operation";
+            };
+            return Operation;
+          })();
+          longrunning.GetOperationRequest = (function() {
+            function GetOperationRequest(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            GetOperationRequest.prototype.name = "";
+            GetOperationRequest.create = function create(properties) {
+              return new GetOperationRequest(properties);
+            };
+            GetOperationRequest.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+              return writer;
+            };
+            GetOperationRequest.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            GetOperationRequest.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.GetOperationRequest();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            GetOperationRequest.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            GetOperationRequest.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              return null;
+            };
+            GetOperationRequest.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.GetOperationRequest) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.GetOperationRequest();
+              if (object.name != null) message.name = String(object.name);
+              return message;
+            };
+            GetOperationRequest.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) object.name = "";
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              return object;
+            };
+            GetOperationRequest.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            GetOperationRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.GetOperationRequest";
+            };
+            return GetOperationRequest;
+          })();
+          longrunning.ListOperationsRequest = (function() {
+            function ListOperationsRequest(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            ListOperationsRequest.prototype.name = "";
+            ListOperationsRequest.prototype.filter = "";
+            ListOperationsRequest.prototype.pageSize = 0;
+            ListOperationsRequest.prototype.pageToken = "";
+            ListOperationsRequest.prototype.returnPartialSuccess = false;
+            ListOperationsRequest.create = function create(properties) {
+              return new ListOperationsRequest(properties);
+            };
+            ListOperationsRequest.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.filter != null && Object.hasOwnProperty.call(message, "filter")) writer.uint32(10).string(message.filter);
+              if (message.pageSize != null && Object.hasOwnProperty.call(message, "pageSize")) writer.uint32(16).int32(message.pageSize);
+              if (message.pageToken != null && Object.hasOwnProperty.call(message, "pageToken")) writer.uint32(26).string(message.pageToken);
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(34).string(message.name);
+              if (message.returnPartialSuccess != null && Object.hasOwnProperty.call(message, "returnPartialSuccess")) writer.uint32(40).bool(message.returnPartialSuccess);
+              return writer;
+            };
+            ListOperationsRequest.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            ListOperationsRequest.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.ListOperationsRequest();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 4: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  case 1: {
+                    message.filter = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    message.pageSize = reader.int32();
+                    break;
+                  }
+                  case 3: {
+                    message.pageToken = reader.string();
+                    break;
+                  }
+                  case 5: {
+                    message.returnPartialSuccess = reader.bool();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            ListOperationsRequest.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            ListOperationsRequest.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              if (message.filter != null && message.hasOwnProperty("filter")) {
+                if (!$util.isString(message.filter)) return "filter: string expected";
+              }
+              if (message.pageSize != null && message.hasOwnProperty("pageSize")) {
+                if (!$util.isInteger(message.pageSize)) return "pageSize: integer expected";
+              }
+              if (message.pageToken != null && message.hasOwnProperty("pageToken")) {
+                if (!$util.isString(message.pageToken)) return "pageToken: string expected";
+              }
+              if (message.returnPartialSuccess != null && message.hasOwnProperty("returnPartialSuccess")) {
+                if (typeof message.returnPartialSuccess !== "boolean") return "returnPartialSuccess: boolean expected";
+              }
+              return null;
+            };
+            ListOperationsRequest.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.ListOperationsRequest) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.ListOperationsRequest();
+              if (object.name != null) message.name = String(object.name);
+              if (object.filter != null) message.filter = String(object.filter);
+              if (object.pageSize != null) message.pageSize = object.pageSize | 0;
+              if (object.pageToken != null) message.pageToken = String(object.pageToken);
+              if (object.returnPartialSuccess != null) message.returnPartialSuccess = Boolean(object.returnPartialSuccess);
+              return message;
+            };
+            ListOperationsRequest.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) {
+                object.filter = "";
+                object.pageSize = 0;
+                object.pageToken = "";
+                object.name = "";
+                object.returnPartialSuccess = false;
+              }
+              if (message.filter != null && message.hasOwnProperty("filter")) object.filter = message.filter;
+              if (message.pageSize != null && message.hasOwnProperty("pageSize")) object.pageSize = message.pageSize;
+              if (message.pageToken != null && message.hasOwnProperty("pageToken")) object.pageToken = message.pageToken;
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              if (message.returnPartialSuccess != null && message.hasOwnProperty("returnPartialSuccess")) object.returnPartialSuccess = message.returnPartialSuccess;
+              return object;
+            };
+            ListOperationsRequest.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            ListOperationsRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.ListOperationsRequest";
+            };
+            return ListOperationsRequest;
+          })();
+          longrunning.ListOperationsResponse = (function() {
+            function ListOperationsResponse(properties) {
+              this.operations = [];
+              this.unreachable = [];
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            ListOperationsResponse.prototype.operations = $util.emptyArray;
+            ListOperationsResponse.prototype.nextPageToken = "";
+            ListOperationsResponse.prototype.unreachable = $util.emptyArray;
+            ListOperationsResponse.create = function create(properties) {
+              return new ListOperationsResponse(properties);
+            };
+            ListOperationsResponse.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.operations != null && message.operations.length) for (var i6 = 0; i6 < message.operations.length; ++i6) $root.google.longrunning.Operation.encode(message.operations[i6], writer.uint32(10).fork()).ldelim();
+              if (message.nextPageToken != null && Object.hasOwnProperty.call(message, "nextPageToken")) writer.uint32(18).string(message.nextPageToken);
+              if (message.unreachable != null && message.unreachable.length) for (var i6 = 0; i6 < message.unreachable.length; ++i6) writer.uint32(26).string(message.unreachable[i6]);
+              return writer;
+            };
+            ListOperationsResponse.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            ListOperationsResponse.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.ListOperationsResponse();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    if (!(message.operations && message.operations.length)) message.operations = [];
+                    message.operations.push($root.google.longrunning.Operation.decode(reader, reader.uint32(), void 0, long + 1));
+                    break;
+                  }
+                  case 2: {
+                    message.nextPageToken = reader.string();
+                    break;
+                  }
+                  case 3: {
+                    if (!(message.unreachable && message.unreachable.length)) message.unreachable = [];
+                    message.unreachable.push(reader.string());
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            ListOperationsResponse.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            ListOperationsResponse.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.operations != null && message.hasOwnProperty("operations")) {
+                if (!Array.isArray(message.operations)) return "operations: array expected";
+                for (var i6 = 0; i6 < message.operations.length; ++i6) {
+                  var error3 = $root.google.longrunning.Operation.verify(message.operations[i6], long + 1);
+                  if (error3) return "operations." + error3;
+                }
+              }
+              if (message.nextPageToken != null && message.hasOwnProperty("nextPageToken")) {
+                if (!$util.isString(message.nextPageToken)) return "nextPageToken: string expected";
+              }
+              if (message.unreachable != null && message.hasOwnProperty("unreachable")) {
+                if (!Array.isArray(message.unreachable)) return "unreachable: array expected";
+                for (var i6 = 0; i6 < message.unreachable.length; ++i6) if (!$util.isString(message.unreachable[i6])) return "unreachable: string[] expected";
+              }
+              return null;
+            };
+            ListOperationsResponse.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.ListOperationsResponse) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.ListOperationsResponse();
+              if (object.operations) {
+                if (!Array.isArray(object.operations)) throw TypeError(".google.longrunning.ListOperationsResponse.operations: array expected");
+                message.operations = [];
+                for (var i6 = 0; i6 < object.operations.length; ++i6) {
+                  if (typeof object.operations[i6] !== "object") throw TypeError(".google.longrunning.ListOperationsResponse.operations: object expected");
+                  message.operations[i6] = $root.google.longrunning.Operation.fromObject(object.operations[i6], long + 1);
+                }
+              }
+              if (object.nextPageToken != null) message.nextPageToken = String(object.nextPageToken);
+              if (object.unreachable) {
+                if (!Array.isArray(object.unreachable)) throw TypeError(".google.longrunning.ListOperationsResponse.unreachable: array expected");
+                message.unreachable = [];
+                for (var i6 = 0; i6 < object.unreachable.length; ++i6) message.unreachable[i6] = String(object.unreachable[i6]);
+              }
+              return message;
+            };
+            ListOperationsResponse.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.arrays || options.defaults) {
+                object.operations = [];
+                object.unreachable = [];
+              }
+              if (options.defaults) object.nextPageToken = "";
+              if (message.operations && message.operations.length) {
+                object.operations = [];
+                for (var j5 = 0; j5 < message.operations.length; ++j5) object.operations[j5] = $root.google.longrunning.Operation.toObject(message.operations[j5], options);
+              }
+              if (message.nextPageToken != null && message.hasOwnProperty("nextPageToken")) object.nextPageToken = message.nextPageToken;
+              if (message.unreachable && message.unreachable.length) {
+                object.unreachable = [];
+                for (var j5 = 0; j5 < message.unreachable.length; ++j5) object.unreachable[j5] = message.unreachable[j5];
+              }
+              return object;
+            };
+            ListOperationsResponse.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            ListOperationsResponse.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.ListOperationsResponse";
+            };
+            return ListOperationsResponse;
+          })();
+          longrunning.CancelOperationRequest = (function() {
+            function CancelOperationRequest(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            CancelOperationRequest.prototype.name = "";
+            CancelOperationRequest.create = function create(properties) {
+              return new CancelOperationRequest(properties);
+            };
+            CancelOperationRequest.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+              return writer;
+            };
+            CancelOperationRequest.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            CancelOperationRequest.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.CancelOperationRequest();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            CancelOperationRequest.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            CancelOperationRequest.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              return null;
+            };
+            CancelOperationRequest.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.CancelOperationRequest) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.CancelOperationRequest();
+              if (object.name != null) message.name = String(object.name);
+              return message;
+            };
+            CancelOperationRequest.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) object.name = "";
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              return object;
+            };
+            CancelOperationRequest.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            CancelOperationRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.CancelOperationRequest";
+            };
+            return CancelOperationRequest;
+          })();
+          longrunning.DeleteOperationRequest = (function() {
+            function DeleteOperationRequest(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            DeleteOperationRequest.prototype.name = "";
+            DeleteOperationRequest.create = function create(properties) {
+              return new DeleteOperationRequest(properties);
+            };
+            DeleteOperationRequest.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+              return writer;
+            };
+            DeleteOperationRequest.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            DeleteOperationRequest.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.DeleteOperationRequest();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            DeleteOperationRequest.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            DeleteOperationRequest.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              return null;
+            };
+            DeleteOperationRequest.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.DeleteOperationRequest) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.DeleteOperationRequest();
+              if (object.name != null) message.name = String(object.name);
+              return message;
+            };
+            DeleteOperationRequest.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) object.name = "";
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              return object;
+            };
+            DeleteOperationRequest.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            DeleteOperationRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.DeleteOperationRequest";
+            };
+            return DeleteOperationRequest;
+          })();
+          longrunning.WaitOperationRequest = (function() {
+            function WaitOperationRequest(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            WaitOperationRequest.prototype.name = "";
+            WaitOperationRequest.prototype.timeout = null;
+            WaitOperationRequest.create = function create(properties) {
+              return new WaitOperationRequest(properties);
+            };
+            WaitOperationRequest.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.name != null && Object.hasOwnProperty.call(message, "name")) writer.uint32(10).string(message.name);
+              if (message.timeout != null && Object.hasOwnProperty.call(message, "timeout")) $root.google.protobuf.Duration.encode(message.timeout, writer.uint32(18).fork()).ldelim();
+              return writer;
+            };
+            WaitOperationRequest.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            WaitOperationRequest.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.WaitOperationRequest();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.name = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    message.timeout = $root.google.protobuf.Duration.decode(reader, reader.uint32(), void 0, long + 1);
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            WaitOperationRequest.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            WaitOperationRequest.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.name != null && message.hasOwnProperty("name")) {
+                if (!$util.isString(message.name)) return "name: string expected";
+              }
+              if (message.timeout != null && message.hasOwnProperty("timeout")) {
+                var error3 = $root.google.protobuf.Duration.verify(message.timeout, long + 1);
+                if (error3) return "timeout." + error3;
+              }
+              return null;
+            };
+            WaitOperationRequest.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.WaitOperationRequest) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.WaitOperationRequest();
+              if (object.name != null) message.name = String(object.name);
+              if (object.timeout != null) {
+                if (typeof object.timeout !== "object") throw TypeError(".google.longrunning.WaitOperationRequest.timeout: object expected");
+                message.timeout = $root.google.protobuf.Duration.fromObject(object.timeout, long + 1);
+              }
+              return message;
+            };
+            WaitOperationRequest.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) {
+                object.name = "";
+                object.timeout = null;
+              }
+              if (message.name != null && message.hasOwnProperty("name")) object.name = message.name;
+              if (message.timeout != null && message.hasOwnProperty("timeout")) object.timeout = $root.google.protobuf.Duration.toObject(message.timeout, options);
+              return object;
+            };
+            WaitOperationRequest.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            WaitOperationRequest.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.WaitOperationRequest";
+            };
+            return WaitOperationRequest;
+          })();
+          longrunning.OperationInfo = (function() {
+            function OperationInfo(properties) {
+              if (properties) {
+                for (var keys = Object.keys(properties), i6 = 0; i6 < keys.length; ++i6) if (properties[keys[i6]] != null && keys[i6] !== "__proto__") this[keys[i6]] = properties[keys[i6]];
+              }
+            }
+            OperationInfo.prototype.responseType = "";
+            OperationInfo.prototype.metadataType = "";
+            OperationInfo.create = function create(properties) {
+              return new OperationInfo(properties);
+            };
+            OperationInfo.encode = function encode(message, writer) {
+              if (!writer) writer = $Writer.create();
+              if (message.responseType != null && Object.hasOwnProperty.call(message, "responseType")) writer.uint32(10).string(message.responseType);
+              if (message.metadataType != null && Object.hasOwnProperty.call(message, "metadataType")) writer.uint32(18).string(message.metadataType);
+              return writer;
+            };
+            OperationInfo.encodeDelimited = function encodeDelimited(message, writer) {
+              return this.encode(message, writer).ldelim();
+            };
+            OperationInfo.decode = function decode(reader, length, error3, long) {
+              if (!(reader instanceof $Reader)) reader = $Reader.create(reader);
+              if (long === void 0) long = 0;
+              if (long > $Reader.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var end2 = length === void 0 ? reader.len : reader.pos + length, message = new $root.google.longrunning.OperationInfo();
+              while (reader.pos < end2) {
+                var tag = reader.uint32();
+                if (tag === error3) break;
+                switch (tag >>> 3) {
+                  case 1: {
+                    message.responseType = reader.string();
+                    break;
+                  }
+                  case 2: {
+                    message.metadataType = reader.string();
+                    break;
+                  }
+                  default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+              }
+              return message;
+            };
+            OperationInfo.decodeDelimited = function decodeDelimited(reader) {
+              if (!(reader instanceof $Reader)) reader = new $Reader(reader);
+              return this.decode(reader, reader.uint32());
+            };
+            OperationInfo.verify = function verify(message, long) {
+              if (typeof message !== "object" || message === null) return "object expected";
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) return "maximum nesting depth exceeded";
+              if (message.responseType != null && message.hasOwnProperty("responseType")) {
+                if (!$util.isString(message.responseType)) return "responseType: string expected";
+              }
+              if (message.metadataType != null && message.hasOwnProperty("metadataType")) {
+                if (!$util.isString(message.metadataType)) return "metadataType: string expected";
+              }
+              return null;
+            };
+            OperationInfo.fromObject = function fromObject(object, long) {
+              if (object instanceof $root.google.longrunning.OperationInfo) return object;
+              if (long === void 0) long = 0;
+              if (long > $util.recursionLimit) throw Error("maximum nesting depth exceeded");
+              var message = new $root.google.longrunning.OperationInfo();
+              if (object.responseType != null) message.responseType = String(object.responseType);
+              if (object.metadataType != null) message.metadataType = String(object.metadataType);
+              return message;
+            };
+            OperationInfo.toObject = function toObject(message, options) {
+              if (!options) options = {};
+              var object = {};
+              if (options.defaults) {
+                object.responseType = "";
+                object.metadataType = "";
+              }
+              if (message.responseType != null && message.hasOwnProperty("responseType")) object.responseType = message.responseType;
+              if (message.metadataType != null && message.hasOwnProperty("metadataType")) object.metadataType = message.metadataType;
+              return object;
+            };
+            OperationInfo.prototype.toJSON = function toJSON() {
+              return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+            };
+            OperationInfo.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+              if (typeUrlPrefix === void 0) {
+                typeUrlPrefix = "type.googleapis.com";
+              }
+              return typeUrlPrefix + "/google.longrunning.OperationInfo";
+            };
+            return OperationInfo;
+          })();
+          return longrunning;
+        })();
         google.type = (function() {
           var type = {};
           type.Expr = (function() {
@@ -129186,14 +133526,16 @@ var require_src11 = __commonJS({
   "node_modules/@google-cloud/secret-manager/build/src/index.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.protos = exports2.SecretManagerServiceClient = exports2.v1beta2 = exports2.v1 = void 0;
+    exports2.protos = exports2.SecretOperationsServiceClient = exports2.SecretManagerServiceClient = exports2.v1beta2 = exports2.v1 = void 0;
     var v1 = require_v1();
     exports2.v1 = v1;
     var v1beta2 = require_v1beta2();
     exports2.v1beta2 = v1beta2;
     var SecretManagerServiceClient2 = v1.SecretManagerServiceClient;
     exports2.SecretManagerServiceClient = SecretManagerServiceClient2;
-    exports2.default = { v1, v1beta2, SecretManagerServiceClient: SecretManagerServiceClient2 };
+    var SecretOperationsServiceClient = v1.SecretOperationsServiceClient;
+    exports2.SecretOperationsServiceClient = SecretOperationsServiceClient;
+    exports2.default = { v1, v1beta2, SecretManagerServiceClient: SecretManagerServiceClient2, SecretOperationsServiceClient };
     var protos = require_protos2();
     exports2.protos = protos;
   }
@@ -138080,7 +142422,7 @@ var require_package6 = __commonJS({
   "node_modules/@google-cloud/run/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/run",
-      version: "4.3.0",
+      version: "4.4.0",
       description: "Cloud Run Admin API",
       repository: {
         type: "git",
@@ -199826,7 +204168,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.6",
+      version: "3.998.7",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -199926,7 +204268,7 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.3",
+        "@aws-sdk/core": "^3.981.4",
         "@aws-sdk/signature-v4-multi-region": "^3.996.53",
         "@aws-sdk/types": "^3.975.2",
         "@smithy/core": "^3.42.0",
@@ -208461,7 +212803,7 @@ var require_dist_cjs16 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -218012,7 +222354,7 @@ var require_dist_cjs17 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -233079,7 +237421,7 @@ var require_dist_cjs20 = __commonJS({
   "node_modules/@aws-sdk/dynamodb-codec/dist-cjs/index.js"(exports2) {
     var { JsonCodec: JsonCodec3, JsonShapeSerializer: JsonShapeSerializer3, JsonShapeDeserializer: JsonShapeDeserializer3, JsonCodec2: JsonCodec22, JsonShapeSerializer2: JsonShapeSerializer22, JsonShapeDeserializer2: JsonShapeDeserializer22 } = (init_protocols2(), __toCommonJS(protocols_exports2));
     var { NormalizedSchema: NormalizedSchema2 } = (init_schema(), __toCommonJS(schema_exports));
-    var { toBase64: toBase643, fromBase64: fromBase642 } = (init_serde(), __toCommonJS(serde_exports));
+    var { toBase64: toBase643, writeKey: writeKey3, fromBase64: fromBase642 } = (init_serde(), __toCommonJS(serde_exports));
     var DynamoDBJsonCodec = class extends JsonCodec3 {
       constructor() {
         super({
@@ -233129,6 +237471,9 @@ var require_dist_cjs20 = __commonJS({
               out.M = {};
               for (const [k5, v] of Object.entries(av.M)) {
                 if (v != null) {
+                  if (k5 === "__proto__") {
+                    writeKey3(out.M);
+                  }
                   out.M[k5] = this._write(ns, v, container);
                 }
               }
@@ -233160,6 +237505,9 @@ var require_dist_cjs20 = __commonJS({
             if (["B", "BS", "L", "M"].includes(k5)) {
               continue;
             }
+            if (k5 === "__proto__") {
+              writeKey3(out);
+            }
             out[k5] = this.copyRemoveNulls(_v);
           }
         }
@@ -233185,6 +237533,9 @@ var require_dist_cjs20 = __commonJS({
             }
             if (av.M && typeof av.M === "object") {
               for (const [k5, v] of Object.entries(av.M)) {
+                if (k5 === "__proto__") {
+                  writeKey3(out.M);
+                }
                 out.M[k5] = this._read(ns, v);
               }
             }
@@ -238254,7 +242605,7 @@ var require_dist_cjs21 = __commonJS({
     ];
     var DescribeEndpointsCommand = class extends command5(_ep05, _mw05, "DescribeEndpoints", DescribeEndpoints$) {
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -240417,7 +244768,7 @@ var require_dist_cjs22 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -244171,7 +248522,7 @@ var require_dist_cjs23 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -249392,7 +253743,7 @@ var require_dist_cjs24 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -250526,6 +254877,9 @@ var require_dist_cjs24 = __commonJS({
     var _CISDh = "ChainedInvokeStoppedDetails";
     var _CISDha = "ChainedInvokeSucceededDetails";
     var _CITOD = "ChainedInvokeTimedOutDetails";
+    var _CL = "CreateLayer";
+    var _CLR = "CreateLayerRequest";
+    var _CLRr = "CreateLayerResponse";
     var _CM = "ConsumptionMode";
     var _CN = "CollectionName";
     var _CO = "CallbackOptions";
@@ -250608,7 +254962,10 @@ var require_dist_cjs24 = __commonJS({
     var _DFRe = "DeleteFunctionResponse";
     var _DFUC = "DeleteFunctionUrlConfig";
     var _DFUCR = "DeleteFunctionUrlConfigRequest";
+    var _DL = "DeleteLayer";
     var _DLC = "DeadLetterConfig";
+    var _DLR = "DeleteLayerRequest";
+    var _DLRe = "DeleteLayerResponse";
     var _DLV = "DeleteLayerVersion";
     var _DLVR = "DeleteLayerVersionRequest";
     var _DN = "DatabaseName";
@@ -250768,6 +255125,9 @@ var require_dist_cjs24 = __commonJS({
     var _GFUC = "GetFunctionUrlConfig";
     var _GFUCR = "GetFunctionUrlConfigRequest";
     var _GFUCRe = "GetFunctionUrlConfigResponse";
+    var _GL = "GetLayer";
+    var _GLR = "GetLayerRequest";
+    var _GLRe = "GetLayerResponse";
     var _GLV = "GetLayerVersion";
     var _GLVBA = "GetLayerVersionByArn";
     var _GLVBAR = "GetLayerVersionByArnRequest";
@@ -251131,6 +255491,7 @@ var require_dist_cjs24 = __commonJS({
     var _St = "State";
     var _Sta = "Status";
     var _Stat = "Statuses";
+    var _State = "States";
     var _T2 = "Type";
     var _TA = "TargetArn";
     var _TC2 = "TelemetryConfig";
@@ -251177,6 +255538,9 @@ var require_dist_cjs24 = __commonJS({
     var _UFUC = "UpdateFunctionUrlConfig";
     var _UFUCR = "UpdateFunctionUrlConfigRequest";
     var _UFUCRp = "UpdateFunctionUrlConfigResponse";
+    var _UL = "UpdateLayer";
+    var _ULR = "UpdateLayerRequest";
+    var _ULRp = "UpdateLayerResponse";
     var _UMTE = "UnsupportedMediaTypeException";
     var _UR = "UntagResource";
     var _URI = "URI";
@@ -252216,6 +256580,23 @@ var require_dist_cjs24 = __commonJS({
       [0, 0, 0, 0, () => Cors$, 0],
       4
     ];
+    var CreateLayerRequest$ = [
+      3,
+      n05,
+      _CLR,
+      0,
+      [_LN, _D, _Ta2],
+      [0, 0, 128 | 0],
+      1
+    ];
+    var CreateLayerResponse$ = [
+      3,
+      n05,
+      _CLRr,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var DeadLetterConfig$ = [
       3,
       n05,
@@ -252347,6 +256728,23 @@ var require_dist_cjs24 = __commonJS({
       [_FN, _Q],
       [[0, 1], [0, { [_hQ2]: _Q }]],
       1
+    ];
+    var DeleteLayerRequest$ = [
+      3,
+      n05,
+      _DLR,
+      0,
+      [_LN],
+      [[0, 1]],
+      1
+    ];
+    var DeleteLayerResponse$ = [
+      3,
+      n05,
+      _DLRe,
+      0,
+      [_LN, _LA, _D, _St, _LM],
+      [0, 0, 0, 0, 0]
     ];
     var DeleteLayerVersionRequest$ = [
       3,
@@ -252945,6 +257343,23 @@ var require_dist_cjs24 = __commonJS({
       [0, 0, 0, 0, 0, () => Cors$, 0],
       5
     ];
+    var GetLayerRequest$ = [
+      3,
+      n05,
+      _GLR,
+      0,
+      [_LN],
+      [[0, 1]],
+      1
+    ];
+    var GetLayerResponse$ = [
+      3,
+      n05,
+      _GLRe,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var GetLayerVersionByArnRequest$ = [
       3,
       n05,
@@ -253210,8 +257625,8 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _LLI,
       0,
-      [_LN, _LA, _LMV],
-      [0, 0, () => LayerVersionsListItem$]
+      [_LN, _LA, _D, _St, _LMV],
+      [0, 0, 0, 0, () => LayerVersionsListItem$]
     ];
     var LayerVersionContentInput$ = [
       3,
@@ -253411,8 +257826,8 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _LLR,
       0,
-      [_CAo, _CRo, _Ma, _MI],
-      [[0, { [_hQ2]: _CAo }], [0, { [_hQ2]: _CRo }], [0, { [_hQ2]: _Ma }], [1, { [_hQ2]: _MI }]]
+      [_CAo, _CRo, _Ma, _MI, _State],
+      [[0, { [_hQ2]: _CAo }], [0, { [_hQ2]: _CRo }], [0, { [_hQ2]: _Ma }], [1, { [_hQ2]: _MI }], [64 | 0, { [_hQ2]: _State }]]
     ];
     var ListLayersResponse$ = [
       3,
@@ -254132,6 +258547,23 @@ var require_dist_cjs24 = __commonJS({
       [0, 0, 0, 0, 0, () => Cors$, 0],
       5
     ];
+    var UpdateLayerRequest$ = [
+      3,
+      n05,
+      _ULR,
+      0,
+      [_LN, _D],
+      [[0, 1], 0],
+      1
+    ];
+    var UpdateLayerResponse$ = [
+      3,
+      n05,
+      _ULRp,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var VpcConfig$ = [
       3,
       n05,
@@ -254470,6 +258902,14 @@ var require_dist_cjs24 = __commonJS({
       () => CreateFunctionUrlConfigRequest$,
       () => CreateFunctionUrlConfigResponse$
     ];
+    var CreateLayer$ = [
+      9,
+      n05,
+      _CL,
+      { [_h4]: ["POST", "/2018-10-31/layers", 202] },
+      () => CreateLayerRequest$,
+      () => CreateLayerResponse$
+    ];
     var DeleteAlias$ = [
       9,
       n05,
@@ -254549,6 +258989,14 @@ var require_dist_cjs24 = __commonJS({
       { [_h4]: ["DELETE", "/2021-10-31/functions/{FunctionName}/url", 204] },
       () => DeleteFunctionUrlConfigRequest$,
       () => __Unit
+    ];
+    var DeleteLayer$ = [
+      9,
+      n05,
+      _DL,
+      { [_h4]: ["DELETE", "/2018-10-31/layers/{LayerName}", 202] },
+      () => DeleteLayerRequest$,
+      () => DeleteLayerResponse$
     ];
     var DeleteLayerVersion$ = [
       9,
@@ -254701,6 +259149,14 @@ var require_dist_cjs24 = __commonJS({
       { [_h4]: ["GET", "/2021-10-31/functions/{FunctionName}/url", 200] },
       () => GetFunctionUrlConfigRequest$,
       () => GetFunctionUrlConfigResponse$
+    ];
+    var GetLayer$ = [
+      9,
+      n05,
+      _GL,
+      { [_h4]: ["GET", "/2018-10-31/layers/{LayerName}", 200] },
+      () => GetLayerRequest$,
+      () => GetLayerResponse$
     ];
     var GetLayerVersion$ = [
       9,
@@ -255126,6 +259582,14 @@ var require_dist_cjs24 = __commonJS({
       () => UpdateFunctionUrlConfigRequest$,
       () => UpdateFunctionUrlConfigResponse$
     ];
+    var UpdateLayer$ = [
+      9,
+      n05,
+      _UL,
+      { [_h4]: ["PUT", "/2018-10-31/layers/{LayerName}", 202] },
+      () => UpdateLayerRequest$,
+      () => UpdateLayerResponse$
+    ];
     var getRuntimeConfig$1 = (config) => {
       return {
         apiVersion: "2015-03-31",
@@ -255288,6 +259752,8 @@ var require_dist_cjs24 = __commonJS({
     };
     var CreateFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "CreateFunctionUrlConfig", CreateFunctionUrlConfig$) {
     };
+    var CreateLayerCommand = class extends command5(_ep05, _mw05, "CreateLayer", CreateLayer$) {
+    };
     var DeleteAliasCommand = class extends command5(_ep05, _mw05, "DeleteAlias", DeleteAlias$) {
     };
     var DeleteCapacityProviderCommand = class extends command5(_ep05, _mw05, "DeleteCapacityProvider", DeleteCapacityProvider$) {
@@ -255307,6 +259773,8 @@ var require_dist_cjs24 = __commonJS({
     var DeleteFunctionEventInvokeConfigCommand = class extends command5(_ep05, _mw05, "DeleteFunctionEventInvokeConfig", DeleteFunctionEventInvokeConfig$) {
     };
     var DeleteFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "DeleteFunctionUrlConfig", DeleteFunctionUrlConfig$) {
+    };
+    var DeleteLayerCommand = class extends command5(_ep05, _mw05, "DeleteLayer", DeleteLayer$) {
     };
     var DeleteLayerVersionCommand = class extends command5(_ep05, _mw05, "DeleteLayerVersion", DeleteLayerVersion$) {
     };
@@ -255345,6 +259813,8 @@ var require_dist_cjs24 = __commonJS({
     var GetFunctionScalingConfigCommand = class extends command5(_ep05, _mw05, "GetFunctionScalingConfig", GetFunctionScalingConfig$) {
     };
     var GetFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "GetFunctionUrlConfig", GetFunctionUrlConfig$) {
+    };
+    var GetLayerCommand = class extends command5(_ep05, _mw05, "GetLayer", GetLayer$) {
     };
     var GetLayerVersionByArnCommand = class extends command5(_ep05, _mw05, "GetLayerVersionByArn", GetLayerVersionByArn$) {
     };
@@ -255452,6 +259922,8 @@ var require_dist_cjs24 = __commonJS({
     };
     var UpdateFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "UpdateFunctionUrlConfig", UpdateFunctionUrlConfig$) {
     };
+    var UpdateLayerCommand = class extends command5(_ep05, _mw05, "UpdateLayer", UpdateLayer$) {
+    };
     var paginateGetDurableExecutionHistory = createPaginator2(LambdaClient2, GetDurableExecutionHistoryCommand, "Marker", "NextMarker", "MaxItems");
     var paginateGetDurableExecutionState = createPaginator2(LambdaClient2, GetDurableExecutionStateCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListAliases = createPaginator2(LambdaClient2, ListAliasesCommand, "Marker", "NextMarker", "MaxItems");
@@ -255468,7 +259940,7 @@ var require_dist_cjs24 = __commonJS({
     var paginateListLayerVersions = createPaginator2(LambdaClient2, ListLayerVersionsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListProvisionedConcurrencyConfigs = createPaginator2(LambdaClient2, ListProvisionedConcurrencyConfigsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListVersionsByFunction2 = createPaginator2(LambdaClient2, ListVersionsByFunctionCommand, "Marker", "NextMarker", "MaxItems");
-    var checkState$5 = async (client, input) => {
+    var checkState$7 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionConfigurationCommand(input));
@@ -255507,14 +259979,14 @@ var require_dist_cjs24 = __commonJS({
     };
     var waitForFunctionActive = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$7);
     };
     var waitUntilFunctionActive = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$7);
       return checkExceptions2(result);
     };
-    var checkState$4 = async (client, input) => {
+    var checkState$6 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -255553,14 +260025,14 @@ var require_dist_cjs24 = __commonJS({
     };
     var waitForFunctionActiveV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$6);
     };
     var waitUntilFunctionActiveV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$6);
       return checkExceptions2(result);
     };
-    var checkState$3 = async (client, input) => {
+    var checkState$5 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -255576,14 +260048,14 @@ var require_dist_cjs24 = __commonJS({
     };
     var waitForFunctionExists = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 20 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
     };
     var waitUntilFunctionExists = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 20 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
       return checkExceptions2(result);
     };
-    var checkState$2 = async (client, input) => {
+    var checkState$4 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionConfigurationCommand(input));
@@ -255622,14 +260094,14 @@ var require_dist_cjs24 = __commonJS({
     };
     var waitForFunctionUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
     };
     var waitUntilFunctionUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
       return checkExceptions2(result);
     };
-    var checkState$1 = async (client, input) => {
+    var checkState$3 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -255668,9 +260140,101 @@ var require_dist_cjs24 = __commonJS({
     };
     var waitForFunctionUpdatedV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
     };
     var waitUntilFunctionUpdatedV22 = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      return checkExceptions2(result);
+    };
+    var checkState$2 = async (client, input) => {
+      let reason;
+      try {
+        let result = await client.send(new GetLayerCommand(input));
+        reason = result;
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Active") {
+            return { state: WaiterState2.SUCCESS, reason };
+          }
+        } catch (e7) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Failed") {
+            return { state: WaiterState2.FAILURE, reason };
+          }
+        } catch (e7) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Pending") {
+            return { state: WaiterState2.RETRY, reason };
+          }
+        } catch (e7) {
+        }
+      } catch (exception) {
+        reason = exception;
+      }
+      return { state: WaiterState2.RETRY, reason };
+    };
+    var waitForLayerActive = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+    };
+    var waitUntilLayerActive = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      return checkExceptions2(result);
+    };
+    var checkState$1 = async (client, input) => {
+      let reason;
+      try {
+        let result = await client.send(new GetLayerCommand(input));
+        reason = result;
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "Successful") {
+            return { state: WaiterState2.SUCCESS, reason };
+          }
+        } catch (e7) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "Failed") {
+            return { state: WaiterState2.FAILURE, reason };
+          }
+        } catch (e7) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "InProgress") {
+            return { state: WaiterState2.RETRY, reason };
+          }
+        } catch (e7) {
+        }
+      } catch (exception) {
+        reason = exception;
+      }
+      return { state: WaiterState2.RETRY, reason };
+    };
+    var waitForLayerUpdated = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
+    };
+    var waitUntilLayerUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
       const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
       return checkExceptions2(result);
@@ -255731,6 +260295,7 @@ var require_dist_cjs24 = __commonJS({
       CreateEventSourceMappingCommand,
       CreateFunctionCommand,
       CreateFunctionUrlConfigCommand,
+      CreateLayerCommand,
       DeleteAliasCommand,
       DeleteCapacityProviderCommand,
       DeleteCodeSigningConfigCommand,
@@ -255741,6 +260306,7 @@ var require_dist_cjs24 = __commonJS({
       DeleteFunctionConcurrencyCommand,
       DeleteFunctionEventInvokeConfigCommand,
       DeleteFunctionUrlConfigCommand,
+      DeleteLayerCommand,
       DeleteLayerVersionCommand,
       DeleteProvisionedConcurrencyConfigCommand,
       DeleteResourcePolicyCommand,
@@ -255760,6 +260326,7 @@ var require_dist_cjs24 = __commonJS({
       GetFunctionRecursionConfigCommand,
       GetFunctionScalingConfigCommand,
       GetFunctionUrlConfigCommand,
+      GetLayerCommand,
       GetLayerVersionCommand,
       GetLayerVersionByArnCommand,
       GetLayerVersionPolicyCommand,
@@ -255812,7 +260379,8 @@ var require_dist_cjs24 = __commonJS({
       UpdateFunctionCodeCommand: UpdateFunctionCodeCommand2,
       UpdateFunctionConfigurationCommand,
       UpdateFunctionEventInvokeConfigCommand,
-      UpdateFunctionUrlConfigCommand
+      UpdateFunctionUrlConfigCommand,
+      UpdateLayerCommand
     };
     var paginators = {
       paginateGetDurableExecutionHistory,
@@ -255838,7 +260406,9 @@ var require_dist_cjs24 = __commonJS({
       waitUntilFunctionUpdatedV2: waitUntilFunctionUpdatedV22,
       waitUntilFunctionActive,
       waitUntilFunctionUpdated,
-      waitUntilPublishedVersionActive
+      waitUntilPublishedVersionActive,
+      waitUntilLayerActive,
+      waitUntilLayerUpdated
     };
     var Lambda = class extends LambdaClient2 {
     };
@@ -256246,6 +260816,25 @@ var require_dist_cjs24 = __commonJS({
       IN_PROGRESS: "IN_PROGRESS",
       READY: "READY"
     };
+    var LayerLastUpdateStatusReasonCode = {
+      InternalError: "InternalError"
+    };
+    var LayerState = {
+      Active: "Active",
+      Deleting: "Deleting",
+      Failed: "Failed",
+      Pending: "Pending"
+    };
+    var LayerStateReasonCode = {
+      InternalError: "InternalError"
+    };
+    var LayerStateFilter = {
+      Active: "Active",
+      Deleting: "Deleting",
+      Failed: "Failed",
+      None: "None",
+      Pending: "Pending"
+    };
     exports2.AcceleratorConfig$ = AcceleratorConfig$;
     exports2.AcceleratorMemoryGB = AcceleratorMemoryGB;
     exports2.AccountLimit$ = AccountLimit$;
@@ -256341,6 +260930,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.CreateFunctionUrlConfigCommand = CreateFunctionUrlConfigCommand;
     exports2.CreateFunctionUrlConfigRequest$ = CreateFunctionUrlConfigRequest$;
     exports2.CreateFunctionUrlConfigResponse$ = CreateFunctionUrlConfigResponse$;
+    exports2.CreateLayer$ = CreateLayer$;
+    exports2.CreateLayerCommand = CreateLayerCommand;
+    exports2.CreateLayerRequest$ = CreateLayerRequest$;
+    exports2.CreateLayerResponse$ = CreateLayerResponse$;
     exports2.DeadLetterConfig$ = DeadLetterConfig$;
     exports2.DeleteAlias$ = DeleteAlias$;
     exports2.DeleteAliasCommand = DeleteAliasCommand;
@@ -256376,6 +260969,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.DeleteFunctionUrlConfig$ = DeleteFunctionUrlConfig$;
     exports2.DeleteFunctionUrlConfigCommand = DeleteFunctionUrlConfigCommand;
     exports2.DeleteFunctionUrlConfigRequest$ = DeleteFunctionUrlConfigRequest$;
+    exports2.DeleteLayer$ = DeleteLayer$;
+    exports2.DeleteLayerCommand = DeleteLayerCommand;
+    exports2.DeleteLayerRequest$ = DeleteLayerRequest$;
+    exports2.DeleteLayerResponse$ = DeleteLayerResponse$;
     exports2.DeleteLayerVersion$ = DeleteLayerVersion$;
     exports2.DeleteLayerVersionCommand = DeleteLayerVersionCommand;
     exports2.DeleteLayerVersionRequest$ = DeleteLayerVersionRequest$;
@@ -256518,6 +261115,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.GetFunctionUrlConfigCommand = GetFunctionUrlConfigCommand;
     exports2.GetFunctionUrlConfigRequest$ = GetFunctionUrlConfigRequest$;
     exports2.GetFunctionUrlConfigResponse$ = GetFunctionUrlConfigResponse$;
+    exports2.GetLayer$ = GetLayer$;
+    exports2.GetLayerCommand = GetLayerCommand;
+    exports2.GetLayerRequest$ = GetLayerRequest$;
+    exports2.GetLayerResponse$ = GetLayerResponse$;
     exports2.GetLayerVersion$ = GetLayerVersion$;
     exports2.GetLayerVersionByArn$ = GetLayerVersionByArn$;
     exports2.GetLayerVersionByArnCommand = GetLayerVersionByArnCommand;
@@ -256603,6 +261204,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.LastUpdateStatus = LastUpdateStatus;
     exports2.LastUpdateStatusReasonCode = LastUpdateStatusReasonCode;
     exports2.Layer$ = Layer$;
+    exports2.LayerLastUpdateStatusReasonCode = LayerLastUpdateStatusReasonCode;
+    exports2.LayerState = LayerState;
+    exports2.LayerStateFilter = LayerStateFilter;
+    exports2.LayerStateReasonCode = LayerStateReasonCode;
     exports2.LayerVersionContentInput$ = LayerVersionContentInput$;
     exports2.LayerVersionContentOutput$ = LayerVersionContentOutput$;
     exports2.LayerVersionsListItem$ = LayerVersionsListItem$;
@@ -256874,6 +261479,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.UpdateFunctionUrlConfigCommand = UpdateFunctionUrlConfigCommand;
     exports2.UpdateFunctionUrlConfigRequest$ = UpdateFunctionUrlConfigRequest$;
     exports2.UpdateFunctionUrlConfigResponse$ = UpdateFunctionUrlConfigResponse$;
+    exports2.UpdateLayer$ = UpdateLayer$;
+    exports2.UpdateLayerCommand = UpdateLayerCommand;
+    exports2.UpdateLayerRequest$ = UpdateLayerRequest$;
+    exports2.UpdateLayerResponse$ = UpdateLayerResponse$;
     exports2.UpdateRuntimeOn = UpdateRuntimeOn;
     exports2.VpcConfig$ = VpcConfig$;
     exports2.VpcConfigResponse$ = VpcConfigResponse$;
@@ -256904,12 +261513,16 @@ var require_dist_cjs24 = __commonJS({
     exports2.waitForFunctionExists = waitForFunctionExists;
     exports2.waitForFunctionUpdated = waitForFunctionUpdated;
     exports2.waitForFunctionUpdatedV2 = waitForFunctionUpdatedV2;
+    exports2.waitForLayerActive = waitForLayerActive;
+    exports2.waitForLayerUpdated = waitForLayerUpdated;
     exports2.waitForPublishedVersionActive = waitForPublishedVersionActive;
     exports2.waitUntilFunctionActive = waitUntilFunctionActive;
     exports2.waitUntilFunctionActiveV2 = waitUntilFunctionActiveV2;
     exports2.waitUntilFunctionExists = waitUntilFunctionExists;
     exports2.waitUntilFunctionUpdated = waitUntilFunctionUpdated;
     exports2.waitUntilFunctionUpdatedV2 = waitUntilFunctionUpdatedV22;
+    exports2.waitUntilLayerActive = waitUntilLayerActive;
+    exports2.waitUntilLayerUpdated = waitUntilLayerUpdated;
     exports2.waitUntilPublishedVersionActive = waitUntilPublishedVersionActive;
   }
 });
@@ -268040,7 +272653,7 @@ var require_dist_cjs25 = __commonJS({
     ];
     var CreateSessionCommand = class extends command5(_ep4, _mw05, "CreateSession", CreateSession$) {
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -269922,7 +274535,7 @@ var require_dist_cjs26 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };

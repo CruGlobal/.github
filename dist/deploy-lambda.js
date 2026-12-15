@@ -1,4 +1,4 @@
-/*! cruglobal-dot-github v2.27.0 | MIT */
+/*! cruglobal-dot-github v2.28.0 | MIT */
 var __create = Object.create;
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
@@ -37571,7 +37571,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.6",
+      version: "3.998.7",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -37671,7 +37671,7 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.3",
+        "@aws-sdk/core": "^3.981.4",
         "@aws-sdk/signature-v4-multi-region": "^3.996.53",
         "@aws-sdk/types": "^3.975.2",
         "@smithy/core": "^3.42.0",
@@ -46207,7 +46207,7 @@ var require_dist_cjs16 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1184.0";
+    var version = "3.1188.0";
     var packageInfo = {
       version
     };
@@ -47341,6 +47341,9 @@ var require_dist_cjs16 = __commonJS({
     var _CISDh = "ChainedInvokeStoppedDetails";
     var _CISDha = "ChainedInvokeSucceededDetails";
     var _CITOD = "ChainedInvokeTimedOutDetails";
+    var _CL = "CreateLayer";
+    var _CLR = "CreateLayerRequest";
+    var _CLRr = "CreateLayerResponse";
     var _CM = "ConsumptionMode";
     var _CN = "CollectionName";
     var _CO = "CallbackOptions";
@@ -47423,7 +47426,10 @@ var require_dist_cjs16 = __commonJS({
     var _DFRe = "DeleteFunctionResponse";
     var _DFUC = "DeleteFunctionUrlConfig";
     var _DFUCR = "DeleteFunctionUrlConfigRequest";
+    var _DL = "DeleteLayer";
     var _DLC = "DeadLetterConfig";
+    var _DLR = "DeleteLayerRequest";
+    var _DLRe = "DeleteLayerResponse";
     var _DLV = "DeleteLayerVersion";
     var _DLVR = "DeleteLayerVersionRequest";
     var _DN = "DatabaseName";
@@ -47583,6 +47589,9 @@ var require_dist_cjs16 = __commonJS({
     var _GFUC = "GetFunctionUrlConfig";
     var _GFUCR = "GetFunctionUrlConfigRequest";
     var _GFUCRe = "GetFunctionUrlConfigResponse";
+    var _GL = "GetLayer";
+    var _GLR = "GetLayerRequest";
+    var _GLRe = "GetLayerResponse";
     var _GLV = "GetLayerVersion";
     var _GLVBA = "GetLayerVersionByArn";
     var _GLVBAR = "GetLayerVersionByArnRequest";
@@ -47946,6 +47955,7 @@ var require_dist_cjs16 = __commonJS({
     var _St = "State";
     var _Sta = "Status";
     var _Stat = "Statuses";
+    var _State = "States";
     var _T2 = "Type";
     var _TA = "TargetArn";
     var _TC2 = "TelemetryConfig";
@@ -47992,6 +48002,9 @@ var require_dist_cjs16 = __commonJS({
     var _UFUC = "UpdateFunctionUrlConfig";
     var _UFUCR = "UpdateFunctionUrlConfigRequest";
     var _UFUCRp = "UpdateFunctionUrlConfigResponse";
+    var _UL = "UpdateLayer";
+    var _ULR = "UpdateLayerRequest";
+    var _ULRp = "UpdateLayerResponse";
     var _UMTE = "UnsupportedMediaTypeException";
     var _UR = "UntagResource";
     var _URI = "URI";
@@ -49031,6 +49044,23 @@ var require_dist_cjs16 = __commonJS({
       [0, 0, 0, 0, () => Cors$, 0],
       4
     ];
+    var CreateLayerRequest$ = [
+      3,
+      n05,
+      _CLR,
+      0,
+      [_LN, _D, _Ta2],
+      [0, 0, 128 | 0],
+      1
+    ];
+    var CreateLayerResponse$ = [
+      3,
+      n05,
+      _CLRr,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var DeadLetterConfig$ = [
       3,
       n05,
@@ -49162,6 +49192,23 @@ var require_dist_cjs16 = __commonJS({
       [_FN, _Q],
       [[0, 1], [0, { [_hQ2]: _Q }]],
       1
+    ];
+    var DeleteLayerRequest$ = [
+      3,
+      n05,
+      _DLR,
+      0,
+      [_LN],
+      [[0, 1]],
+      1
+    ];
+    var DeleteLayerResponse$ = [
+      3,
+      n05,
+      _DLRe,
+      0,
+      [_LN, _LA, _D, _St, _LM],
+      [0, 0, 0, 0, 0]
     ];
     var DeleteLayerVersionRequest$ = [
       3,
@@ -49760,6 +49807,23 @@ var require_dist_cjs16 = __commonJS({
       [0, 0, 0, 0, 0, () => Cors$, 0],
       5
     ];
+    var GetLayerRequest$ = [
+      3,
+      n05,
+      _GLR,
+      0,
+      [_LN],
+      [[0, 1]],
+      1
+    ];
+    var GetLayerResponse$ = [
+      3,
+      n05,
+      _GLRe,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var GetLayerVersionByArnRequest$ = [
       3,
       n05,
@@ -50025,8 +50089,8 @@ var require_dist_cjs16 = __commonJS({
       n05,
       _LLI,
       0,
-      [_LN, _LA, _LMV],
-      [0, 0, () => LayerVersionsListItem$]
+      [_LN, _LA, _D, _St, _LMV],
+      [0, 0, 0, 0, () => LayerVersionsListItem$]
     ];
     var LayerVersionContentInput$ = [
       3,
@@ -50226,8 +50290,8 @@ var require_dist_cjs16 = __commonJS({
       n05,
       _LLR,
       0,
-      [_CAo, _CRo, _Ma, _MI],
-      [[0, { [_hQ2]: _CAo }], [0, { [_hQ2]: _CRo }], [0, { [_hQ2]: _Ma }], [1, { [_hQ2]: _MI }]]
+      [_CAo, _CRo, _Ma, _MI, _State],
+      [[0, { [_hQ2]: _CAo }], [0, { [_hQ2]: _CRo }], [0, { [_hQ2]: _Ma }], [1, { [_hQ2]: _MI }], [64 | 0, { [_hQ2]: _State }]]
     ];
     var ListLayersResponse$ = [
       3,
@@ -50947,6 +51011,23 @@ var require_dist_cjs16 = __commonJS({
       [0, 0, 0, 0, 0, () => Cors$, 0],
       5
     ];
+    var UpdateLayerRequest$ = [
+      3,
+      n05,
+      _ULR,
+      0,
+      [_LN, _D],
+      [[0, 1], 0],
+      1
+    ];
+    var UpdateLayerResponse$ = [
+      3,
+      n05,
+      _ULRp,
+      0,
+      [_LN, _LA, _D, _St, _LM, _SR, _SRCt, _LUS, _LUSR, _LUSRC],
+      [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    ];
     var VpcConfig$ = [
       3,
       n05,
@@ -51285,6 +51366,14 @@ var require_dist_cjs16 = __commonJS({
       () => CreateFunctionUrlConfigRequest$,
       () => CreateFunctionUrlConfigResponse$
     ];
+    var CreateLayer$ = [
+      9,
+      n05,
+      _CL,
+      { [_h4]: ["POST", "/2018-10-31/layers", 202] },
+      () => CreateLayerRequest$,
+      () => CreateLayerResponse$
+    ];
     var DeleteAlias$ = [
       9,
       n05,
@@ -51364,6 +51453,14 @@ var require_dist_cjs16 = __commonJS({
       { [_h4]: ["DELETE", "/2021-10-31/functions/{FunctionName}/url", 204] },
       () => DeleteFunctionUrlConfigRequest$,
       () => __Unit
+    ];
+    var DeleteLayer$ = [
+      9,
+      n05,
+      _DL,
+      { [_h4]: ["DELETE", "/2018-10-31/layers/{LayerName}", 202] },
+      () => DeleteLayerRequest$,
+      () => DeleteLayerResponse$
     ];
     var DeleteLayerVersion$ = [
       9,
@@ -51516,6 +51613,14 @@ var require_dist_cjs16 = __commonJS({
       { [_h4]: ["GET", "/2021-10-31/functions/{FunctionName}/url", 200] },
       () => GetFunctionUrlConfigRequest$,
       () => GetFunctionUrlConfigResponse$
+    ];
+    var GetLayer$ = [
+      9,
+      n05,
+      _GL,
+      { [_h4]: ["GET", "/2018-10-31/layers/{LayerName}", 200] },
+      () => GetLayerRequest$,
+      () => GetLayerResponse$
     ];
     var GetLayerVersion$ = [
       9,
@@ -51941,6 +52046,14 @@ var require_dist_cjs16 = __commonJS({
       () => UpdateFunctionUrlConfigRequest$,
       () => UpdateFunctionUrlConfigResponse$
     ];
+    var UpdateLayer$ = [
+      9,
+      n05,
+      _UL,
+      { [_h4]: ["PUT", "/2018-10-31/layers/{LayerName}", 202] },
+      () => UpdateLayerRequest$,
+      () => UpdateLayerResponse$
+    ];
     var getRuntimeConfig$1 = (config) => {
       return {
         apiVersion: "2015-03-31",
@@ -52103,6 +52216,8 @@ var require_dist_cjs16 = __commonJS({
     };
     var CreateFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "CreateFunctionUrlConfig", CreateFunctionUrlConfig$) {
     };
+    var CreateLayerCommand = class extends command5(_ep05, _mw05, "CreateLayer", CreateLayer$) {
+    };
     var DeleteAliasCommand = class extends command5(_ep05, _mw05, "DeleteAlias", DeleteAlias$) {
     };
     var DeleteCapacityProviderCommand = class extends command5(_ep05, _mw05, "DeleteCapacityProvider", DeleteCapacityProvider$) {
@@ -52122,6 +52237,8 @@ var require_dist_cjs16 = __commonJS({
     var DeleteFunctionEventInvokeConfigCommand = class extends command5(_ep05, _mw05, "DeleteFunctionEventInvokeConfig", DeleteFunctionEventInvokeConfig$) {
     };
     var DeleteFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "DeleteFunctionUrlConfig", DeleteFunctionUrlConfig$) {
+    };
+    var DeleteLayerCommand = class extends command5(_ep05, _mw05, "DeleteLayer", DeleteLayer$) {
     };
     var DeleteLayerVersionCommand = class extends command5(_ep05, _mw05, "DeleteLayerVersion", DeleteLayerVersion$) {
     };
@@ -52160,6 +52277,8 @@ var require_dist_cjs16 = __commonJS({
     var GetFunctionScalingConfigCommand = class extends command5(_ep05, _mw05, "GetFunctionScalingConfig", GetFunctionScalingConfig$) {
     };
     var GetFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "GetFunctionUrlConfig", GetFunctionUrlConfig$) {
+    };
+    var GetLayerCommand = class extends command5(_ep05, _mw05, "GetLayer", GetLayer$) {
     };
     var GetLayerVersionByArnCommand = class extends command5(_ep05, _mw05, "GetLayerVersionByArn", GetLayerVersionByArn$) {
     };
@@ -52267,6 +52386,8 @@ var require_dist_cjs16 = __commonJS({
     };
     var UpdateFunctionUrlConfigCommand = class extends command5(_ep05, _mw05, "UpdateFunctionUrlConfig", UpdateFunctionUrlConfig$) {
     };
+    var UpdateLayerCommand = class extends command5(_ep05, _mw05, "UpdateLayer", UpdateLayer$) {
+    };
     var paginateGetDurableExecutionHistory = createPaginator2(LambdaClient2, GetDurableExecutionHistoryCommand, "Marker", "NextMarker", "MaxItems");
     var paginateGetDurableExecutionState = createPaginator2(LambdaClient2, GetDurableExecutionStateCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListAliases = createPaginator2(LambdaClient2, ListAliasesCommand, "Marker", "NextMarker", "MaxItems");
@@ -52283,7 +52404,7 @@ var require_dist_cjs16 = __commonJS({
     var paginateListLayerVersions = createPaginator2(LambdaClient2, ListLayerVersionsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListProvisionedConcurrencyConfigs = createPaginator2(LambdaClient2, ListProvisionedConcurrencyConfigsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListVersionsByFunction2 = createPaginator2(LambdaClient2, ListVersionsByFunctionCommand, "Marker", "NextMarker", "MaxItems");
-    var checkState$5 = async (client, input) => {
+    var checkState$7 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionConfigurationCommand(input));
@@ -52322,14 +52443,14 @@ var require_dist_cjs16 = __commonJS({
     };
     var waitForFunctionActive = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$7);
     };
     var waitUntilFunctionActive = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$7);
       return checkExceptions2(result);
     };
-    var checkState$4 = async (client, input) => {
+    var checkState$6 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -52368,14 +52489,14 @@ var require_dist_cjs16 = __commonJS({
     };
     var waitForFunctionActiveV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$6);
     };
     var waitUntilFunctionActiveV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$6);
       return checkExceptions2(result);
     };
-    var checkState$3 = async (client, input) => {
+    var checkState$5 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -52391,14 +52512,14 @@ var require_dist_cjs16 = __commonJS({
     };
     var waitForFunctionExists = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 20 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
     };
     var waitUntilFunctionExists = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 20 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$5);
       return checkExceptions2(result);
     };
-    var checkState$2 = async (client, input) => {
+    var checkState$4 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionConfigurationCommand(input));
@@ -52437,14 +52558,14 @@ var require_dist_cjs16 = __commonJS({
     };
     var waitForFunctionUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
     };
     var waitUntilFunctionUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 5, maxDelay: 300 };
-      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$4);
       return checkExceptions2(result);
     };
-    var checkState$1 = async (client, input) => {
+    var checkState$3 = async (client, input) => {
       let reason;
       try {
         let result = await client.send(new GetFunctionCommand2(input));
@@ -52483,9 +52604,101 @@ var require_dist_cjs16 = __commonJS({
     };
     var waitForFunctionUpdatedV2 = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
-      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
     };
     var waitUntilFunctionUpdatedV22 = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$3);
+      return checkExceptions2(result);
+    };
+    var checkState$2 = async (client, input) => {
+      let reason;
+      try {
+        let result = await client.send(new GetLayerCommand(input));
+        reason = result;
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Active") {
+            return { state: WaiterState2.SUCCESS, reason };
+          }
+        } catch (e6) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Failed") {
+            return { state: WaiterState2.FAILURE, reason };
+          }
+        } catch (e6) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.State;
+          };
+          if (returnComparator() === "Pending") {
+            return { state: WaiterState2.RETRY, reason };
+          }
+        } catch (e6) {
+        }
+      } catch (exception) {
+        reason = exception;
+      }
+      return { state: WaiterState2.RETRY, reason };
+    };
+    var waitForLayerActive = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+    };
+    var waitUntilLayerActive = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$2);
+      return checkExceptions2(result);
+    };
+    var checkState$1 = async (client, input) => {
+      let reason;
+      try {
+        let result = await client.send(new GetLayerCommand(input));
+        reason = result;
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "Successful") {
+            return { state: WaiterState2.SUCCESS, reason };
+          }
+        } catch (e6) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "Failed") {
+            return { state: WaiterState2.FAILURE, reason };
+          }
+        } catch (e6) {
+        }
+        try {
+          const returnComparator = () => {
+            return result.LastUpdateStatus;
+          };
+          if (returnComparator() === "InProgress") {
+            return { state: WaiterState2.RETRY, reason };
+          }
+        } catch (e6) {
+        }
+      } catch (exception) {
+        reason = exception;
+      }
+      return { state: WaiterState2.RETRY, reason };
+    };
+    var waitForLayerUpdated = async (params, input) => {
+      const serviceDefaults = { minDelay: 1, maxDelay: 300 };
+      return createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
+    };
+    var waitUntilLayerUpdated = async (params, input) => {
       const serviceDefaults = { minDelay: 1, maxDelay: 300 };
       const result = await createWaiter2({ ...serviceDefaults, ...params }, input, checkState$1);
       return checkExceptions2(result);
@@ -52546,6 +52759,7 @@ var require_dist_cjs16 = __commonJS({
       CreateEventSourceMappingCommand,
       CreateFunctionCommand,
       CreateFunctionUrlConfigCommand,
+      CreateLayerCommand,
       DeleteAliasCommand,
       DeleteCapacityProviderCommand,
       DeleteCodeSigningConfigCommand,
@@ -52556,6 +52770,7 @@ var require_dist_cjs16 = __commonJS({
       DeleteFunctionConcurrencyCommand,
       DeleteFunctionEventInvokeConfigCommand,
       DeleteFunctionUrlConfigCommand,
+      DeleteLayerCommand,
       DeleteLayerVersionCommand,
       DeleteProvisionedConcurrencyConfigCommand,
       DeleteResourcePolicyCommand,
@@ -52575,6 +52790,7 @@ var require_dist_cjs16 = __commonJS({
       GetFunctionRecursionConfigCommand,
       GetFunctionScalingConfigCommand,
       GetFunctionUrlConfigCommand,
+      GetLayerCommand,
       GetLayerVersionCommand,
       GetLayerVersionByArnCommand,
       GetLayerVersionPolicyCommand,
@@ -52627,7 +52843,8 @@ var require_dist_cjs16 = __commonJS({
       UpdateFunctionCodeCommand: UpdateFunctionCodeCommand2,
       UpdateFunctionConfigurationCommand,
       UpdateFunctionEventInvokeConfigCommand,
-      UpdateFunctionUrlConfigCommand
+      UpdateFunctionUrlConfigCommand,
+      UpdateLayerCommand
     };
     var paginators = {
       paginateGetDurableExecutionHistory,
@@ -52653,7 +52870,9 @@ var require_dist_cjs16 = __commonJS({
       waitUntilFunctionUpdatedV2: waitUntilFunctionUpdatedV22,
       waitUntilFunctionActive,
       waitUntilFunctionUpdated,
-      waitUntilPublishedVersionActive
+      waitUntilPublishedVersionActive,
+      waitUntilLayerActive,
+      waitUntilLayerUpdated
     };
     var Lambda = class extends LambdaClient2 {
     };
@@ -53061,6 +53280,25 @@ var require_dist_cjs16 = __commonJS({
       IN_PROGRESS: "IN_PROGRESS",
       READY: "READY"
     };
+    var LayerLastUpdateStatusReasonCode = {
+      InternalError: "InternalError"
+    };
+    var LayerState = {
+      Active: "Active",
+      Deleting: "Deleting",
+      Failed: "Failed",
+      Pending: "Pending"
+    };
+    var LayerStateReasonCode = {
+      InternalError: "InternalError"
+    };
+    var LayerStateFilter = {
+      Active: "Active",
+      Deleting: "Deleting",
+      Failed: "Failed",
+      None: "None",
+      Pending: "Pending"
+    };
     exports2.AcceleratorConfig$ = AcceleratorConfig$;
     exports2.AcceleratorMemoryGB = AcceleratorMemoryGB;
     exports2.AccountLimit$ = AccountLimit$;
@@ -53156,6 +53394,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.CreateFunctionUrlConfigCommand = CreateFunctionUrlConfigCommand;
     exports2.CreateFunctionUrlConfigRequest$ = CreateFunctionUrlConfigRequest$;
     exports2.CreateFunctionUrlConfigResponse$ = CreateFunctionUrlConfigResponse$;
+    exports2.CreateLayer$ = CreateLayer$;
+    exports2.CreateLayerCommand = CreateLayerCommand;
+    exports2.CreateLayerRequest$ = CreateLayerRequest$;
+    exports2.CreateLayerResponse$ = CreateLayerResponse$;
     exports2.DeadLetterConfig$ = DeadLetterConfig$;
     exports2.DeleteAlias$ = DeleteAlias$;
     exports2.DeleteAliasCommand = DeleteAliasCommand;
@@ -53191,6 +53433,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.DeleteFunctionUrlConfig$ = DeleteFunctionUrlConfig$;
     exports2.DeleteFunctionUrlConfigCommand = DeleteFunctionUrlConfigCommand;
     exports2.DeleteFunctionUrlConfigRequest$ = DeleteFunctionUrlConfigRequest$;
+    exports2.DeleteLayer$ = DeleteLayer$;
+    exports2.DeleteLayerCommand = DeleteLayerCommand;
+    exports2.DeleteLayerRequest$ = DeleteLayerRequest$;
+    exports2.DeleteLayerResponse$ = DeleteLayerResponse$;
     exports2.DeleteLayerVersion$ = DeleteLayerVersion$;
     exports2.DeleteLayerVersionCommand = DeleteLayerVersionCommand;
     exports2.DeleteLayerVersionRequest$ = DeleteLayerVersionRequest$;
@@ -53333,6 +53579,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.GetFunctionUrlConfigCommand = GetFunctionUrlConfigCommand;
     exports2.GetFunctionUrlConfigRequest$ = GetFunctionUrlConfigRequest$;
     exports2.GetFunctionUrlConfigResponse$ = GetFunctionUrlConfigResponse$;
+    exports2.GetLayer$ = GetLayer$;
+    exports2.GetLayerCommand = GetLayerCommand;
+    exports2.GetLayerRequest$ = GetLayerRequest$;
+    exports2.GetLayerResponse$ = GetLayerResponse$;
     exports2.GetLayerVersion$ = GetLayerVersion$;
     exports2.GetLayerVersionByArn$ = GetLayerVersionByArn$;
     exports2.GetLayerVersionByArnCommand = GetLayerVersionByArnCommand;
@@ -53418,6 +53668,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.LastUpdateStatus = LastUpdateStatus;
     exports2.LastUpdateStatusReasonCode = LastUpdateStatusReasonCode;
     exports2.Layer$ = Layer$;
+    exports2.LayerLastUpdateStatusReasonCode = LayerLastUpdateStatusReasonCode;
+    exports2.LayerState = LayerState;
+    exports2.LayerStateFilter = LayerStateFilter;
+    exports2.LayerStateReasonCode = LayerStateReasonCode;
     exports2.LayerVersionContentInput$ = LayerVersionContentInput$;
     exports2.LayerVersionContentOutput$ = LayerVersionContentOutput$;
     exports2.LayerVersionsListItem$ = LayerVersionsListItem$;
@@ -53689,6 +53943,10 @@ var require_dist_cjs16 = __commonJS({
     exports2.UpdateFunctionUrlConfigCommand = UpdateFunctionUrlConfigCommand;
     exports2.UpdateFunctionUrlConfigRequest$ = UpdateFunctionUrlConfigRequest$;
     exports2.UpdateFunctionUrlConfigResponse$ = UpdateFunctionUrlConfigResponse$;
+    exports2.UpdateLayer$ = UpdateLayer$;
+    exports2.UpdateLayerCommand = UpdateLayerCommand;
+    exports2.UpdateLayerRequest$ = UpdateLayerRequest$;
+    exports2.UpdateLayerResponse$ = UpdateLayerResponse$;
     exports2.UpdateRuntimeOn = UpdateRuntimeOn;
     exports2.VpcConfig$ = VpcConfig$;
     exports2.VpcConfigResponse$ = VpcConfigResponse$;
@@ -53719,12 +53977,16 @@ var require_dist_cjs16 = __commonJS({
     exports2.waitForFunctionExists = waitForFunctionExists;
     exports2.waitForFunctionUpdated = waitForFunctionUpdated;
     exports2.waitForFunctionUpdatedV2 = waitForFunctionUpdatedV2;
+    exports2.waitForLayerActive = waitForLayerActive;
+    exports2.waitForLayerUpdated = waitForLayerUpdated;
     exports2.waitForPublishedVersionActive = waitForPublishedVersionActive;
     exports2.waitUntilFunctionActive = waitUntilFunctionActive;
     exports2.waitUntilFunctionActiveV2 = waitUntilFunctionActiveV2;
     exports2.waitUntilFunctionExists = waitUntilFunctionExists;
     exports2.waitUntilFunctionUpdated = waitUntilFunctionUpdated;
     exports2.waitUntilFunctionUpdatedV2 = waitUntilFunctionUpdatedV22;
+    exports2.waitUntilLayerActive = waitUntilLayerActive;
+    exports2.waitUntilLayerUpdated = waitUntilLayerUpdated;
     exports2.waitUntilPublishedVersionActive = waitUntilPublishedVersionActive;
   }
 });
