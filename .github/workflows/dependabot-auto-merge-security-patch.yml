@@ -77,10 +77,9 @@ name: dependabot-auto-merge-security-patch
 # `vulnerabilityAlerts(first: 100)` — no state filter, no pagination),
 # so on any repo with >100 lifetime alerts every open alert sits
 # outside that window and alert-state comes back empty; the gate then
-# fails closed forever and nothing ever auto-merges. Proven live on
-# rails-infrastructure-canary 2026-08-07 (170 lifetime alerts, the
-# first 100 all FIXED; gate run 31213835773 disarmed a 7-gem
-# security-patch group whose members all had OPEN alerts).
+# fails closed forever and nothing ever auto-merges. This has happened
+# on a real repo whose first 100 alerts were all FIXED, disarming a
+# security-patch group whose members all had OPEN alerts.
 #
 # If token minting, alert lookup or a lockfile read fails, the job FAILS
 # (visibly red) and withdraws any auto-merge an earlier run enabled. It
@@ -429,6 +428,7 @@ jobs:
           echo "needs-human-approval=$held"
 
       - name: Approve PR
+        id: approve
         if: ${{ steps.gate.outputs.eligible == 'true' }}
         env:
           REPO: ${{ github.repository }}
@@ -442,9 +442,19 @@ jobs:
         # is skipped when the bot already approved that same commit, so
         # checking one commit twice does not stack approvals. A review
         # of an older commit may still count toward a newer head, so if
-        # the head moved while it was posted, it is dismissed again.
+        # the head moved while it was posted, it is dismissed again. The
+        # labels are read again first, since a person can add the hold
+        # label after the gate ran: a held PR gets no approval.
         run: |
           set -euo pipefail
+          held=$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" \
+            --jq 'any(.labels[]; .name | ascii_downcase == "needs-human-approval")')
+          if [ "$held" != false ]; then
+            echo "held=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::The pull request is labeled needs-human-approval, so it is not approved."
+            exit 0
+          fi
+          echo "held=false" >> "$GITHUB_OUTPUT"
           approved=$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/reviews?per_page=100" \
             | jq -s --arg sha "$HEAD_SHA" 'add | any(.[]; .user.login == "github-actions[bot]" and .state == "APPROVED" and .commit_id == $sha)')
           review_id=""
@@ -473,11 +483,13 @@ jobs:
       # The labels are read once more right before arming, since a person
       # can add the hold label while the steps above run. A held PR is not
       # armed, and the disarm steps below withdraw the approval above.
-      # --match-head-commit makes GitHub refuse to arm (or merge) once
-      # the branch has moved past the commit this run checked.
+      # --match-head-commit makes GitHub refuse to arm once the branch
+      # has moved past the commit this run checked. GitHub does not say
+      # it checks that again at merge time, which is why every run
+      # starts by withdrawing any earlier arming.
       - name: Enable squash auto-merge
         id: arm
-        if: ${{ steps.gate.outputs.eligible == 'true' }}
+        if: ${{ steps.gate.outputs.eligible == 'true' && steps.approve.outputs.held == 'false' }}
         env:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -505,7 +517,7 @@ jobs:
       #
       # Must stay identical to the withdraw step at the start of the job.
       - name: Withdraw auto-merge from ineligible PR
-        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.arm.outputs.held == 'true') }}
+        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.approve.outputs.held == 'true' || steps.arm.outputs.held == 'true') }}
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -525,7 +537,7 @@ jobs:
           echo "auto-merge withdrawn"
 
       - name: Dismiss bot approvals of ineligible PR
-        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.arm.outputs.held == 'true') }}
+        if: ${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.approve.outputs.held == 'true' || steps.arm.outputs.held == 'true') }}
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
@@ -545,5 +557,7 @@ jobs:
       # on a red run does nothing. Say what does work instead.
       - name: Explain how to retry
         if: ${{ failure() }}
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
-          echo '::error::This run did not finish, so the PR was left for a person. Re-run is skipped by design: a re-run started by a person replays an old event, and only runs Dependabot starts may approve. To retry, comment "@dependabot rebase" on the PR, or "@dependabot recreate" if Dependabot answers that the branch is already up to date.'
+          printf '::error::This run failed, so the gate did not arm this commit. Check the step logs: if a withdraw step failed, the PR may still be armed from an earlier run, so run gh pr merge --disable-auto %s. Re-run is skipped by design, because a re-run started by a person replays an old event and only runs Dependabot starts may approve. To retry, comment "@dependabot rebase" on the PR, or "@dependabot recreate" if Dependabot says the branch is already up to date.\n' "$PR_URL"

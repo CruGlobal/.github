@@ -317,17 +317,18 @@ describe('which runs may act', () => {
     expect(step(ARM).step.id).toBe('arm')
   })
 
-  it('approves and arms only on an eligible decision', () => {
+  it('approves only on an eligible decision, and arms only after an approve step that found no hold label', () => {
+    expect(step(APPROVE).step.id).toBe('approve')
     expect(step(APPROVE).step.if).toBe("${{ steps.gate.outputs.eligible == 'true' }}")
-    expect(step(ARM).step.if).toBe("${{ steps.gate.outputs.eligible == 'true' }}")
+    expect(step(ARM).step.if).toBe("${{ steps.gate.outputs.eligible == 'true' && steps.approve.outputs.held == 'false' }}")
   })
 
   it.each([WITHDRAW, DISMISS])('%s runs on an ineligible or held PR or a failed run, but not a cancelled one', (name) => {
-    const condition = step(name).step.if
-    expect(condition).toContain('!cancelled()')
-    expect(condition).toContain('failure()')
-    expect(condition).toContain("steps.gate.outputs.eligible == 'false'")
-    expect(condition).toContain("steps.arm.outputs.held == 'true'")
+    expect(step(name).step.if).toBe("${{ !cancelled() && (failure() || steps.gate.outputs.eligible == 'false' || steps.approve.outputs.held == 'true' || steps.arm.outputs.held == 'true') }}")
+  })
+
+  it(`${RETRY} runs only when the job failed`, () => {
+    expect(step(RETRY).step.if).toBe('${{ failure() }}')
   })
 })
 
@@ -683,12 +684,12 @@ describe(APPROVE, () => {
   const posts = (result) => result.calls.filter((c) => c.includes('-X POST'))
   const dismissals = (result) => result.calls.filter((c) => c.includes('-X PUT'))
 
-  async function approve (reviews, { head = HEAD, posted = { id: 4242 }, dismissFails = false } = {}) {
+  async function approve (reviews, { head = HEAD, labels = ['dependencies'], posted = { id: 4242 }, dismissFails = false } = {}) {
     return run(APPROVE, {
       routes: {
         [REVIEWS]: Array.isArray(reviews) ? { body: reviews } : reviews,
         [POST]: { body: posted },
-        ...pull({ sha: head }),
+        ...pull({ sha: head, labels }),
         [dismissal(4242)]: dismissFails ? { status: 422, body: { message: 'Validation Failed' } } : { body: {} }
       }
     })
@@ -697,8 +698,24 @@ describe(APPROVE, () => {
   it('approves the commit this run checked, by its sha', async () => {
     const result = await approve([])
     expect(result.status, result.stdout + result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ held: 'false' })
     expect(posts(result)).toEqual([APPROVAL])
     expect(dismissals(result)).toEqual([])
+  })
+
+  it.each(['needs-human-approval', 'Needs-Human-Approval'])('posts no approval when the label %s was added after the gate', async (label) => {
+    const result = await approve([], { labels: ['dependencies', label] })
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    expect(result.outputs).toEqual({ held: 'true' })
+    expect(posts(result)).toEqual([])
+    expect(result.calls).toEqual([`api repos/${REPO}/pulls/${PR} --jq any(.labels[]; .name | ascii_downcase == "needs-human-approval")`])
+  })
+
+  it('fails, approving nothing, when the labels cannot be read', async () => {
+    const result = await run(APPROVE, { routes: { [REVIEWS]: { body: [] }, [POST]: { body: { id: 4242 } } } })
+    expect(result.status).not.toBe(0)
+    expect(posts(result)).toEqual([])
+    expect(result.outputs).toEqual({})
   })
 
   it('does not approve again a commit the bot already approved', async () => {
@@ -892,12 +909,15 @@ describe('a new run on a PR an earlier run armed', () => {
 })
 
 describe(RETRY, () => {
-  it('runs only when the job failed, and says how to get a run that may act', async () => {
-    expect(step(RETRY).step.if).toBe('${{ failure() }}')
+  it('says the commit was not armed, how to disarm by hand, and how to get a run that may act', async () => {
     const result = await run(RETRY)
     expect(result.status, result.stdout + result.stderr).toBe(0)
-    expect(result.stdout).toMatch(/^::error::/)
+    expect(result.stdout.trim().split('\n')).toHaveLength(1)
+    expect(result.stdout).toMatch(/^::error::This run failed, so the gate did not arm this commit\./)
+    expect(result.stdout).toContain(`gh pr merge --disable-auto ${PR_URL}`)
     expect(result.stdout).toContain('Re-run is skipped by design')
-    expect(result.stdout).toContain('@dependabot rebase')
+    expect(result.stdout).toContain('"@dependabot rebase"')
+    expect(result.stdout).toContain('"@dependabot recreate"')
+    expect(result.stdout).not.toContain('left for a person')
   })
 })
