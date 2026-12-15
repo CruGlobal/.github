@@ -1,7 +1,8 @@
 import * as core from '@actions/core'
 import { getOctokit } from '@actions/github'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
-import { AttemptNotAuthorized, assertAttemptAuthorized } from './v2/attempt-guard.js'
+import { AttemptNotAuthorized, assertAttemptAuthorized, currentRunAttempt } from './v2/attempt-guard.js'
 import { shaFromTags } from './flightdeck-release-event.js'
 import {
   HotfixRefusal,
@@ -33,7 +34,8 @@ import {
 //                 check passed earlier in the same job, because the push is
 //                 made with a token that can write to every app repo, or
 //                 with a GitHub App's token (push-token) when the caller
-//                 named one.
+//                 named one. With start-fresh, it starts the branch again
+//                 from the commit production runs and says what it dropped.
 //   report        hotfix.yml, after the build is dispatched: say in the run
 //                 summary whether the app's own CI ran on the hotfix branch.
 //                 Never fails the run.
@@ -127,6 +129,124 @@ export function pushCredential ({ asApp, token }) {
   return { token }
 }
 
+// start-fresh as hotfix.yml passes it, from a boolean input: "true" or
+// "false", or empty from a caller that does not pass it. Anything else is
+// refused before anything is read, rather than read as false, which would
+// quietly add the fix on top of a branch the caller asked to start again.
+export function startFreshFlag (value) {
+  const flag = String(value ?? '').trim().toLowerCase()
+  if (flag === 'true') return { startFresh: true }
+  if (flag === '' || flag === 'false') return { startFresh: false }
+  return { refusal: `start-fresh must be true or false, not '${oneLine(value)}'; refusing to cut a hotfix. Nothing was pushed` }
+}
+
+// How to try a start-fresh run again after a refusal that says to try again
+// or an error, when no expected-head was given. A re-run cannot tell whether
+// this attempt pushed, so it refuses (start_fresh_rerun) when it would drop
+// commits; a new run does not. With expected-head, a re-run that finds the
+// branch still at that head goes on, so the usual advice stands.
+const FRESH_RETRY = 'This run had start-fresh, so try again with a new run of this workflow, not a re-run: a re-run cannot tell whether this attempt pushed, so it refuses (start_fresh_rerun) when it would drop commits'
+const RETRY_REASONS = new Set([REASONS.ledgerUnavailable, REASONS.pushRefused])
+
+// The run summary is Markdown, and a commit subject is text anyone who can
+// push to the app repo wrote, so every ASCII punctuation mark Markdown could
+// read is escaped with a backslash, which Markdown shows as the mark itself.
+const markdownText = (text) => String(text ?? '').replace(/[\\`*_{}[\]()<>#+\-.!|~&]/g, (mark) => `\\${mark}`)
+
+// How many dropped commits the notice names, and the summary lists, before
+// "and N more". The log lists every one.
+const NOTICE_DROPPED = 10
+const SUMMARY_DROPPED = 50
+
+const commits = (count) => `${count} ${count === 1 ? 'commit' : 'commits'}`
+
+// The first few of `list` ({ sha, subject }) for a notice, by short sha and
+// subject, then how many more.
+function noticeList (list) {
+  const listed = list.slice(0, NOTICE_DROPPED).map(({ sha, subject }) => `${short(sha)} ${subject}`).join('; ')
+  return list.length > NOTICE_DROPPED ? `${listed}; and ${list.length - NOTICE_DROPPED} more (see the log)` : listed
+}
+
+// The same for the run summary, as Markdown list items under a line.
+function summaryList (list) {
+  const more = list.length > SUMMARY_DROPPED ? [`  - and ${list.length - SUMMARY_DROPPED} more (see the log)`] : []
+  return [...list.slice(0, SUMMARY_DROPPED).map(({ sha, subject }) => `  - \`${short(sha)}\` ${markdownText(subject)}`), ...more]
+}
+
+// What start-fresh cannot undo, said wherever it says what it dropped.
+const OLDER_CANDIDATE = "A candidate already built from a dropped commit can still be promoted until this hotfix's candidate replaces it on release-candidate, and if this hotfix's build fails, nothing replaces it. Don't promote a candidate built before this run"
+
+// What start-fresh did, in one line for the notice, or '' when it was not
+// asked for.
+export function startFreshNotice ({ release, branch, base, commit, startFresh }) {
+  if (!startFresh) return ''
+  const at = `${short(base)}, the commit production runs for ${release}`
+  switch (startFresh.outcome) {
+    case 'no_branch':
+      return `start-fresh: ${branch} did not exist, so there was nothing to drop; it was cut from ${at}, as usual`
+    case 'at_base':
+      return `start-fresh: ${branch} was already at ${at}, so there was nothing to drop`
+    case 'only_this_fix':
+      return `start-fresh: ${branch} already held only a cherry-pick of ${short(commit)} on top of ${at}, so there was nothing to drop`
+    default: {
+      const { dropped } = startFresh
+      if (dropped.length === 0) {
+        return `start-fresh: ${branch} was at ${short(startFresh.from)}, which holds no commit that ${release} does not, and was started again from ${at}`
+      }
+      return `start-fresh: ${branch} was at ${short(startFresh.from)} and was started again from ${at}, dropping ${commits(dropped.length)}: ${noticeList(dropped)}. ${OLDER_CANDIDATE}`
+    }
+  }
+}
+
+// A warning when start-fresh dropped a commit with a release tag, which
+// production ran at some point, or could not tell; '' otherwise. A rollback
+// past that release is what start-fresh is for, so this never refuses: it
+// only says what it means if the ledger is wrong.
+export function startFreshWarning ({ release, startFresh }) {
+  if (startFresh?.outcome !== 'replaced' || startFresh.dropped.length === 0) return ''
+  if (startFresh.releasedUnknown) {
+    return `start-fresh could not read the app repo's release tags (${startFresh.releasedUnknown}), so it could not tell whether production ever ran a commit it dropped. If one has a release-* tag and the deployment ledger missed a write, production may run that release now, and then the next promote takes that fix out of production`
+  }
+  const { released } = startFresh
+  if (released.length === 0) return ''
+  const tags = released.flatMap(({ tags }) => tags)
+  const one = tags.length === 1
+  const those = one ? tags[0] : 'those releases'
+  const named = released.map(({ sha, tags }) => `${short(sha)} (${tags.join(', ')})`).join(', ')
+  return `start-fresh dropped ${released.length === 1 ? 'a commit' : 'commits'} with a release tag, so production ran ${one ? 'that release' : 'those releases'} at some point: ${named}. The deployment ledger says production runs ${release} now. After a rollback past ${those}, dropping ${released.length === 1 ? 'it' : 'them'} is what start-fresh is for. But if the ledger missed a write, production may run ${those} now, and then the next promote takes ${released.length === 1 ? 'that fix' : 'those fixes'} out of production`
+}
+
+// The run summary's lines for start-fresh, or none when it was not asked
+// for.
+function startFreshSummary ({ startFresh }) {
+  if (!startFresh) return []
+  if (startFresh.outcome !== 'replaced') return ['- start-fresh: there was nothing on the branch to drop.']
+  const { dropped } = startFresh
+  if (dropped.length === 0) return [`- start-fresh: the branch was at \`${short(startFresh.from)}\`, which holds nothing the release does not. It was started again from the commit production runs.`]
+  return [
+    `- start-fresh: the branch was at \`${short(startFresh.from)}\`. It was started again from the commit production runs, dropping ${commits(dropped.length)}:`,
+    ...summaryList(dropped),
+    `- ${OLDER_CANDIDATE}.`
+  ]
+}
+
+// Log lines that hold commit subjects, which anyone who can push to the app
+// repo wrote. A plain log line is not a workflow command's data, and the
+// runner's older command parser acts on "##[" anywhere in one, so a subject
+// could mask text, set an output or stop commands. The lines go out with
+// workflow commands stopped, under a token no subject can know, and
+// commands start again after them.
+function logUntrusted (lines) {
+  if (lines.length === 0) return
+  const token = `hotfix-${randomUUID()}`
+  core.info(`::stop-commands::${token}`)
+  try {
+    for (const line of lines) core.info(line)
+  } finally {
+    core.info(`::${token}::`)
+  }
+}
+
 async function runCut ({ env, readLedger }) {
   try {
     assertAttemptAuthorized('push a hotfix branch', env)
@@ -138,6 +258,11 @@ async function runCut ({ env, readLedger }) {
   const { token: pushToken, refusal } = pushCredential({ asApp: core.getInput('push-as-app'), token: core.getInput('push-token') })
   if (refusal) {
     refuse(refusal, 'push_app_failed')
+    return
+  }
+  const fresh = startFreshFlag(core.getInput('start-fresh'))
+  if (fresh.refusal) {
+    refuse(fresh.refusal, REASONS.invalidInput)
     return
   }
   if (pushToken) {
@@ -155,7 +280,12 @@ async function runCut ({ env, readLedger }) {
       commit: core.getInput('commit'),
       expectedRelease: core.getInput('expected-release'),
       readLedger,
-      pushToken
+      pushToken,
+      startFresh: fresh.startFresh,
+      expectedHead: core.getInput('expected-head'),
+      // A re-run of a start-fresh run cannot tell whether an earlier attempt
+      // pushed (see startFreshPlan in src/v2/hotfix.js).
+      rerun: Number(currentRunAttempt(env)) > 1
     })
     core.setOutput('release', result.release)
     core.setOutput('branch', result.branch)
@@ -165,29 +295,40 @@ async function runCut ({ env, readLedger }) {
     core.setOutput('pushed', String(result.pushed))
     core.setOutput('already-applied', String(result.alreadyApplied))
     for (const warning of result.warnings) core.warning(warning, { title: 'Hotfix build may not run' })
+    // Every commit start-fresh dropped goes in the log; the notice names the
+    // first few.
+    logUntrusted((result.startFresh?.dropped ?? []).map(({ sha, subject }) => `start-fresh dropped ${sha} ${subject}`))
+    const freshNotice = startFreshNotice(result)
+    if (freshNotice) core.notice(freshNotice, { title: 'Hotfix start-fresh' })
+    const freshWarning = startFreshWarning(result)
+    if (freshWarning) core.warning(freshWarning, { title: 'Hotfix start-fresh dropped a release' })
 
     // "Already has a cherry-pick of" is what the run knows: the pick is on
     // the branch. A later pick of a revert could have undone its change.
     const what = result.alreadyApplied
       ? `${result.branch} already has a cherry-pick of ${short(result.commit)} (${short(result.appliedAs)}), so nothing new was pushed. The build is dispatched again; it reuses the candidate when this commit was already built`
-      : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}`
+      : `cherry-picked ${short(result.commit)} from ${result.defaultBranch} onto ${result.branch} as ${short(result.head)} and pushed the branch${pushedAs}${result.startFresh?.outcome === 'replaced' ? ', replacing it with a force push (start-fresh)' : ''}`
     core.notice(what, { title: 'Hotfix branch' })
     await writeSummary([
       `## Hotfix for ${result.release}`,
       '',
       `- Production runs \`${result.release}\`, commit \`${short(result.base)}\`. The hotfix branch starts there, not at the tip of \`${result.defaultBranch}\`.`,
       `- Fix: \`${short(result.commit)}\` from \`${result.defaultBranch}\`, cherry-picked with \`-x\`.`,
+      ...startFreshSummary(result),
       result.alreadyApplied
         ? `- \`${result.branch}\` already has a cherry-pick of this fix (\`${short(result.appliedAs)}\`). Nothing new was pushed.`
         : `- Pushed \`${result.branch}\` at \`${short(result.head)}\`${pushedAs}.`,
-      ...result.warnings.map((warning) => `- :warning: ${warning}`)
+      ...result.warnings.map((warning) => `- :warning: ${warning}`),
+      // It can hold the git error text from reading the tags.
+      ...(freshWarning ? [`- :warning: ${markdownText(freshWarning)}`] : [])
     ])
   } catch (error) {
+    const freshRetry = fresh.startFresh && !core.getInput('expected-head').trim()
     if (error instanceof HotfixRefusal) {
-      refuse(error.message, error.reason)
+      refuse(freshRetry && RETRY_REASONS.has(error.reason) ? `${error.message}. ${FRESH_RETRY}` : error.message, error.reason)
       return
     }
-    core.setFailed(`the hotfix run could not finish (${oneLine(error.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build`)
+    core.setFailed(`the hotfix run could not finish (${oneLine(error.message)}). If the error came after the push, re-run it: a re-run finds the fix already on the branch and only dispatches the build${freshRetry ? `. If it came before the push, ${FRESH_RETRY.charAt(0).toLowerCase()}${FRESH_RETRY.slice(1)}` : ''}`)
   }
 }
 

@@ -68,6 +68,32 @@ inputs:
       or empty leaves push-token optional. cut.
     required: false
     default: 'false'
+  start-fresh:
+    description: >-
+      true starts the hotfix branch again from the commit production runs,
+      dropping every commit on it, and picks the fix onto that. A branch that
+      exists and is not at that commit is replaced with a force push that
+      carries a lease on its head as the run read it; otherwise the push is a
+      plain one. The run lists what it dropped. A re-run (a run attempt
+      after the first) without expected-head that would drop commits refuses
+      (start_fresh_rerun), since it cannot tell whether an earlier attempt
+      pushed. false or empty adds the fix on top of the branch, as before.
+      Anything else refuses the run (invalid_input) before anything is read.
+      cut.
+    required: false
+    default: 'false'
+  expected-head:
+    description: >-
+      With start-fresh, the full sha of the hotfix branch's head as the
+      person saw it. start-fresh then drops commits only from that head: a
+      branch that moved is refused (branch_moved) unless start-fresh would
+      drop nothing from it, and a re-run may drop them, since a branch still
+      at that head was never pushed by an earlier attempt. Empty, the
+      default, leaves the lease on the head as the run read it. Given without
+      start-fresh, or not a full sha, it refuses the run (invalid_input).
+      cut.
+    required: false
+    default: ''
   github-token:
     description: >-
       Token that can read the app repo's branches, commits and workflow runs.

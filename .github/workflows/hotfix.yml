@@ -27,7 +27,9 @@ name: Hotfix
 #      (see src/v2/hotfix.js for why each of these is refused).
 #   4. Cut hotfix/<release tag> from the commit the ledger records for that
 #      release, or add to the branch when it already exists (an earlier fix
-#      for the same release that has not been promoted yet). The commit comes
+#      for the same release that has not been promoted yet). With
+#      start-fresh, start the branch again from that commit instead, dropping
+#      what is on it (see "Starting the branch again" below). The commit comes
 #      from the ledger, not from the release's git tag: promote's GitHub
 #      Release makes that tag, but only best effort, so some releases have
 #      none.
@@ -35,11 +37,16 @@ name: Hotfix
 #      pick that changes a file under .github/workflows (see below); nothing
 #      is pushed.
 #   6. Read the ledger again, then push the branch. A plain push, never
-#      forced, and only to hotfix/<release tag>. This workflow never pushes
-#      to the default branch and never deletes a branch. It pushes as the
-#      GitHub App the caller names in push-app-client-id, with a token for
-#      the app repo alone and contents: write alone (see "Pushing as a
-#      GitHub App" below), or with authz-token when the caller names none.
+#      forced, and only to hotfix/<release tag>. The one exception is a
+#      start-fresh run that replaces a branch that exists: a force push with
+#      a lease on the branch's head as the run read it, so a branch that
+#      moved in the meantime is refused (branch_moved), not overwritten. With
+#      start-fresh and no branch yet, or a branch already at the release's
+#      commit, the push is a plain one. This workflow never pushes to the
+#      default branch and never deletes a branch. It pushes as the GitHub App
+#      the caller names in push-app-client-id, with a token for the app repo
+#      alone and contents: write alone (see "Pushing as a GitHub App" below),
+#      or with authz-token when the caller names none.
 #   7. Dispatch the app's .github/workflows/pipeline-v2.yml on the branch. It
 #      builds a candidate with build-candidate.yml, whose hotfix check accepts
 #      only the live release plus clean cherry-picks of default-branch
@@ -53,25 +60,88 @@ name: Hotfix
 # no_production, invalid_input, ledger_unavailable, production_moved,
 # release_commit_unknown, not_on_default_branch, merge_commit,
 # already_in_release, workflow_change, cherry_pick_conflict, branch_not_clean,
-# branch_moved, push_refused or no_pipeline), and none of them leaves anything
-# pushed. ledger_unavailable means the deployment ledger could not be read: try
-# again later. production_moved means it answered, and production does not
-# run expected-release. push_refused means the app repo refused the push
-# itself (a ruleset, or a token that may not write hotfix/* branches), so a
-# re-run is refused the same way until that changes: on a repo whose ruleset
-# lets only a GitHub App write them, push as that App (see "Pushing as a
-# GitHub App" below) or lift the ruleset. With push-app-client-id set,
-# push_app_failed means the App could not be set up to push (its settings,
+# branch_moved, push_refused, start_fresh_rerun or no_pipeline), and none of
+# them leaves anything pushed. ledger_unavailable means the deployment ledger
+# could not be read: try again later. production_moved means it answered, and
+# production does not run expected-release. push_refused means the app repo
+# refused the push itself (a ruleset, or a token that may not write hotfix/*
+# branches), so a re-run is refused the same way until that changes: on a repo
+# whose ruleset lets only a GitHub App write them, push as that App (see
+# "Pushing as a GitHub App" below) or lift the ruleset. With push-app-client-id
+# set, push_app_failed means the App could not be set up to push (its settings,
 # its key or its token), also before anything is pushed.
 #
 # Re-runs and repeats are safe. A run whose fix is already on the branch
 # pushes nothing and dispatches the build again; build-candidate reuses the
-# candidate already built for that commit. Two runs for one app wait for each
-# other (the concurrency group below), so the second sees the first's commit
-# and adds to it. GitHub keeps only one run waiting, and a newer one cancels
-# the one already waiting; a cancelled run changed nothing and can be started
-# again. A run the deploy gate started has used up its signed request by
-# then, so starting it again takes a new request from the gate.
+# candidate already built for that commit. A re-run of a start-fresh run has
+# one more rule (see below). Two runs for one app wait for each other (the
+# concurrency group below), so the second sees the first's commit and adds to
+# it, or, with start-fresh, drops it (or refuses, when its expected-head was
+# taken before the first pushed). GitHub keeps only one run waiting, and a
+# newer one cancels the one already waiting; a cancelled run changed nothing
+# and can be started again. A run the deploy gate started has used up its
+# signed request by then, so starting it again takes a new request from the
+# gate.
+#
+# Starting the branch again (start-fresh). By default a run adds its fix on
+# top of an existing hotfix/<release tag>, so several fixes can stack up and
+# ship in one promote. That also means every pick already on the branch ships
+# with the next fix, and on an app repo whose ruleset lets only the GitHub
+# App write hotfix/* branches, nobody can reset the branch by hand. Set
+# start-fresh to true when what is on the branch should not ship:
+#
+#   - a fix was cut onto the branch but never promoted, and should not go
+#     out now, or
+#   - production was rolled back past a hotfix of this release, and the
+#     branch still holds that hotfix.
+#
+# The run then starts the branch again from the commit production runs (the
+# commit a new branch starts at), picks the fix onto it, and replaces the
+# branch with a force push. That push carries a lease on the branch's head as
+# the run read it, so a branch that moved in the meantime is refused
+# (branch_moved), never overwritten. Every other check runs as before. The
+# run's notice and summary list the commits it dropped, by short sha and
+# subject, and its log lists every one. A dropped commit with a release tag
+# gets a warning: production ran it once. After a rollback past that release,
+# dropping it is what start-fresh is for, but if the deployment ledger missed
+# a write, production may run it now, and the next promote takes that fix out
+# of production.
+#
+# That lease only covers the run itself. Pass expected-head, the branch's head
+# as the person saw it, to cover the time before the run too: another run's
+# fix that landed after the person looked would otherwise be dropped without
+# anyone choosing to. With expected-head, a branch that is not at that head is
+# refused (branch_moved) unless start-fresh would drop nothing from it. A
+# caller that shows the person what is on the branch before they ask should
+# pass the head it showed.
+#
+# When the branch does not exist, start-fresh changes nothing, and the push
+# is a plain one. When it is already at the commit production runs, or holds
+# only a cherry-pick of this same fix on top of it, there is nothing to drop
+# and the run says so; a branch at that commit gets a plain push too, and one
+# that holds the pick gets none. That is also how a re-run of a start-fresh
+# run that pushed finds it, so the re-run pushes nothing.
+#
+# A re-run (a run attempt after the first) cannot tell whether its first
+# attempt pushed. When the branch holds more than that, the commits may be
+# what the run was asked to drop, or fixes other runs added after the first
+# attempt pushed. So a re-run without expected-head that would drop commits
+# is refused (start_fresh_rerun): nothing is pushed and no build is
+# dispatched. Start a new run instead, with start-fresh to drop them or
+# without it to keep them. With expected-head, a re-run that finds the branch
+# still at that head starts it again as asked: a push by an earlier attempt
+# would have moved it.
+#
+# To keep one of the dropped fixes, run the hotfix for it again afterwards,
+# without start-fresh. A branch the cut refuses as branch_not_clean can be
+# dropped the same way. Where a ruleset guards hotfix/* branches, it must let
+# the pusher force-push them too, or the push is refused (push_refused).
+#
+# What start-fresh cannot stop: a candidate already built from a dropped
+# commit stays on release-candidate, and can be promoted, until the new
+# hotfix's candidate replaces it there. If the new hotfix's build fails,
+# nothing replaces it. So don't promote a candidate built before a
+# start-fresh run.
 #
 # Production can move after the push. A hotfix only ever ships on top of the
 # release production runs: build-candidate refuses to build a hotfix branch
@@ -200,6 +270,44 @@ on:
           The release production runs, release-[<yyyy-mm-dd>-]<n> (the
           release- prefix is optional). The run is refused unless production
           is still running it.
+      start-fresh:
+        type: boolean
+        required: false
+        default: false
+        description: >-
+          true starts hotfix/<release tag> again from the commit production
+          runs, dropping every commit already on it, then picks commit onto
+          that and replaces the branch with a force push. The push carries a
+          lease on the branch's head as the run read it, so a branch that
+          moved in the meantime is refused (branch_moved), not overwritten.
+          Use it when a fix was cut onto the branch but not promoted and
+          should not ship, or when production was rolled back past a hotfix
+          of this release. The run lists the commits it dropped. With no
+          branch, or a branch with nothing to drop, the run does what it
+          would without start-fresh. It cannot stop a candidate already
+          built from a dropped commit: that one can still be promoted until
+          the new hotfix's candidate replaces it on release-candidate, or for
+          as long as it stays there if the new build fails, so don't promote
+          a candidate built before the run. false, the default, adds the fix
+          on top of the branch as before, so several fixes can ship in one
+          promote. The hotfix action checked out at workflow-ref must have
+          the start-fresh code (the release that added this input, or
+          later); with an older one, true refuses the run (invalid_input).
+          A re-run without expected-head that would drop commits is refused
+          (start_fresh_rerun); start a new run instead.
+      expected-head:
+        type: string
+        required: false
+        default: ''
+        description: >-
+          With start-fresh, the full sha of hotfix/<release tag>'s head as
+          the person saw it before asking to start it again. start-fresh then
+          drops commits only from that head: a branch that moved is refused
+          (branch_moved) unless start-fresh would drop nothing from it. A
+          re-run that finds the branch still at that head starts it again, as
+          the first attempt would have. Empty, the default, leaves the lease
+          on the branch's head as the run read it. Given without
+          start-fresh, or not a full sha, it refuses the run (invalid_input).
       trusted-automation-actor-ids:
         type: string
         required: false
@@ -584,6 +692,25 @@ jobs:
           fetch-depth: 0
           path: app
 
+      # The hotfix action comes from workflow-ref, which can be an older
+      # release than this file. One without the start-fresh code would ignore
+      # the input and add the fix on top of the branch the caller asked to
+      # start again. The code that runs is the action's dist/hotfix.js, not
+      # its action.yml, and a bot rebuilds dist/ only after a merge, so a ref
+      # whose action.yml takes start-fresh can still run code from before it.
+      # So the check looks in dist/hotfix.js for text only the start-fresh
+      # code has: its refusal of an expected-head given without start-fresh,
+      # which came in the same release, so the check covers both inputs.
+      - name: Check the hotfix action can start the branch again
+        if: inputs.start-fresh
+        env:
+          WORKFLOW_REF: ${{ inputs.workflow-ref }}
+        run: |
+          if ! grep -Fq 'expected-head is only read with start-fresh' "$GITHUB_WORKSPACE/cru-github-actions/dist/hotfix.js"; then
+            echo "::error title=invalid_input::start-fresh is true, but the hotfix action's built code (dist/hotfix.js) at workflow-ref ${WORKFLOW_REF//[$'\r\n']/ } has no start-fresh, so it would add the fix on top of the branch instead of starting it again. Point workflow-ref at the CruGlobal/.github release that added start-fresh, or a later one (a branch's dist/ is rebuilt only once it merges); refusing to cut a hotfix. Nothing was pushed"
+            exit 1
+          fi
+
       # Who pushes the hotfix branch: the caller's GitHub App when it set
       # push-app-client-id, push-app-key-secret-id and push-app-key-role-arn,
       # or authz-token, as before, when it set none of them. A mix is a mistake
@@ -888,6 +1015,8 @@ jobs:
           project-name: ${{ inputs.project-name }}
           commit: ${{ inputs.commit }}
           expected-release: ${{ inputs.expected-release }}
+          start-fresh: ${{ inputs.start-fresh }}
+          expected-head: ${{ inputs.expected-head }}
           # Empty, and false, unless the caller set the App up above.
           push-as-app: ${{ steps.push-app.outputs.enabled }}
           push-token: ${{ steps.push-token.outputs.token }}
