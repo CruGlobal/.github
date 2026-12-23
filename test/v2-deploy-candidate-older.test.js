@@ -157,7 +157,7 @@ describe('deploy-candidate.yml older-candidate guard, wiring', () => {
   })
 
   it('leaves the stage-less verify job as it was', () => {
-    const names = workflow.jobs['verify-candidate-aws'].steps.map((step) => step.name)
+    const names = workflow.jobs['verify-candidate'].steps.map((step) => step.name)
     expect(names).not.toContain(OLDER)
   })
 })

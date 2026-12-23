@@ -49,6 +49,7 @@ vi.mock('../src/v2/resolve-lambda.js', () => ({ resolveLambda: vi.fn() }))
 import * as gcp from '../src/gcp.js'
 import { run } from '../src/resolve-image.js'
 import { imageIndex, serveRegistry } from './support/registry-fixture.js'
+import { evaluateCondition } from './support/workflow-steps.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const WORKFLOWS = path.join(root, '.github/workflows')
@@ -108,12 +109,20 @@ function environment (list) {
 // these steps use. Missing step outputs are '' exactly as on a runner.
 function evaluate (value, context) {
   return String(value).replace(/\$\{\{\s*([^}]+?)\s*\}\}/g, (_match, expr) => {
-    const step = expr.match(/^steps\.([\w-]+)\.outputs\.([\w-]+)$/)
-    if (step) return context.steps[step[1]]?.[step[2]] ?? ''
-    if (expr in context.values) return context.values[expr]
-    throw new Error(`test does not know how to evaluate ${expr}`)
+    if (picksByMode(expr)) return evaluateCondition(expr, name => valueOf(name, context))
+    return valueOf(expr, context)
   })
 }
+function valueOf (name, context) {
+  const step = name.match(/^steps\.([\w-]+)\.outputs\.([\w-]+)$/)
+  if (step) return context.steps[step[1]]?.[step[2]] ?? ''
+  if (name in context.values) return context.values[name]
+  throw new Error(`test does not know how to evaluate ${name}`)
+}
+
+// A stage-less app (RcMode "verify") takes a few steps and inputs of its own
+// in the same job as an app with a stage environment.
+const picksByMode = expr => /^needs\.lookup\.outputs\.rc-mode [!=]= 'verify'/.test(expr ?? '')
 
 // Run one resolve-image step with the inputs the workflow gives it.
 async function runResolve (step, context) {
@@ -130,6 +139,8 @@ async function runResolve (step, context) {
 
 // Run one `run:` step the way the runner does (bash -eo pipefail), with its
 // env block evaluated, and return its exit status and GITHUB_OUTPUT values.
+// With context.ledger set, curl is a fake that answers the deployment ledger
+// with it.
 // With context.github set, curl is a fake that answers a compare of two
 // commits with it, and a read of the branches whose head is a commit with
 // context.heads (none unless given), and writes each URL it was given to
@@ -142,13 +153,14 @@ function runScript (step, context) {
   const output = path.join(scratch, `output-${Math.random().toString(36).slice(2)}`)
   writeFileSync(output, '')
   let PATH = process.env.PATH
-  if (context.github) {
+  if (context.github || context.ledger) {
     mkdirSync(fakeBin, { recursive: true })
     writeFileSync(path.join(fakeBin, 'curl'), [
       '#!/bin/bash',
       'for arg; do url="$arg"; done',
       `printf '%s\\n' "$url" >> '${githubCalls}'`,
       'case "$url" in',
+      `  *//deploys.cru.org/deployments*) printf '%s' '${JSON.stringify(context.ledger ?? {})}' ;;`,
       `  */branches-where-head) printf '%s' '${JSON.stringify(context.heads ?? [])}' ;;`,
       `  *) printf '%s' '${JSON.stringify(context.github)}' ;;`,
       'esac',
@@ -157,7 +169,7 @@ function runScript (step, context) {
     chmodSync(path.join(fakeBin, 'curl'), 0o755)
     PATH = `${fakeBin}:${PATH}`
   }
-  const env = Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, evaluate(v, context)]))
+  const env = Object.fromEntries(Object.entries({ ...context.env, ...step.env }).map(([k, v]) => [k, evaluate(v, context)]))
   const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', evaluate(step.run, context)], {
     env: { PATH, GITHUB_OUTPUT: output, ...env },
     encoding: 'utf8'
@@ -172,6 +184,7 @@ function runScript (step, context) {
 // steps for real and failing the job where the runner would.
 async function runJob (job, context, untilId) {
   for (const step of job.steps) {
+    if (picksByMode(step.if) && !evaluateCondition(step.if, name => valueOf(name, context))) continue
     if (step.uses === RESOLVE) {
       const { outputs, failure } = await runResolve(step, context)
       context.steps[step.id] = outputs
@@ -362,7 +375,8 @@ describe('promote (Cloud Run)', () => {
     steps: {},
     values: {
       'inputs.project-name': 'example-app',
-      'needs.lookup.outputs.rc-project-id': PROJECT
+      'needs.lookup.outputs.rc-project-id': PROJECT,
+      'needs.lookup.outputs.rc-mode': 'deploy'
     }
   })
 
@@ -406,5 +420,35 @@ describe('promote (Cloud Run)', () => {
 
     expect(result.failedAt).toBe('resolve')
     expect(result.failure).toMatch(/web splits its traffic between revisions/)
+  })
+
+  // Nothing runs on release-candidate for a stage-less app, so no Cloud Run
+  // call may decide what is promoted.
+  describe('of a stage-less app', () => {
+    const stageless = (items) => {
+      const base = context()
+      return {
+        ...base,
+        env: { PROJECT_NAME: 'example-app' },
+        values: { ...base.values, 'needs.lookup.outputs.rc-mode': 'verify' },
+        ledger: { Items: items }
+      }
+    }
+
+    it('takes the candidate the ledger says was verified, without asking Cloud Run', async () => {
+      const { context: done } = await runJob(promoteJob, stageless([{ Revision: 'candidate-10013', Digest: 'sha256:bbb' }]), 'release')
+
+      expect(done.steps['ledger-candidate']).toEqual({ revision: 'candidate-10013', digest: 'sha256:bbb' })
+      expect(done.steps.resolve).toMatchObject({ image: NEW, digest: 'sha256:bbb' })
+      expect(done.steps.release).toEqual({ candidate: 'candidate-10013', release: 'release-10013' })
+      expect(gcp.cloudrunListServices).not.toHaveBeenCalled()
+    })
+
+    it('stops when the ledger has no verified candidate', async () => {
+      const result = await runJob(promoteJob, stageless([]), 'release')
+
+      expect(result.failedAt).toBe('ledger-candidate')
+      expect(result.stdout).toContain('no release-candidate ledger row with a digest for example-app')
+    })
   })
 })

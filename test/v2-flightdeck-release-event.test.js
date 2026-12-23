@@ -890,7 +890,7 @@ describe('release event wiring', () => {
     expect(eventSteps.map((entry) => entry.id)).toEqual([
       'promote:promote-gcp', 'promote:promote-aws',
       'rollback:rollback-gcp', 'rollback:rollback-aws',
-      'deploy-candidate:deploy-candidate-gcp', 'deploy-candidate:deploy-candidate-aws', 'deploy-candidate:verify-candidate-aws'
+      'deploy-candidate:deploy-candidate-gcp', 'deploy-candidate:deploy-candidate-aws', 'deploy-candidate:verify-candidate'
     ])
   })
 
@@ -1000,10 +1000,10 @@ describe('release event wiring', () => {
     expect(event).not.toHaveProperty('rollback_safe')
   })
 
-  describe('verify-candidate-aws (stage-less)', () => {
+  describe('verify-candidate (stage-less)', () => {
     // Looked up inside each test, so a missing step fails these tests by name.
     const verify = () => {
-      const { job, step } = stepOf('deploy-candidate:verify-candidate-aws')
+      const { job, step } = stepOf('deploy-candidate:verify-candidate')
       return { job, step, names: job.steps.map((s) => s.name) }
     }
 

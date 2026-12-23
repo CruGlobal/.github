@@ -100,7 +100,7 @@ describe('which workflows the rule covers', () => {
     expect(deployJobs.map(([file, id]) => `${file}:${id}`)).toEqual([
       'deploy-candidate.yml:deploy-candidate-gcp',
       'deploy-candidate.yml:deploy-candidate-aws',
-      'deploy-candidate.yml:verify-candidate-aws',
+      'deploy-candidate.yml:verify-candidate',
       'promote.yml:promote-gcp',
       'promote.yml:promote-aws',
       'rollback.yml:rollback-gcp',
@@ -242,9 +242,9 @@ describe('reads inside the deploy lock', () => {
     // seconds, 21 at most.
     ['deploy-candidate.yml', 'deploy-candidate-gcp', 'Resolve candidate image', 5, false],
     ['deploy-candidate.yml', 'deploy-candidate-aws', 'Resolve candidate image', 5, false],
-    ['deploy-candidate.yml', 'verify-candidate-aws', 'Resolve candidate image', 5, false],
-    ['deploy-candidate.yml', 'verify-candidate-aws', 'Pull the candidate image', PULL_LIMIT_MINUTES, false],
-    ['promote.yml', 'promote-gcp', 'Resolve running release-candidate image', 5, false],
+    ['deploy-candidate.yml', 'verify-candidate', 'Resolve candidate image', 5, false],
+    ['deploy-candidate.yml', 'verify-candidate', 'Pull the candidate image', PULL_LIMIT_MINUTES, false],
+    ['promote.yml', 'promote-gcp', 'Resolve release-candidate image', 5, false],
     ['promote.yml', 'promote-aws', 'Resolve release-candidate image', 5, false],
     ['rollback.yml', 'rollback-gcp', 'Resolve release image', 5, false],
     ['rollback.yml', 'rollback-aws', 'Resolve release image', 5, false],
@@ -254,6 +254,7 @@ describe('reads inside the deploy lock', () => {
     ['rollback.yml', 'rollback-aws', 'Refuse a stale rollback', 2, false],
     ['promote.yml', 'promote-gcp', 'Fetch production baseline', 1, true],
     ['promote.yml', 'promote-gcp', 'Classify rollback safety', 2, true],
+    ['promote.yml', 'promote-gcp', 'Resolve candidate from ledger (stage-less)', 2, false],
     ['promote.yml', 'promote-aws', 'Resolve candidate from ledger (stage-less)', 2, false],
     ['promote.yml', 'promote-aws', 'Fetch production baseline', 1, true],
     ['promote.yml', 'promote-aws', 'Classify rollback safety', 2, true],
@@ -263,7 +264,7 @@ describe('reads inside the deploy lock', () => {
     ['deploy-candidate.yml', 'deploy-candidate-aws', 'Check image currently on release-candidate', 5, true],
     ['deploy-candidate.yml', 'deploy-candidate-gcp', 'Older-candidate guard (newer already deployed)', 1, true],
     ['deploy-candidate.yml', 'deploy-candidate-aws', 'Older-candidate guard (newer already deployed)', 1, true],
-    ['deploy-candidate.yml', 'verify-candidate-aws', 'Check digest already verified', 1, true]
+    ['deploy-candidate.yml', 'verify-candidate', 'Check digest already verified', 1, true]
   ]
   const cases = READS.map(([file, id, name, limit, advisory]) => [`${file}:${id}: ${name}`, file, id, name, limit, advisory])
 
@@ -480,8 +481,8 @@ describe('reads inside the deploy lock, run', () => {
     })
   })
 
-  describe('promote.yml:promote-aws stage-less candidate', () => {
-    const resolve = (options) => run('promote.yml', 'promote-aws', 'Resolve candidate from ledger (stage-less)', options)
+  describe.each(['promote-gcp', 'promote-aws'])('promote.yml:%s stage-less candidate', (id) => {
+    const resolve = (options) => run('promote.yml', id, 'Resolve candidate from ledger (stage-less)', options)
 
     it('resolves the newest row with a digest, with a time limit on each try', async () => {
       const result = await resolve({ ledger: { Items: [{ Revision: 'candidate-2026-10-21-10151' }, { Revision: 'candidate-2026-10-21-10150', Digest: DIGEST }] } })
@@ -592,8 +593,8 @@ describe('reads inside the deploy lock, run', () => {
     })
   })
 
-  describe('deploy-candidate.yml:verify-candidate-aws', () => {
-    const check = (options) => run('deploy-candidate.yml', 'verify-candidate-aws', 'Check digest already verified', options)
+  describe('deploy-candidate.yml:verify-candidate', () => {
+    const check = (options) => run('deploy-candidate.yml', 'verify-candidate', 'Check digest already verified', options)
 
     it('reads the verified digest with a time limit', async () => {
       const result = await check({ ledger: { Items: [{ Digest: DIGEST }] } })
@@ -675,7 +676,7 @@ describe('failure notices reach a job that timed out', () => {
     ['deploy-candidate.yml', 'deploy-candidate-aws',
       ':x: *example-app `candidate-2026-10-21-10150` deploy to stage FAILED*',
       ':octagonal_sign: *example-app `candidate-2026-10-21-10150` deploy to stage stopped before it finished*: it was cancelled, or it ran past its time limit'],
-    ['deploy-candidate.yml', 'verify-candidate-aws',
+    ['deploy-candidate.yml', 'verify-candidate',
       ':x: *example-app `candidate-2026-10-21-10150` verification FAILED (stage-less)*',
       ':octagonal_sign: *example-app `candidate-2026-10-21-10150` verification stopped before it finished (stage-less)*: it was cancelled, or it ran past its time limit'],
     ['rollback.yml', 'rollback-gcp',

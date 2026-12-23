@@ -303,7 +303,10 @@ jobs:
     outputs:
       provider: ${{ steps.app-info-rc.outputs.provider }}
       type: ${{ steps.app-info-rc.outputs.type }}
-      rc-project-id: ${{ steps.app-info-rc.outputs.project-id }}
+      # A stage-less Cloud Run app has one Google project, production's, and
+      # its release-candidate row names none (deploy-candidate's lookup says
+      # why), so its candidate is read with production's.
+      rc-project-id: ${{ steps.app-info-rc.outputs.rc-mode == 'verify' && steps.app-info-prod.outputs.project-id || steps.app-info-rc.outputs.project-id }}
       prod-project-id: ${{ steps.app-info-prod.outputs.project-id }}
       # How this app's release candidate was gated: "deploy" (a real stage
       # deploy -- the default, and every app that has a stage environment) or
@@ -409,10 +412,6 @@ jobs:
           case "$rc_mode" in
             deploy) ;;
             verify)
-              if [ "$provider" != "aws" ]; then
-                echo "::error::RcMode 'verify' is aws-only today (got provider '$provider' for $PROJECT_NAME); stage-less candidate resolution is implemented for the ECR path only."
-                exit 1
-              fi
               # deploy-candidate refuses a stage-less static site, so no
               # verified candidate of one can exist to promote.
               if [ "$type" = "static" ]; then
@@ -798,11 +797,53 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: cru-deploy@${{ needs.lookup.outputs.rc-project-id }}.iam.gserviceaccount.com
 
+      # A stage-less app (RcMode "verify") runs nothing on release-candidate, so
+      # the ledger says which candidate was verified. The same step as in
+      # promote-aws, where the comments give the reasons, including why it
+      # fails the promote instead of warning.
+      - name: Resolve candidate from ledger (stage-less)
+        id: ledger-candidate
+        if: needs.lookup.outputs.rc-mode == 'verify'
+        timeout-minutes: 2
+        run: |
+          status=0
+          body=$(curl -fsS --connect-timeout 10 --max-time 20 --retry 2 --retry-delay 3 --retry-max-time 50 \
+            "https://deploys.cru.org/deployments?project=$PROJECT_NAME&environment=release-candidate&limit=10") || status=$?
+          # curl exits 28 when it ran out of time.
+          if [ "$status" -eq 28 ]; then
+            echo "::error::the deployment ledger (deploys.cru.org) did not answer in time for $PROJECT_NAME. The app is stage-less, so the ledger is the only record of its release candidate; refusing to promote. Nothing in production was changed. Try again once the ledger answers."
+            exit 1
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::could not read the deployment ledger (deploys.cru.org) for $PROJECT_NAME (curl exit $status); the app is stage-less, so the ledger is the only record of its release candidate."
+            exit 1
+          fi
+          items=$(printf '%s' "$body" | jq -c '.Items // []' 2>/dev/null) || {
+            echo "::error::the deployment ledger (deploys.cru.org) for $PROJECT_NAME returned an unexpected response (not JSON); the app is stage-less, so the ledger is the only record of its release candidate."
+            exit 1
+          }
+          head=$(echo "$items" | jq -c 'map(select(.Digest != null)) | .[0] // empty')
+          if [ -z "$head" ]; then
+            echo "::error::no release-candidate ledger row with a digest for $PROJECT_NAME; verify a candidate via deploy-candidate (stage-less verify mode) before promoting."
+            exit 1
+          fi
+          revision=$(echo "$head" | jq -r '.Revision // empty')
+          digest=$(echo "$head" | jq -r '.Digest // empty')
+          if [ -z "$revision" ]; then
+            echo "::error::$PROJECT_NAME's release-candidate ledger head (digest $digest) carries no Revision, so there is no candidate tag to resolve."
+            exit 1
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Stage-less candidate::$PROJECT_NAME's verified release candidate is $revision ($digest), per the deployment ledger."
+
       # The image release-candidate is SERVING (each service's serving
       # revision, not its template), so a candidate that never went live there
       # cannot be promoted. When there is no single serving image (no ready
       # revision, services serving different images, or split traffic) this
-      # step fails and the promote stops here.
+      # step fails and the promote stops here. For a stage-less app it resolves
+      # the candidate tag the ledger just named instead; promote-aws explains
+      # how these expressions pick the mode.
       #
       # Inside the production lock. Not every call under this step has a
       # request timeout of its own yet (the Artifact Registry REST calls have
@@ -812,16 +853,35 @@ jobs:
       # continue-on-error: if the limit ends this step, the promote stops, as
       # it does on any failure to resolve. Request timeouts in the clients are
       # a separate follow-up.
-      - name: Resolve running release-candidate image
+      - name: Resolve release-candidate image
         uses: ./cru-github-actions/actions/resolve-image
         id: resolve
         timeout-minutes: 5
         with:
           type: cloudrun
           project-name: ${{ inputs.project-name }}
-          mode: environment
-          environment: release-candidate
+          mode: ${{ needs.lookup.outputs.rc-mode == 'verify' && 'tag' || 'environment' }}
+          environment: ${{ needs.lookup.outputs.rc-mode != 'verify' && 'release-candidate' || '' }}
+          tag: ${{ needs.lookup.outputs.rc-mode == 'verify' && steps.ledger-candidate.outputs.revision || '' }}
           runtime-project: ${{ needs.lookup.outputs.rc-project-id }}
+
+      # The bytes that passed the gate must be the bytes that promote; the same
+      # step as in promote-aws, where the comments give the reasons.
+      - name: Confirm candidate digest is unchanged (stage-less)
+        if: needs.lookup.outputs.rc-mode == 'verify'
+        env:
+          LEDGER_DIGEST: ${{ steps.ledger-candidate.outputs.digest }}
+          RESOLVED_DIGEST: ${{ steps.resolve.outputs.digest }}
+          REVISION: ${{ steps.ledger-candidate.outputs.revision }}
+        run: |
+          # A refusal before anything in production changes, so it carries the
+          # same reason word and failure notice as the moved-candidate guard.
+          if [ "$LEDGER_DIGEST" != "$RESOLVED_DIGEST" ]; then
+            echo "PROMOTE_REFUSED=candidate_moved" >> "$GITHUB_ENV"
+            echo "::error title=candidate_moved::Candidate digest moved: $PROJECT_NAME's tag $REVISION now resolves to $RESOLVED_DIGEST, but the verified candidate recorded in the ledger was $LEDGER_DIGEST. The tag has been re-pointed since verification; re-verify via deploy-candidate before promoting."
+            exit 1
+          fi
+          echo "::notice title=Candidate digest confirmed::$REVISION still resolves to the verified digest $LEDGER_DIGEST."
 
       # Derive the release number from the candidate tag on the running digest.
       # Fails clearly if the running image was not deployed from a candidate.
@@ -847,7 +907,9 @@ jobs:
       # is refused as candidate_moved. A newer candidate reaching
       # release-candidate after the caller approved this one is the usual
       # cause. It runs after the resolve, so it checks the very digest the
-      # deploy below ships, and before any production credential is set up.
+      # deploy below ships, and before anything writes to production. (A
+      # stage-less app has only a production project, so the sign-in above is
+      # already production's; everything up to here only reads.)
       #
       # A digest that carries more than one candidate tag is refused too when
       # the release would not be named after the expected one: the caller

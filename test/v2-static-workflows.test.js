@@ -67,28 +67,38 @@ describe.each(DEPLOY_JOBS)('%s:%s type guard', (file, job) => {
   })
 })
 
-describe('deploy-candidate.yml:verify-candidate-aws type guard', () => {
-  it.each([['ecs', 'GitHubDeployECS'], ['lambda', 'GitHubDeployLambda']])('picks the %s role', async (type, role) => {
-    const result = await guard('deploy-candidate.yml', 'verify-candidate-aws', type)
+describe('deploy-candidate.yml:verify-candidate type guard', () => {
+  const verifyGuard = (provider, type) => runShellStep(findStep(workflows['deploy-candidate.yml'], 'verify-candidate', 'Guard supported type'), {
+    context: { ...CONTEXT, 'needs.lookup.outputs.provider': provider, 'needs.lookup.outputs.type': type }
+  })
+
+  it.each([
+    ['aws', 'ecs', 'GitHubDeployECS'],
+    ['aws', 'lambda', 'GitHubDeployLambda'],
+    ['gcp', 'cloudrun', 'GitHubDeployECS']
+  ])('picks the role for %s %s', async (provider, type, role) => {
+    const result = await verifyGuard(provider, type)
     expect(result.status).toBe(0)
     expect(result.outputs).toEqual({ role })
   })
 
   it('refuses a static site, which cannot be stage-less', async () => {
-    const result = await guard('deploy-candidate.yml', 'verify-candidate-aws', 'static')
+    const result = await verifyGuard('aws', 'static')
     expect(result.status).not.toBe(0)
     expect(result.stdout).toContain("::error::RcMode 'verify' (stage-less) is not supported for static sites yet")
     expect(result.outputs).toEqual({})
   })
 
-  it.each(['serverless', ''])('stops on type %j', async (type) => {
-    const result = await guard('deploy-candidate.yml', 'verify-candidate-aws', type)
+  // A type on the other provider is a broken row, not a near miss to accept.
+  it.each([['aws', 'serverless'], ['aws', ''], ['aws', 'cloudrun'], ['gcp', 'ecs'], ['', 'ecs']])('stops on %j %j', async (provider, type) => {
+    const result = await verifyGuard(provider, type)
     expect(result.status).not.toBe(0)
+    expect(result.stdout).toContain('::error::v2 stage-less verify supports types')
     expect(result.outputs).toEqual({})
   })
 
   it('assumes the role the guard picked', () => {
-    const { step } = findStep(workflows['deploy-candidate.yml'], 'verify-candidate-aws', 'Configure AWS credentials')
+    const { step } = findStep(workflows['deploy-candidate.yml'], 'verify-candidate', 'Configure AWS credentials')
     expect(step.with['role-to-assume']).toMatch(ROLE_FROM_GUARD)
   })
 })
