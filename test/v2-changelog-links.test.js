@@ -65,7 +65,7 @@ const SITES = [
   { workflow: 'rollback', job: 'rollback-aws', step: 'Notify Slack', kind: 'slack', text: 'what this rollback reverts', set: slackSetters.rollback },
   { workflow: 'deploy-candidate', job: 'deploy-candidate-gcp', step: 'Notify Slack', kind: 'slack', text: "what's in this candidate", set: slackSetters.candidate },
   { workflow: 'deploy-candidate', job: 'deploy-candidate-aws', step: 'Notify Slack', kind: 'slack', text: "what's in this candidate", set: slackSetters.candidate },
-  { workflow: 'deploy-candidate', job: 'verify-candidate-aws', step: 'Notify Slack', kind: 'slack', text: "what's in this candidate", set: slackSetters.candidate },
+  { workflow: 'deploy-candidate', job: 'verify-candidate', step: 'Notify Slack', kind: 'slack', text: "what's in this candidate", set: slackSetters.candidate },
   { workflow: 'record-deploy', job: 'record', step: 'Notify Slack', kind: 'slack', text: "what's in this release", set: slackSetters.record }
 ]
 const siteName = (site) => `${site.job} / ${site.step}`

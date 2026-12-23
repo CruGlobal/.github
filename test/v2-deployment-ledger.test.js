@@ -32,12 +32,14 @@ const SITES = [
   { workflow: 'rollback', job: 'rollback-aws', environment: 'production', action: 'rollback', provider: 'aws' },
   { workflow: 'deploy-candidate', job: 'deploy-candidate-gcp', environment: 'release-candidate', action: 'deploy', provider: 'gcp' },
   { workflow: 'deploy-candidate', job: 'deploy-candidate-aws', environment: 'release-candidate', action: 'deploy', provider: 'aws' },
-  { workflow: 'deploy-candidate', job: 'verify-candidate-aws', environment: 'release-candidate', action: 'deploy', provider: 'aws' }
+  // One job checks a stage-less app's candidate on either provider.
+  { workflow: 'deploy-candidate', job: 'verify-candidate', environment: 'release-candidate', action: 'deploy', provider: 'aws' },
+  { workflow: 'deploy-candidate', job: 'verify-candidate', environment: 'release-candidate', action: 'deploy', provider: 'gcp' }
 ]
 
 // What the runner would supply. `actor` is github.actor and `triggeringActor`
 // is github.triggering_actor.
-function context ({ actor, triggeringActor }) {
+function context ({ actor, triggeringActor, provider }) {
   return {
     'inputs.project-name': 'shop-web',
     'inputs.tag': 'candidate-2026-09-04-10123',
@@ -49,7 +51,8 @@ function context ({ actor, triggeringActor }) {
     'steps.authz.outputs.requester': '',
     'steps.authz.outputs.request-id': '',
     'steps.authz.outputs.passed-as': 'push-access',
-    'needs.lookup.outputs.type': 'ecs',
+    'needs.lookup.outputs.provider': provider,
+    'needs.lookup.outputs.type': provider === 'gcp' ? 'cloudrun' : 'ecs',
     'steps.resolve.outputs.tags': `candidate-2026-09-04-10123,sha-${SHA},release-2026-09-04-10123`,
     'steps.resolve.outputs.digest': 'sha256:' + 'd'.repeat(64),
     'steps.release.outputs.release': 'release-2026-09-04-10123',
@@ -63,7 +66,7 @@ function context ({ actor, triggeringActor }) {
 // concurrently, so each passes its own `expect`.
 async function rowFrom (expect, site, { actor, triggeringActor, attempt }) {
   const result = await runShellStep(findStep(workflows[site.workflow], site.job, STEP), {
-    context: context({ actor, triggeringActor }),
+    context: context({ actor, triggeringActor, provider: site.provider }),
     runnerEnv: { GITHUB_RUN_ATTEMPT: attempt }
   })
   expect(result.status, result.stderr).toBe(0)
@@ -125,11 +128,11 @@ describe('the ledger writes', () => {
     expect(files).toEqual(expect.arrayContaining(Object.values(WORKFLOW_FILES)))
     expect(files.some((file) => file.startsWith('actions/'))).toBe(true)
     expect(files.flatMap(ledgerMentions).sort())
-      .toEqual(SITES.map((site) => `${WORKFLOW_FILES[site.workflow]}:${site.job}:${STEP}`).sort())
+      .toEqual([...new Set(SITES.map((site) => `${WORKFLOW_FILES[site.workflow]}:${site.job}:${STEP}`))].sort())
   })
 })
 
-describe.concurrent.each(SITES.map((site) => [site.job, site]))('%s', (_job, site) => {
+describe.concurrent.each(SITES.map((site) => [site.job, site.provider, site]))('%s (%s)', (_job, _provider, site) => {
   it('passes both accounts through env, and never puts an expression in the script', ({ expect }) => {
     const { step } = findStep(workflows[site.workflow], site.job, STEP)
     expect(step.env).toMatchObject({

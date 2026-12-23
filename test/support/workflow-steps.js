@@ -31,6 +31,15 @@ export function workflowAndActionFiles () {
   return files
 }
 
+// Enough of GitHub's expression language for the conditions that pick a mode:
+// ==, !=, && and || on strings, which mean the same in JavaScript. valueOf
+// gives the value of a name like needs.lookup.outputs.provider.
+export function evaluateCondition (expression, valueOf) {
+  const body = String(expression).replace(/^\$\{\{|\}\}$/g, '')
+    .replace(/[a-z][\w-]*(?:\.[\w-]+)+/g, (name) => JSON.stringify(valueOf(name)))
+  return new Function(`return (${body})`)()
+}
+
 export function findStep (workflow, jobId, name) {
   const job = workflow.jobs[jobId]
   if (!job) throw new Error(`no job ${jobId}`)

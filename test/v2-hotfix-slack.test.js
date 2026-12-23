@@ -34,7 +34,7 @@ const RELEASE_CHANGES = `<https://deploys.cru.org/changelog?project=${PROJECT}&f
 const ONE_FIX = 'The live release plus 1 fix: Fix the login redirect'
 
 const LABEL = 'Tell a hotfix candidate from an ordinary one'
-const CANDIDATE_JOBS = ['deploy-candidate-gcp', 'deploy-candidate-aws', 'verify-candidate-aws']
+const CANDIDATE_JOBS = ['deploy-candidate-gcp', 'deploy-candidate-aws', 'verify-candidate']
 
 // What the stage message is for each job. `hotfix` is the first line of a
 // hotfix candidate's message, `last` its last line.
@@ -49,7 +49,7 @@ const candidateWording = {
     hotfix: `:adhesive_bandage: *${PROJECT} \`${TAG}\` is on <${APP_URL}|stage>: a hotfix of \`${HOTFIX_OF}\`*`,
     last: 'Promote it before the next build of the default branch replaces it on stage.'
   },
-  'verify-candidate-aws': {
+  'verify-candidate': {
     normal: `:package: *${PROJECT} \`${TAG}\` verified (stage-less) on release-candidate* \u2014 promote when ready`, // the em dash this message has always had
     hotfix: `:adhesive_bandage: *${PROJECT} \`${TAG}\` verified (stage-less) on release-candidate: a hotfix of \`${HOTFIX_OF}\`*`,
     last: 'Promote it before the next build of the default branch replaces it as the release candidate.'

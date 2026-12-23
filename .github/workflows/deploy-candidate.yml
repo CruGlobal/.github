@@ -13,9 +13,9 @@ name: Deploy Candidate
 # The router has a second axis: `RcMode` from the same app-info item. The default
 # ("deploy", or the attribute absent) takes the provider deploy jobs above. Apps
 # that legitimately cannot have a stage environment carry RcMode "verify" and take
-# `verify-candidate-aws` instead — see "Stage-less apps (verify mode)" in
-# cru-deploy's docs/pipeline-v2.md. Still exactly one job per app: the mode gates
-# are mutually exclusive and share the same concurrency group.
+# `verify-candidate` instead, on either provider — see "Stage-less apps (verify
+# mode)" in cru-deploy's docs/pipeline-v2.md. Still exactly one job per app: the
+# mode gates are mutually exclusive and share the same concurrency group.
 
 on:
   workflow_call:
@@ -222,10 +222,6 @@ jobs:
           case "$rc_mode" in
             deploy) ;;
             verify)
-              if [ "$provider" != "aws" ]; then
-                echo "::error::RcMode 'verify' is aws-only today (got provider '$provider' for $PROJECT_NAME). Stage-less verify pulls the candidate from the app's ECR repo; the shared Artifact Registry path is not implemented."
-                exit 1
-              fi
               # A static site's release candidate is what its stage bucket
               # serves, and its image has no program to run a verify command
               # with, so stage-less verify does not apply to it (yet).
@@ -236,6 +232,25 @@ jobs:
               if [ "$(echo "$verify_command" | jq 'length')" -eq 0 ]; then
                 echo "::error::$PROJECT_NAME has RcMode 'verify' but no VerifyCommand in its CruApplicationInfo item; set verify_command in the app's Terraform module."
                 exit 1
+              fi
+              # A stage-less Cloud Run app has one Google project, production's,
+              # and only the production row names it. The 'staging' row leaves
+              # it out on purpose: other tools read the project from the row of
+              # the environment they are asked about, so naming it there would
+              # point their "staging" at production. The verify job needs it to
+              # read the candidate image as that project's deploy identity.
+              if [ "$provider" = gcp ]; then
+                if ! prod_info=$(aws dynamodb get-item --region us-east-1 --output json \
+                    --table-name CruApplicationInfo \
+                    --key "$(jq -n --arg project "$PROJECT_NAME" '{Project: {S: $project}, Environment: {S: "production"}}')"); then
+                  echo "::error::could not read $PROJECT_NAME's CruApplicationInfo row for 'production', which names the Google project a stage-less app's candidate is checked with. Nothing was verified."
+                  exit 1
+                fi
+                project_id=$(echo "$prod_info" | jq -r '.Item.ProjectId.S // empty')
+                if [ -z "$project_id" ]; then
+                  echo "::error::$PROJECT_NAME has RcMode 'verify', but its CruApplicationInfo row for 'production' is missing or has no ProjectId, so there is no Google project to check its candidate with. Apply the app's production Terraform directory first. Nothing was verified."
+                  exit 1
+                fi
               fi
               ;;
             *) echo "::error::unsupported RcMode '$rc_mode' for $PROJECT_NAME (expected deploy or verify)"; exit 1 ;;
@@ -284,7 +299,8 @@ jobs:
   deploy-candidate-gcp:
     name: Deploy Candidate to release-candidate (Cloud Run)
     needs: lookup
-    if: needs.lookup.outputs.provider == 'gcp'
+    # rc-mode gate: stage-less apps take verify-candidate below instead.
+    if: needs.lookup.outputs.provider == 'gcp' && needs.lookup.outputs.rc-mode != 'verify'
     runs-on: ubuntu-latest
     # A backstop for anything the deploy path does not model: without it a job
     # inherits GitHub's six-hour default, and a Cloud Run call that hangs holds
@@ -1020,9 +1036,7 @@ jobs:
   deploy-candidate-aws:
     name: Deploy Candidate to release-candidate (AWS)
     needs: lookup
-    # rc-mode gate: stage-less apps take verify-candidate-aws below instead. The
-    # gcp job needs no such gate — verify is aws-only, and `lookup` fails the run
-    # outright on a gcp app that asks for it.
+    # rc-mode gate: stage-less apps take verify-candidate below instead.
     if: needs.lookup.outputs.provider == 'aws' && needs.lookup.outputs.rc-mode != 'verify'
     runs-on: ubuntu-latest
     # A backstop for anything the deploy path does not model: without it a job
@@ -1720,10 +1734,13 @@ jobs:
   # code loads, and nothing more. That is the honest trade for these apps —
   # a boot check is strictly more gate than none, and pretending otherwise would
   # be worse than the gap.
-  verify-candidate-aws:
-    name: Verify Candidate for release-candidate (stage-less, AWS)
+  #
+  # One job for both providers. Only the sign-in and the registry login differ;
+  # the check itself, the ledger row and the messages are the same.
+  verify-candidate:
+    name: Verify Candidate for release-candidate (stage-less)
     needs: lookup
-    if: needs.lookup.outputs.provider == 'aws' && needs.lookup.outputs.rc-mode == 'verify'
+    if: needs.lookup.outputs.rc-mode == 'verify'
     runs-on: ubuntu-latest
     # A backstop for anything the deploy path does not model: without it a job
     # inherits GitHub's six-hour default, and a Cloud Run call that hangs holds
@@ -1752,20 +1769,24 @@ jobs:
           ref: ${{ inputs.workflow-ref }}
           path: cru-github-actions
 
-      # Same type guard as the deploy job: `type` still decides which ECR repo
-      # and which deploy role, even though nothing is deployed here. A static
+      # Same type guard as the deploy jobs: `type` still decides which registry
+      # and which AWS deploy role, even though nothing is deployed here. For a
+      # Cloud Run app that role only writes the ledger, as in the Cloud Run
+      # deploy job; its image is read with the Google identity below. A static
       # site is refused: `lookup` already refuses one in verify mode, and this
       # is the backstop.
-      - name: Guard supported AWS type
+      - name: Guard supported type
         id: aws-type
         env:
+          PROVIDER: ${{ needs.lookup.outputs.provider }}
           TYPE: ${{ needs.lookup.outputs.type }}
         run: |
-          case "$TYPE" in
-            ecs) role=GitHubDeployECS ;;
-            lambda) role=GitHubDeployLambda ;;
-            static) echo "::error::RcMode 'verify' (stage-less) is not supported for static sites yet; a static site needs a stage environment."; exit 1 ;;
-            *) echo "::error::v2 AWS stage-less verify supports types 'ecs' and 'lambda' (got '${TYPE//[$'\r\n']/ }'); serverless lands in a later pass."; exit 1 ;;
+          case "$PROVIDER/$TYPE" in
+            aws/ecs) role=GitHubDeployECS ;;
+            aws/lambda) role=GitHubDeployLambda ;;
+            gcp/cloudrun) role=GitHubDeployECS ;;
+            */static) echo "::error::RcMode 'verify' (stage-less) is not supported for static sites yet; a static site needs a stage environment."; exit 1 ;;
+            *) echo "::error::v2 stage-less verify supports types 'ecs' and 'lambda' on AWS and 'cloudrun' on GCP (got type '${TYPE//[$'\r\n']/ }' on '${PROVIDER//[$'\r\n']/ }'); serverless lands in a later pass."; exit 1 ;;
           esac
           echo "role=$role" >> "$GITHUB_OUTPUT"
 
@@ -1779,6 +1800,18 @@ jobs:
         with:
           aws-region: us-east-1
           role-to-assume: arn:aws:iam::056154071827:role/${{ steps.aws-type.outputs.role }}
+
+      # The production project's deploy identity: a stage-less app has no other
+      # Google project, and this one can already read the app's repo in the
+      # shared registry. token_format gives the docker login below its token.
+      - name: Configure GCP credentials
+        if: needs.lookup.outputs.provider == 'gcp'
+        uses: google-github-actions/auth@v3
+        id: auth
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: cru-deploy@${{ needs.lookup.outputs.project-id }}.iam.gserviceaccount.com
+          token_format: access_token
 
       # Inside the release-candidate lock. The AWS SDK calls under this step
       # have no request timeout of their own yet (the SDK's default is none),
@@ -1842,8 +1875,19 @@ jobs:
         run: echo "DEPLOY_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
 
       - name: Login to Amazon ECR
-        if: steps.noop.outputs.skip != 'true'
+        if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.provider == 'aws'
         uses: aws-actions/amazon-ecr-login@v2
+
+      # A login takes a second or two. It runs inside the release-candidate
+      # lock, so a registry that never answers must not hold it.
+      - name: Login to Artifact Registry
+        if: steps.noop.outputs.skip != 'true' && needs.lookup.outputs.provider == 'gcp'
+        timeout-minutes: 5
+        uses: docker/login-action@v4
+        with:
+          registry: us-central1-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.auth.outputs.access_token }}
 
       # BY DIGEST, never by tag — `resolve` already pinned it, and the v2 deploy
       # invariant applies just as much to what gets verified as to what gets
@@ -1970,6 +2014,7 @@ jobs:
           ACTOR: ${{ github.actor }}
           TRIGGERING_ACTOR: ${{ github.triggering_actor }}
           REVISION: ${{ inputs.tag }}
+          PROVIDER: ${{ needs.lookup.outputs.provider }}
           TYPE: ${{ needs.lookup.outputs.type }}
         run: |
           now=$(date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
@@ -1990,7 +2035,7 @@ jobs:
               --arg triggeringactor "$TRIGGERING_ACTOR" \
               --arg runid "$GITHUB_RUN_ID" \
               --arg runurl "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-              --arg provider aws \
+              --arg provider "$PROVIDER" \
               --arg type "$TYPE" \
               --arg rcmode verify \
               '{Project: {S: $project}, EventAt: {S: $eventat}, EventDate: {S: $eventdate},

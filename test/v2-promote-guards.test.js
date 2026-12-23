@@ -328,8 +328,8 @@ describe.concurrent('lookup: Refuse an automation promote that does not name its
 
 // The stage-less digest check refuses before production changes, so it
 // carries a reason word too.
-describe.concurrent('promote-aws: Confirm candidate digest is unchanged (stage-less)', () => {
-  const confirm = (ledgerDigest) => runShellStep(findStep(workflow, 'promote-aws', 'Confirm candidate digest is unchanged (stage-less)'), {
+describe.concurrent.each(JOBS)('%s: Confirm candidate digest is unchanged (stage-less)', (job) => {
+  const confirm = (ledgerDigest) => runShellStep(findStep(workflow, job, 'Confirm candidate digest is unchanged (stage-less)'), {
     context: {
       'inputs.project-name': PROJECT,
       'secrets.datadog-api-key': 'dd-test',
@@ -417,6 +417,21 @@ describe('promote guard wiring', () => {
   it.each(GUARDS)('%s is the same step in both jobs', (name) => {
     const [gcp, aws] = JOBS.map((job) => findStep(workflow, job, name).step)
     expect(aws).toEqual(gcp)
+  })
+
+  // The same rule for the steps that pick a stage-less app's candidate, whose
+  // reasoning sits in promote-aws's comments.
+  it.each([
+    'Resolve candidate from ledger (stage-less)',
+    'Confirm candidate digest is unchanged (stage-less)'
+  ])('%s is the same step in both jobs', (name) => {
+    const [gcp, aws] = JOBS.map((job) => findStep(workflow, job, name).step)
+    expect(gcp).toEqual(aws)
+  })
+
+  it('both jobs pick how to resolve the candidate the same way', () => {
+    const [gcp, aws] = JOBS.map((job) => findStep(workflow, job, 'Resolve release-candidate image').step)
+    for (const input of ['mode', 'environment', 'tag']) expect(gcp.with[input], input).toBe(aws.with[input])
   })
 })
 
