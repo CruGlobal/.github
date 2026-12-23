@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.29.0](https://github.com/CruGlobal/.github/compare/v2.28.0...v2.29.0) (2026-12-23)
+
+
+### Features
+
+* **v2:** let stage-less Cloud Run apps verify a candidate ([#615](https://github.com/CruGlobal/.github/issues/615)) ([d485565](https://github.com/CruGlobal/.github/commit/d4855655439586d91c7ae4e44307b4e3f68702d7))
+
+
+### Bug Fixes
+
+* **dependabot:** pin the security-patch gate to the commit it checked ([#613](https://github.com/CruGlobal/.github/issues/613)) ([6611dc3](https://github.com/CruGlobal/.github/commit/6611dc354f9ea461757219a7e63927ee16e45b15))
+
 ## [2.28.0](https://github.com/CruGlobal/.github/compare/v2.27.0...v2.28.0) (2026-12-15)
 
 
