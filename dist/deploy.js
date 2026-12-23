@@ -29928,6 +29928,7 @@ var require_logging_utils = __commonJS({
     exports2.getDebugBackend = getDebugBackend;
     exports2.getStructuredBackend = getStructuredBackend;
     exports2.setBackend = setBackend;
+    exports2.getBackend = getBackend;
     exports2.log = log;
     var events_1 = require("events");
     var process2 = __importStar(require("process"));
@@ -29981,20 +29982,68 @@ var require_logging_utils = __commonJS({
     exports2.AdhocDebugLogger = AdhocDebugLogger;
     exports2.placeholder = new AdhocDebugLogger("", () => {
     }).func;
-    var DebugLogBackendBase = class {
+    var DebugLogBackendBase = class _DebugLogBackendBase {
       cached = /* @__PURE__ */ new Map();
       filters = [];
       filtersSet = false;
+      // Default to allowing all systems, since we gate earlier based on whether the
+      // variable is empty.
+      enabledRegexp = /.*/;
+      initialEnvValue;
+      initialFiltersRef;
+      initialFiltersSnapshot;
       constructor() {
-        let nodeFlag = process2.env[exports2.env.nodeEnables] ?? "*";
+        this.initialEnvValue = process2.env[exports2.env.nodeEnables];
+        this.filters = _DebugLogBackendBase.parseEnvFilters(this.initialEnvValue);
+        this.initialFiltersRef = this.filters;
+        this.initialFiltersSnapshot = [...this.filters];
+      }
+      static parseEnvFilters(rawEnvValue) {
+        let nodeFlag = rawEnvValue ?? "*";
         if (nodeFlag === "all" || nodeFlag === "true") {
           nodeFlag = "*";
         }
-        this.filters = nodeFlag.split(",");
+        return nodeFlag.split(",");
+      }
+      isEnabled(namespace) {
+        if (!this.filtersSet) {
+          this.refreshFiltersFromEnv();
+          this.setFilters();
+          this.filtersSet = true;
+        }
+        return this.enabledRegexp.test(namespace);
+      }
+      // Regexp patterns below are adapted from here:
+      // https://github.com/nodejs/node/blob/c0aebed4b3395bd65d54b18d1fd00f071002ac20/lib/internal/util/debuglog.js#L36
+      compileFilters() {
+        const normalized = this.filters.map((filter) => filter.trim()).filter((filter) => filter.length > 0).map((filter) => filter === "all" || filter === "true" ? "*" : filter);
+        if (normalized.length === 0) {
+          return /^$/i;
+        }
+        const regexp = normalized.map((filter) => filter.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*")).join("$|^");
+        return new RegExp(`^${regexp}$`, "i");
+      }
+      hasManualFiltersOverride() {
+        return !(this.filters === this.initialFiltersRef && this.filters.length === this.initialFiltersSnapshot.length && this.filters.every((value, index) => value === this.initialFiltersSnapshot[index]));
+      }
+      /**
+       * Re-parses `this.filters` from `GOOGLE_SDK_NODE_LOGGING` if `this.filters`
+       * has not been manually mutated since construction and the environment
+       * variable changed after backend instantiation.
+       */
+      refreshFiltersFromEnv() {
+        const currentEnvValue = process2.env[exports2.env.nodeEnables];
+        if (!this.hasManualFiltersOverride() && currentEnvValue !== this.initialEnvValue) {
+          this.filters = _DebugLogBackendBase.parseEnvFilters(currentEnvValue);
+          this.initialEnvValue = currentEnvValue;
+          this.initialFiltersRef = this.filters;
+          this.initialFiltersSnapshot = [...this.filters];
+        }
       }
       log(namespace, fields, ...args) {
         try {
           if (!this.filtersSet) {
+            this.refreshFiltersFromEnv();
             this.setFilters();
             this.filtersSet = true;
           }
@@ -30011,14 +30060,8 @@ var require_logging_utils = __commonJS({
     };
     exports2.DebugLogBackendBase = DebugLogBackendBase;
     var NodeBackend = class extends DebugLogBackendBase {
-      // Default to allowing all systems, since we gate earlier based on whether the
-      // variable is empty.
-      enabledRegexp = /.*/g;
-      isEnabled(namespace) {
-        return this.enabledRegexp.test(namespace);
-      }
       makeLogger(namespace) {
-        if (!this.enabledRegexp.test(namespace)) {
+        if (!this.isEnabled(namespace)) {
           return () => {
           };
         }
@@ -30048,12 +30091,13 @@ var require_logging_utils = __commonJS({
           console.error("%s [%s|%s] %s%s", pid, nscolour, level, msg, fieldsJson ? ` ${fieldsColour}` : "");
         };
       }
-      // Regexp patterns below are from here:
-      // https://github.com/nodejs/node/blob/c0aebed4b3395bd65d54b18d1fd00f071002ac20/lib/internal/util/debuglog.js#L36
-      setFilters() {
-        const totalFilters = this.filters.join(",");
-        const regexp = totalFilters.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*").replace(/,/g, "$|^");
-        this.enabledRegexp = new RegExp(`^${regexp}$`, "i");
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
       }
     };
     function getNodeBackend() {
@@ -30071,7 +30115,13 @@ var require_logging_utils = __commonJS({
           debugLogger(args[0], ...args.slice(1));
         };
       }
-      setFilters() {
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
         const existingFilters = process2.env["NODE_DEBUG"] ?? "";
         process2.env["NODE_DEBUG"] = `${existingFilters}${existingFilters ? "," : ""}${this.filters.join(",")}`;
       }
@@ -30083,26 +30133,83 @@ var require_logging_utils = __commonJS({
       upstream;
       constructor(upstream) {
         super();
-        this.upstream = upstream ?? void 0;
+        this.upstream = upstream && typeof upstream === "object" ? upstream : void 0;
       }
       makeLogger(namespace) {
-        const debugLogger = this.upstream?.makeLogger(namespace);
+        if (!this.isEnabled(namespace)) {
+          return () => {
+          };
+        }
+        const upstream = this.upstream;
+        let debugLogger;
+        if (upstream) {
+          if (typeof upstream.makeLogger === "function") {
+            debugLogger = upstream.makeLogger(namespace);
+          } else if (typeof upstream.log === "function") {
+            debugLogger = (fields, ...args) => {
+              upstream.log(namespace, fields, ...args);
+            };
+          }
+        }
         return (fields, ...args) => {
-          const severity = fields.severity ?? types_1.LogSeverity.INFO;
-          const json = Object.assign({
+          const normalizedFields = typeof fields === "object" && fields !== null && !Array.isArray(fields) ? fields : {};
+          const { severity: rawSeverity, other, trace_id, span_id, trace_sampled, telemetryTraceId, telemetrySpanId, ...topLevelFields } = normalizedFields;
+          const severity = rawSeverity ?? types_1.LogSeverity.INFO;
+          const message = util.format(...args);
+          const mergedAttributes = {
+            ...typeof other === "object" && other !== null && !Array.isArray(other) ? other : {},
+            ...topLevelFields
+          };
+          delete mergedAttributes.severity;
+          delete mergedAttributes.message;
+          const resolvedTrace = trace_id ?? telemetryTraceId;
+          if (typeof resolvedTrace === "string" && resolvedTrace.length > 0 && mergedAttributes["logging.googleapis.com/trace"] === void 0) {
+            const projectId = process2.env.GOOGLE_CLOUD_PROJECT?.trim() || process2.env.GCLOUD_PROJECT?.trim();
+            mergedAttributes["logging.googleapis.com/trace"] = !resolvedTrace.startsWith("projects/") && projectId ? `projects/${projectId}/traces/${resolvedTrace}` : resolvedTrace;
+          }
+          const resolvedSpan = span_id ?? telemetrySpanId;
+          if (typeof resolvedSpan === "string" && resolvedSpan.length > 0 && mergedAttributes["logging.googleapis.com/spanId"] === void 0) {
+            mergedAttributes["logging.googleapis.com/spanId"] = resolvedSpan;
+          }
+          if (typeof trace_sampled === "boolean" && mergedAttributes["logging.googleapis.com/trace_sampled"] === void 0) {
+            mergedAttributes["logging.googleapis.com/trace_sampled"] = trace_sampled;
+          }
+          const json = {
             severity,
-            message: util.format(...args)
-          }, fields);
+            message,
+            ...mergedAttributes
+          };
           const jsonString = JSON.stringify(json);
           if (debugLogger) {
-            debugLogger(fields, jsonString);
+            debugLogger(normalizedFields, jsonString);
           } else {
             console.log("%s", jsonString);
           }
         };
       }
-      setFilters() {
-        this.upstream?.setFilters();
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
+        if (!this.upstream) {
+          return;
+        }
+        const upstreamBase = this.upstream;
+        if (this.upstream instanceof DebugLogBackendBase || typeof upstreamBase.makeLogger === "function" && Array.isArray(upstreamBase.filters)) {
+          if (this.hasManualFiltersOverride()) {
+            upstreamBase.filters = [...this.filters];
+          } else {
+            upstreamBase.refreshFiltersFromEnv?.();
+          }
+          upstreamBase.cached?.clear();
+          upstreamBase.setFilters?.();
+          upstreamBase.filtersSet = true;
+        } else if (typeof this.upstream.setFilters === "function") {
+          this.upstream.setFilters([...this.filters]);
+        }
       }
     };
     function getStructuredBackend(upstream) {
@@ -30120,6 +30227,9 @@ var require_logging_utils = __commonJS({
     function setBackend(backend) {
       cachedBackend = backend;
       loggerCache.clear();
+    }
+    function getBackend() {
+      return cachedBackend;
     }
     function log(namespace, parent) {
       if (!cachedBackend) {
@@ -31187,7 +31297,7 @@ var require_package2 = __commonJS({
   "node_modules/google-auth-library/package.json"(exports2, module2) {
     module2.exports = {
       name: "google-auth-library",
-      version: "11.4.0",
+      version: "11.4.1",
       author: "Google Inc.",
       description: "Google APIs Authentication Client Library for Node.js",
       engines: {
@@ -31608,6 +31718,15 @@ var require_oauth2client = __commonJS({
       ClientAuthentication2["ClientSecretBasic"] = "ClientSecretBasic";
       ClientAuthentication2["None"] = "None";
     })(ClientAuthentication || (exports2.ClientAuthentication = ClientAuthentication = {}));
+    var DEFAULT_ENDPOINTS = {
+      tokenInfoUrl: "https://oauth2.googleapis.com/tokeninfo",
+      oauth2AuthBaseUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      oauth2TokenUrl: "https://oauth2.googleapis.com/token",
+      oauth2RevokeUrl: "https://oauth2.googleapis.com/revoke",
+      oauth2FederatedSignonPemCertsUrl: "https://www.googleapis.com/oauth2/v1/certs",
+      oauth2FederatedSignonJwkCertsUrl: "https://www.googleapis.com/oauth2/v3/certs",
+      oauth2IapPublicKeyUrl: "https://www.gstatic.com/iap/verify/public_key"
+    };
     var OAuth2Client = class _OAuth2Client extends authclient_1.AuthClient {
       redirectUri;
       certificateCache = {};
@@ -31642,13 +31761,7 @@ var require_oauth2client = __commonJS({
         this._clientSecret = options.clientSecret || options.client_secret;
         this.redirectUri = options.redirectUri || options.redirect_uris?.[0];
         this.endpoints = {
-          tokenInfoUrl: "https://oauth2.googleapis.com/tokeninfo",
-          oauth2AuthBaseUrl: "https://accounts.google.com/o/oauth2/v2/auth",
-          oauth2TokenUrl: "https://oauth2.googleapis.com/token",
-          oauth2RevokeUrl: "https://oauth2.googleapis.com/revoke",
-          oauth2FederatedSignonPemCertsUrl: "https://www.googleapis.com/oauth2/v1/certs",
-          oauth2FederatedSignonJwkCertsUrl: "https://www.googleapis.com/oauth2/v3/certs",
-          oauth2IapPublicKeyUrl: "https://www.gstatic.com/iap/verify/public_key",
+          ...DEFAULT_ENDPOINTS,
           ...options.endpoints
         };
         this.clientAuthentication = options.clientAuthentication || ClientAuthentication.ClientSecretPost;
@@ -31671,6 +31784,17 @@ var require_oauth2client = __commonJS({
        */
       static DEFAULT_MAX_TOKEN_LIFETIME_SECS_ = 86400;
       /**
+       * Returns the configured endpoint URL for the given key, failing closed if a
+       * non-default universe is configured without an explicit override.
+       */
+      getEndpoint(key) {
+        const url = this.endpoints[key].toString();
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE && url === DEFAULT_ENDPOINTS[key].toString()) {
+          throw new RangeError(`Default ${key} endpoint is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}. Provide an explicit options.endpoints.${key} override.`);
+        }
+        return url;
+      }
+      /**
        * Generates URL for consent page landing.
        * @param opts Options.
        * @return URL to consent page.
@@ -31685,7 +31809,7 @@ var require_oauth2client = __commonJS({
         if (Array.isArray(opts.scope)) {
           opts.scope = opts.scope.join(" ");
         }
-        const rootUrl = this.endpoints.oauth2AuthBaseUrl.toString();
+        const rootUrl = this.getEndpoint("oauth2AuthBaseUrl");
         return rootUrl + "?" + querystring.stringify(opts);
       }
       generateCodeVerifier() {
@@ -31710,13 +31834,13 @@ var require_oauth2client = __commonJS({
       getToken(codeOrOptions, callback) {
         const options = typeof codeOrOptions === "string" ? { code: codeOrOptions } : codeOrOptions;
         if (callback) {
-          this.getTokenAsync(options).then((r6) => callback(null, r6.tokens, r6.res), (e6) => callback(e6, null, e6.response));
+          void this.getTokenAsync(options).then((r6) => callback(null, r6.tokens, r6.res), (e6) => callback(e6, null, e6.response));
         } else {
           return this.getTokenAsync(options);
         }
       }
       async getTokenAsync(options) {
-        const url = this.endpoints.oauth2TokenUrl.toString();
+        const url = this.getEndpoint("oauth2TokenUrl");
         const headers = new Headers();
         const values = {
           client_id: options.client_id || this._clientId,
@@ -31775,7 +31899,7 @@ var require_oauth2client = __commonJS({
         if (!refreshToken) {
           throw new Error("No refresh token is set.");
         }
-        const url = this.endpoints.oauth2TokenUrl.toString();
+        const url = this.getEndpoint("oauth2TokenUrl");
         const data = {
           refresh_token: refreshToken,
           client_id: this._clientId,
@@ -31808,7 +31932,7 @@ var require_oauth2client = __commonJS({
       }
       refreshAccessToken(callback) {
         if (callback) {
-          this.refreshAccessTokenAsync().then((r6) => callback(null, r6.credentials, r6.res), callback);
+          void this.refreshAccessTokenAsync().then((r6) => callback(null, r6.credentials, r6.res), callback);
         } else {
           return this.refreshAccessTokenAsync();
         }
@@ -31822,7 +31946,7 @@ var require_oauth2client = __commonJS({
       }
       getAccessToken(callback) {
         if (callback) {
-          this.getAccessTokenAsync().then((r6) => callback(null, r6.token, r6.res), callback);
+          void this.getAccessTokenAsync().then((r6) => callback(null, r6.token, r6.res), callback);
         } else {
           return this.getAccessTokenAsync();
         }
@@ -31924,26 +32048,29 @@ var require_oauth2client = __commonJS({
        * @param token The existing token to be revoked.
        */
       getRevokeTokenURL(token) {
-        const url = new URL(this.endpoints.oauth2RevokeUrl);
+        const url = new URL(this.getEndpoint("oauth2RevokeUrl"));
         url.searchParams.append("token", token);
         return url;
       }
       revokeToken(token, callback) {
+        if (callback) {
+          void this.revokeTokenAsync(token).then((r6) => callback(null, r6), callback);
+        } else {
+          return this.revokeTokenAsync(token);
+        }
+      }
+      async revokeTokenAsync(token) {
         const opts = {
           ..._OAuth2Client.RETRY_CONFIG,
           url: this.getRevokeTokenURL(token).toString(),
           method: "POST"
         };
         authclient_1.AuthClient.setMethodName(opts, "revokeToken");
-        if (callback) {
-          this.transporter.request(opts).then((r6) => callback(null, r6), callback);
-        } else {
-          return this.transporter.request(opts);
-        }
+        return this.transporter.request(opts);
       }
       revokeCredentials(callback) {
         if (callback) {
-          this.revokeCredentialsAsync().then((res) => callback(null, res), callback);
+          void this.revokeCredentialsAsync().then((res) => callback(null, res), callback);
         } else {
           return this.revokeCredentialsAsync();
         }
@@ -31959,7 +32086,7 @@ var require_oauth2client = __commonJS({
       }
       request(opts, callback) {
         if (callback) {
-          this.requestAsync(opts).then((r6) => callback(null, r6), (e6) => {
+          void this.requestAsync(opts).then((r6) => callback(null, r6), (e6) => {
             return callback(e6, e6.response);
           });
         } else {
@@ -31968,7 +32095,17 @@ var require_oauth2client = __commonJS({
       }
       async requestAsync(opts, reAuthRetried = false) {
         try {
-          const r6 = await this.getRequestMetadataAsync();
+          let requestUrl;
+          if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE && (opts.url || opts.baseURL)) {
+            const rawUrl = (opts.url || "").toString();
+            try {
+              const parsed = opts.baseURL ? new URL(rawUrl, opts.baseURL.toString()) : new URL(rawUrl);
+              requestUrl = `${parsed.origin}/`;
+            } catch {
+              requestUrl = rawUrl || opts.baseURL?.toString();
+            }
+          }
+          const r6 = await this.getRequestMetadataAsync(requestUrl);
           opts.headers = gaxios_1.Gaxios.mergeHeaders(opts.headers);
           this.addUserProjectAndAuthHeaders(opts.headers, r6.headers);
           if (this.apiKey) {
@@ -32002,7 +32139,7 @@ var require_oauth2client = __commonJS({
           throw new Error("This method accepts an options object as the first parameter, which includes the idToken, audience, and maxExpiry.");
         }
         if (callback) {
-          this.verifyIdTokenAsync(options).then((r6) => callback(null, r6), callback);
+          void this.verifyIdTokenAsync(options).then((r6) => callback(null, r6), callback);
         } else {
           return this.verifyIdTokenAsync(options);
         }
@@ -32011,8 +32148,9 @@ var require_oauth2client = __commonJS({
         if (!options.idToken) {
           throw new Error("The verifyIdToken method requires an ID Token");
         }
+        const audience = options.audience ?? this._clientId;
         const response = await this.getFederatedSignonCertsAsync();
-        const login = await this.verifySignedJwtWithCertsAsync(options.idToken, response.certs, options.audience, this.issuers, options.maxExpiry);
+        const login = await this.verifySignedJwtWithCertsAsync(options.idToken, response.certs, audience, this.issuers, options.maxExpiry);
         return login;
       }
       /**
@@ -32030,7 +32168,7 @@ var require_oauth2client = __commonJS({
             "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
             authorization: `Bearer ${accessToken}`
           },
-          url: this.endpoints.tokenInfoUrl.toString()
+          url: this.getEndpoint("tokenInfoUrl")
         });
         const info2 = Object.assign({
           expiry_date: (/* @__PURE__ */ new Date()).getTime() + data.expires_in * 1e3,
@@ -32042,7 +32180,7 @@ var require_oauth2client = __commonJS({
       }
       getFederatedSignonCerts(callback) {
         if (callback) {
-          this.getFederatedSignonCertsAsync().then((r6) => callback(null, r6.certs, r6.res), callback);
+          void this.getFederatedSignonCertsAsync().then((r6) => callback(null, r6.certs, r6.res), callback);
         } else {
           return this.getFederatedSignonCertsAsync();
         }
@@ -32107,7 +32245,7 @@ var require_oauth2client = __commonJS({
       }
       getIapPublicKeys(callback) {
         if (callback) {
-          this.getIapPublicKeysAsync().then((r6) => callback(null, r6.pubkeys, r6.res), callback);
+          void this.getIapPublicKeysAsync().then((r6) => callback(null, r6.pubkeys, r6.res), callback);
         } else {
           return this.getIapPublicKeysAsync();
         }
@@ -33157,7 +33295,14 @@ var require_getCredentials = __commonJS({
         if (!privateKey || !clientEmail) {
           throw new errorWithCode_1.ErrorWithCode("private_key and client_email are required.", "MISSING_CREDENTIALS");
         }
-        return { privateKey, clientEmail };
+        const credentials = { privateKey, clientEmail };
+        if (body.private_key_id !== void 0) {
+          credentials.privateKeyId = body.private_key_id;
+        }
+        if (body.universe_domain !== void 0) {
+          credentials.universeDomain = body.universe_domain;
+        }
+        return credentials;
       }
     };
     var PemCredentialsProvider = class {
@@ -33221,6 +33366,7 @@ var require_tokenHandler = __commonJS({
     exports2.TokenHandler = void 0;
     var getToken_1 = require_getToken();
     var getCredentials_1 = require_getCredentials();
+    var authclient_1 = require_authclient();
     var TokenHandler = class {
       /** The cached access token. */
       token;
@@ -33250,6 +33396,12 @@ var require_tokenHandler = __commonJS({
           this.tokenOptions.key = credentials.privateKey;
           this.tokenOptions.email = credentials.clientEmail;
           this.tokenOptions.iss = this.tokenOptions.iss || credentials.clientEmail;
+          if (!this.tokenOptions.universeDomain && credentials.universeDomain) {
+            this.tokenOptions.universeDomain = credentials.universeDomain;
+          }
+        }
+        if (this.tokenOptions.universeDomain && this.tokenOptions.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`GoogleToken is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
         }
       }
       /**
@@ -33500,6 +33652,15 @@ var require_jwtaccess = __commonJS({
         if (cachedToken && cachedToken.expiration - now > this.eagerRefreshThresholdMillis) {
           return new Headers(cachedToken.headers);
         }
+        return this.mintToken(url, additionalClaims, scopes).headers;
+      }
+      /**
+       * Signs a fresh self-signed JWT and updates the cache.
+       *
+       * @internal
+       */
+      mintToken(url, additionalClaims, scopes) {
+        const key = this.getCachedKey(url, scopes);
         const iat = Math.floor(Date.now() / 1e3);
         const exp = _JWTAccess.getExpirationTime(iat);
         let defaultClaims;
@@ -33534,11 +33695,12 @@ var require_jwtaccess = __commonJS({
         const payload2 = Object.assign(defaultClaims, additionalClaims);
         const signedJWT = jws.sign({ header, payload: payload2, secret: this.key });
         const headers = new Headers({ authorization: `Bearer ${signedJWT}` });
+        const expiryDate = exp * 1e3;
         this.cache.set(key, {
-          expiration: exp * 1e3,
+          expiration: expiryDate,
           headers
         });
-        return headers;
+        return { token: signedJWT, expiryDate, headers };
       }
       /**
        * Returns an expiration time for the JWT token.
@@ -33571,7 +33733,7 @@ var require_jwtaccess = __commonJS({
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -33609,6 +33771,7 @@ var require_jwtclient = __commonJS({
     var jwtaccess_1 = require_jwtaccess();
     var oauth2client_1 = require_oauth2client();
     var authclient_1 = require_authclient();
+    var util_1 = require_util10();
     var JWT = class _JWT extends oauth2client_1.OAuth2Client {
       email;
       keyFile;
@@ -33620,9 +33783,14 @@ var require_jwtclient = __commonJS({
       subject;
       gtoken;
       additionalClaims;
+      /**
+       * Whether to use self-signed JWTs when scopes are set. Ignored in
+       * non-default universes, where self-signed JWTs are always used.
+       */
       useJWTAccessWithScope;
       defaultServicePath;
       access;
+      hasExplicitUniverseDomain;
       /**
        * JWT service account credentials.
        *
@@ -33639,6 +33807,7 @@ var require_jwtclient = __commonJS({
         this.scopes = options.scopes;
         this.subject = options.subject;
         this.additionalClaims = options.additionalClaims;
+        this.hasExplicitUniverseDomain = !!(0, util_1.originalOrCamelOptions)(options).get("universe_domain");
         this.credentials = { refresh_token: "jwt-placeholder", expiry_date: 1 };
       }
       /**
@@ -33649,7 +33818,54 @@ var require_jwtclient = __commonJS({
       createScoped(scopes) {
         const jwt = new _JWT(this);
         jwt.scopes = scopes;
+        jwt.hasExplicitUniverseDomain = this.hasExplicitUniverseDomain;
         return jwt;
+      }
+      assertNoDomainWideDelegationInNonDefaultUniverse() {
+        if (this.subject && this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`Service Account user is configured for the credential. Domain-wide delegation is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
+        }
+      }
+      assertNoIdTokenInNonDefaultUniverse() {
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`ServiceAccountCredentials does not support getting an ID token in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
+        }
+      }
+      get hasTargetAudience() {
+        return Boolean(this.additionalClaims && "target_audience" in this.additionalClaims && this.additionalClaims.target_audience);
+      }
+      getEffectiveUrl(url) {
+        return this.defaultServicePath ? `https://${this.defaultServicePath}/` : url ?? void 0;
+      }
+      applyCredentialUniverseDomain(universeDomain) {
+        if (!this.hasExplicitUniverseDomain && universeDomain) {
+          this.universeDomain = universeDomain;
+        }
+      }
+      async ensureKeyLoaded(jsonOnly = false) {
+        if (this.key || !this.keyFile) {
+          return;
+        }
+        if (jsonOnly && !this.keyFile.endsWith(".json")) {
+          return;
+        }
+        const creds = await (0, getCredentials_1.getCredentials)(this.keyFile);
+        this.key = creds.privateKey;
+        this.keyId = this.keyId || creds.privateKeyId;
+        this.email = this.email || creds.clientEmail;
+        this.applyCredentialUniverseDomain(creds.universeDomain);
+      }
+      getJwtAccess() {
+        if (!this.access) {
+          this.access = new jwtaccess_1.JWTAccess(this.email, this.key, this.keyId, this.eagerRefreshThresholdMillis);
+        }
+        return this.access;
+      }
+      async requestAsync(opts, reAuthRetried = false) {
+        if (!this.apiKey) {
+          await this.ensureKeyLoaded(true);
+        }
+        return super.requestAsync(opts, reAuthRetried);
       }
       /**
        * Obtains the metadata to be sent with the request.
@@ -33657,13 +33873,14 @@ var require_jwtclient = __commonJS({
        * @param url the URI being authorized.
        */
       async getRequestMetadataAsync(url) {
-        url = this.defaultServicePath ? `https://${this.defaultServicePath}/` : url;
-        const useSelfSignedJWT = !this.hasUserScopes() && url || this.useJWTAccessWithScope && this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
-        if (this.subject && this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
-          throw new RangeError(`Service Account user is configured for the credential. Domain-wide delegation is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}`);
+        url = this.getEffectiveUrl(url);
+        if (!this.apiKey && (url || this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE)) {
+          await this.ensureKeyLoaded(true);
         }
+        const useSelfSignedJWT = !this.hasUserScopes() && url || this.useJWTAccessWithScope && this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
+        this.assertNoDomainWideDelegationInNonDefaultUniverse();
         if (!this.apiKey && useSelfSignedJWT) {
-          if (this.additionalClaims && this.additionalClaims.target_audience) {
+          if (this.hasTargetAudience) {
             const { tokens } = await this.refreshToken();
             return {
               headers: this.addSharedMetadataHeaders(new Headers({
@@ -33671,9 +33888,8 @@ var require_jwtclient = __commonJS({
               }))
             };
           } else {
-            if (!this.access) {
-              this.access = new jwtaccess_1.JWTAccess(this.email, this.key, this.keyId, this.eagerRefreshThresholdMillis);
-            }
+            await this.ensureKeyLoaded();
+            const access2 = this.getJwtAccess();
             let scopes;
             if (this.hasUserScopes()) {
               scopes = this.scopes;
@@ -33681,7 +33897,7 @@ var require_jwtclient = __commonJS({
               scopes = this.defaultScopes;
             }
             const useScopes = this.useJWTAccessWithScope || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
-            const headers = await this.access.getRequestHeaders(
+            const headers = await access2.getRequestHeaders(
               url ?? void 0,
               this.additionalClaims,
               // Scopes take precedent over audience for signing,
@@ -33702,6 +33918,9 @@ var require_jwtclient = __commonJS({
        * @param targetAudience the audience for the fetched ID token.
        */
       async fetchIdToken(targetAudience) {
+        await this.ensureKeyLoaded(true);
+        this.assertNoDomainWideDelegationInNonDefaultUniverse();
+        this.assertNoIdTokenInNonDefaultUniverse();
         const gtoken = new googleToken_1.GoogleToken({
           iss: this.email,
           sub: this.subject,
@@ -33709,7 +33928,8 @@ var require_jwtclient = __commonJS({
           keyFile: this.keyFile,
           key: this.key,
           additionalClaims: { target_audience: targetAudience },
-          transporter: this.transporter
+          transporter: this.transporter,
+          universeDomain: this.universeDomain
         });
         await gtoken.getToken({
           forceRefresh: true
@@ -33740,7 +33960,7 @@ var require_jwtclient = __commonJS({
       }
       authorize(callback) {
         if (callback) {
-          this.authorizeAsync().then((r6) => callback(null, r6), callback);
+          void this.authorizeAsync().then((r6) => callback(null, r6), callback);
         } else {
           return this.authorizeAsync();
         }
@@ -33752,8 +33972,10 @@ var require_jwtclient = __commonJS({
         }
         this.credentials = result.tokens;
         this.credentials.refresh_token = "jwt-placeholder";
-        this.key = this.gtoken.googleTokenOptions?.key;
-        this.email = this.gtoken.googleTokenOptions?.iss;
+        if (this.gtoken) {
+          this.key = this.gtoken.googleTokenOptions?.key;
+          this.email = this.gtoken.googleTokenOptions?.iss;
+        }
         return result.tokens;
       }
       /**
@@ -33762,6 +33984,21 @@ var require_jwtclient = __commonJS({
        * @private
        */
       async refreshTokenNoCache() {
+        await this.ensureKeyLoaded(this.universeDomain === authclient_1.DEFAULT_UNIVERSE);
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          this.assertNoDomainWideDelegationInNonDefaultUniverse();
+          if (this.hasTargetAudience) {
+            this.assertNoIdTokenInNonDefaultUniverse();
+          }
+          const { token: token2, expiryDate } = this.getJwtAccess().mintToken(this.getEffectiveUrl(), this.additionalClaims, this.hasUserScopes() ? this.scopes : this.defaultScopes);
+          const tokens2 = {
+            access_token: token2,
+            token_type: "Bearer",
+            expiry_date: expiryDate
+          };
+          this.emit("tokens", tokens2);
+          return { res: null, tokens: tokens2 };
+        }
         const gtoken = this.createGToken();
         const token = await gtoken.getToken({
           forceRefresh: this.isTokenExpiring()
@@ -33787,7 +34024,8 @@ var require_jwtclient = __commonJS({
             keyFile: this.keyFile,
             key: this.key,
             additionalClaims: this.additionalClaims,
-            transporter: this.transporter
+            transporter: this.transporter,
+            universeDomain: this.universeDomain
           });
         }
         return this.gtoken;
@@ -33815,11 +34053,11 @@ var require_jwtclient = __commonJS({
         this.keyId = json.private_key_id;
         this.projectId = json.project_id;
         this.quotaProjectId = json.quota_project_id;
-        this.universeDomain = json.universe_domain || this.universeDomain;
+        this.applyCredentialUniverseDomain(json.universe_domain);
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -33916,7 +34154,7 @@ var require_refreshclient = __commonJS({
       async fetchIdToken(targetAudience) {
         const opts = {
           ..._UserRefreshClient.RETRY_CONFIG,
-          url: this.endpoints.oauth2TokenUrl,
+          url: this.getEndpoint("oauth2TokenUrl"),
           method: "POST",
           data: new URLSearchParams({
             client_id: this._clientId,
@@ -33961,7 +34199,7 @@ var require_refreshclient = __commonJS({
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -34085,7 +34323,6 @@ var require_impersonated = __commonJS({
        * @returns A {@link SignBlobResponse} denoting the keyID and signedBlob in base64 string
        */
       async sign(blobToSign) {
-        await this.sourceClient.getAccessToken();
         const name = `projects/-/serviceAccounts/${this.targetPrincipal}`;
         const u = `${this.endpoint}/v1/${name}:signBlob`;
         const body = {
@@ -34109,7 +34346,6 @@ var require_impersonated = __commonJS({
        */
       async refreshToken() {
         try {
-          await this.sourceClient.getAccessToken();
           const name = "projects/-/serviceAccounts/" + this.targetPrincipal;
           const u = `${this.endpoint}/v1/${name}:generateAccessToken`;
           const body = {
@@ -34158,7 +34394,6 @@ var require_impersonated = __commonJS({
        * @return an OpenID Connect ID token
        */
       async fetchIdToken(targetAudience, options) {
-        await this.sourceClient.getAccessToken();
         const name = `projects/-/serviceAccounts/${this.targetPrincipal}`;
         const u = `${this.endpoint}/v1/${name}:generateIdToken`;
         const body = {
@@ -36476,10 +36711,23 @@ var require_gdchclient = __commonJS({
         const encodedSignature = this.base64UrlEncode(signature);
         return `${signingInput}.${encodedSignature}`;
       }
+      isHostOrSubdomain(hostname, domain) {
+        return hostname === domain || hostname.endsWith(`.${domain}`);
+      }
       async requestAsync(opts, retry = false) {
         if (this.caCertPath && !opts.agent) {
           const url = (opts.url || "").toString();
-          if (!url.includes("googleapis.com") && !url.includes("google.com")) {
+          let isPublicGoogleHost = false;
+          if (url || opts.baseURL) {
+            try {
+              const parsedUrl = opts.baseURL ? new URL(url, opts.baseURL.toString()) : new URL(url);
+              const hostname = parsedUrl.hostname.toLowerCase().replace(/\.$/, "");
+              isPublicGoogleHost = !this.isHostOrSubdomain(hostname, "gdch.google.com") && !this.isHostOrSubdomain(hostname, "gdc.google.com") && (this.isHostOrSubdomain(hostname, "googleapis.com") || this.isHostOrSubdomain(hostname, "google.com"));
+            } catch {
+              isPublicGoogleHost = false;
+            }
+          }
+          if (!isPublicGoogleHost) {
             opts.agent = await this.getCaAgent();
           }
         }
@@ -36611,6 +36859,7 @@ var require_googleauth = __commonJS({
        * A pending {@link AuthClient}. Used for concurrent {@link GoogleAuth.getClient} calls.
        */
       #pendingAuthClient = null;
+      #loadedJsonContent = /* @__PURE__ */ new WeakMap();
       /**
        * Scopes populated by the client library by default. We differentiate between
        * these and user defined scopes when deciding whether to use a self-signed JWT.
@@ -36674,9 +36923,9 @@ var require_googleauth = __commonJS({
        *
        * @returns Promise that resolves with project id (or `null`)
        */
-      async getProjectIdOptional() {
+      async getProjectIdOptional(pendingCredential) {
         try {
-          return await this.getProjectId();
+          return await this.getProjectIdAsync(pendingCredential);
         } catch (e6) {
           if (e6 instanceof Error && e6.message === exports2.GoogleAuthExceptionMessages.NO_PROJECT_ID_FOUND) {
             return null;
@@ -36696,13 +36945,19 @@ var require_googleauth = __commonJS({
        *
        * @returns projectId
        */
-      async findAndCacheProjectId() {
+      async findAndCacheProjectId(pendingCredential) {
         let projectId = null;
+        let activeCredential = pendingCredential || this.cachedCredential || void 0;
         projectId ||= await this.getProductionProjectId();
-        projectId ||= await this.getFileProjectId();
+        if (!projectId) {
+          if (!activeCredential && !this.keyFilename) {
+            activeCredential = await this._tryGetApplicationCredentialsFromEnvironmentVariable({ ...this.clientOptions }, false);
+          }
+          projectId ||= await this.getFileProjectId(activeCredential);
+        }
         projectId ||= await this.getDefaultServiceProjectId();
         projectId ||= await this.getGCEProjectId();
-        projectId ||= await this.getExternalAccountClientProjectId();
+        projectId ||= await this.getExternalAccountClientProjectId(activeCredential);
         if (projectId) {
           this._cachedProjectId = projectId;
           return projectId;
@@ -36710,12 +36965,15 @@ var require_googleauth = __commonJS({
           throw new Error(exports2.GoogleAuthExceptionMessages.NO_PROJECT_ID_FOUND);
         }
       }
-      async getProjectIdAsync() {
+      async getProjectIdAsync(pendingCredential) {
         if (this._cachedProjectId) {
           return this._cachedProjectId;
         }
         if (!this._findProjectIdPromise) {
-          this._findProjectIdPromise = this.findAndCacheProjectId();
+          this._findProjectIdPromise = this.findAndCacheProjectId(pendingCredential).catch((e6) => {
+            this._findProjectIdPromise = void 0;
+            throw e6;
+          });
         }
         return this._findProjectIdPromise;
       }
@@ -36752,8 +37010,12 @@ var require_googleauth = __commonJS({
         let universeDomain = (0, util_1.originalOrCamelOptions)(this.clientOptions).get("universe_domain");
         try {
           universeDomain ??= (await this.getClient()).universeDomain;
-        } catch {
-          universeDomain ??= authclient_1.DEFAULT_UNIVERSE;
+        } catch (e6) {
+          if (e6 instanceof Error && e6.message === exports2.GoogleAuthExceptionMessages.NO_ADC_FOUND) {
+            universeDomain = authclient_1.DEFAULT_UNIVERSE;
+          } else {
+            throw e6;
+          }
         }
         return universeDomain;
       }
@@ -36781,17 +37043,14 @@ var require_googleauth = __commonJS({
         if (this.cachedCredential) {
           return await this.#prepareAndCacheClient(this.cachedCredential, null);
         }
-        let credential;
-        credential = await this._tryGetApplicationCredentialsFromEnvironmentVariable(options);
-        if (credential) {
-          if (credential instanceof jwtclient_1.JWT) {
-            credential.scopes = this.scopes;
-          } else if (credential instanceof baseexternalclient_1.BaseExternalAccountClient) {
-            credential.scopes = this.getAnyScopes();
-          }
-          return await this.#prepareAndCacheClient(credential);
+        const mergedOptions = {
+          ...this.clientOptions,
+          ...options
+        };
+        if (options?.universeDomain && !options.universe_domain) {
+          delete mergedOptions.universe_domain;
         }
-        credential = await this._tryGetApplicationCredentialsFromWellKnownFile(options);
+        const credential = await this._tryGetApplicationCredentialsFromEnvironmentVariable(mergedOptions, false) || await this._tryGetApplicationCredentialsFromWellKnownFile(mergedOptions, false);
         if (credential) {
           if (credential instanceof jwtclient_1.JWT) {
             credential.scopes = this.scopes;
@@ -36801,15 +37060,19 @@ var require_googleauth = __commonJS({
           return await this.#prepareAndCacheClient(credential);
         }
         if (await this._checkIsGCE()) {
-          options.scopes = this.getAnyScopes();
-          return await this.#prepareAndCacheClient(new computeclient_1.Compute(options));
+          mergedOptions.scopes = this.getAnyScopes();
+          return await this.#prepareAndCacheClient(new computeclient_1.Compute(mergedOptions));
         }
         throw new Error(exports2.GoogleAuthExceptionMessages.NO_ADC_FOUND);
       }
       async #prepareAndCacheClient(credential, quotaProjectIdOverride = process.env["GOOGLE_CLOUD_QUOTA_PROJECT"] || null) {
-        const projectId = await this.getProjectIdOptional();
+        const projectId = await this.getProjectIdOptional(credential);
         if (quotaProjectIdOverride) {
           credential.quotaProjectId = quotaProjectIdOverride;
+        }
+        const loadedJson = this.#loadedJsonContent.get(credential);
+        if (loadedJson) {
+          this.jsonContent = loadedJson;
         }
         this.cachedCredential = credential;
         return { credential, projectId };
@@ -36833,13 +37096,13 @@ var require_googleauth = __commonJS({
        * @returns Promise that resolves with the OAuth2Client or null.
        * @api private
        */
-      async _tryGetApplicationCredentialsFromEnvironmentVariable(options) {
+      async _tryGetApplicationCredentialsFromEnvironmentVariable(options, cacheCredential = true) {
         const credentialsPath = process.env["GOOGLE_APPLICATION_CREDENTIALS"] || process.env["google_application_credentials"];
         if (!credentialsPath || credentialsPath.length === 0) {
           return null;
         }
         try {
-          return await this._getApplicationCredentialsFromFilePath(credentialsPath, options);
+          return await this._getApplicationCredentialsFromFilePath(credentialsPath, options, cacheCredential);
         } catch (e6) {
           if (e6 instanceof Error) {
             e6.message = `Unable to read the credential file specified by the GOOGLE_APPLICATION_CREDENTIALS environment variable: ${e6.message}`;
@@ -36852,7 +37115,7 @@ var require_googleauth = __commonJS({
        * @return Promise that resolves with the OAuth2Client or null.
        * @api private
        */
-      async _tryGetApplicationCredentialsFromWellKnownFile(options) {
+      async _tryGetApplicationCredentialsFromWellKnownFile(options, cacheCredential = true) {
         let configDir = process.env["CLOUDSDK_CONFIG"];
         if (!configDir) {
           if (this._isWindows()) {
@@ -36873,7 +37136,7 @@ var require_googleauth = __commonJS({
         if (!fs4.existsSync(location)) {
           return null;
         }
-        const client = await this._getApplicationCredentialsFromFilePath(location, options);
+        const client = await this._getApplicationCredentialsFromFilePath(location, options, cacheCredential);
         return client;
       }
       /**
@@ -36882,7 +37145,7 @@ var require_googleauth = __commonJS({
        * @returns Promise that resolves with the OAuth2Client
        * @api private
        */
-      async _getApplicationCredentialsFromFilePath(filePath, options = {}) {
+      async _getApplicationCredentialsFromFilePath(filePath, options = {}, cacheCredential = true) {
         if (!filePath || filePath.length === 0) {
           throw new Error("The file path is invalid.");
         }
@@ -36898,6 +37161,9 @@ var require_googleauth = __commonJS({
           throw err2;
         }
         const readStream = fs4.createReadStream(filePath);
+        if (!cacheCredential) {
+          return this.fromStreamAsync(readStream, options, true, false);
+        }
         return (0, util_1.suppressAdcWarning)(() => this.fromStream(readStream, options));
       }
       /**
@@ -36927,8 +37193,10 @@ var require_googleauth = __commonJS({
           throw new RangeError(`Cannot extract target principal from ${json.service_account_impersonation_url}`);
         }
         const targetScopes = (this.scopes || json.scopes || this.defaultScopes) ?? [];
+        const endpoint = new URL(json.service_account_impersonation_url).origin;
         return new impersonated_1.Impersonated({
           ...json,
+          endpoint,
           sourceClient,
           targetPrincipal,
           targetScopes: Array.isArray(targetScopes) ? targetScopes : [targetScopes]
@@ -37042,7 +37310,7 @@ var require_googleauth = __commonJS({
           return this.fromStreamAsync(inputStream, options, isADC);
         }
       }
-      fromStreamAsync(inputStream, options, isADC = false) {
+      fromStreamAsync(inputStream, options, isADC = false, cacheCredential = true) {
         return new Promise((resolve, reject) => {
           if (!inputStream) {
             throw new Error("Must pass in a stream containing the Google auth settings.");
@@ -37052,7 +37320,15 @@ var require_googleauth = __commonJS({
             try {
               try {
                 const data = JSON.parse(chunks.join(""));
-                const r6 = isADC ? (0, util_1.suppressAdcWarning)(() => this._cacheClientFromJSON(data, options)) : this._cacheClientFromJSON(data, options);
+                const createClient = () => {
+                  if (cacheCredential) {
+                    return this._cacheClientFromJSON(data, options);
+                  }
+                  const client = (0, util_1.suppressFromJsonWarning)(() => this.fromJSON(data, options));
+                  this.#loadedJsonContent.set(client, data);
+                  return client;
+                };
+                const r6 = isADC ? (0, util_1.suppressAdcWarning)(createClient) : createClient();
                 return resolve(r6);
               } catch (err2) {
                 if (!this.keyFilename)
@@ -37061,7 +37337,9 @@ var require_googleauth = __commonJS({
                   ...this.clientOptions,
                   keyFile: this.keyFilename
                 });
-                this.cachedCredential = client;
+                if (cacheCredential) {
+                  this.cachedCredential = client;
+                }
                 this.setGapicJWTValues(client);
                 return resolve(client);
               }
@@ -37124,9 +37402,10 @@ var require_googleauth = __commonJS({
        * Loads the project id from the GOOGLE_APPLICATION_CREDENTIALS json file.
        * @api private
        */
-      async getFileProjectId() {
-        if (this.cachedCredential) {
-          return this.cachedCredential.projectId;
+      async getFileProjectId(pendingCredential) {
+        const activeCredential = pendingCredential || this.cachedCredential;
+        if (activeCredential) {
+          return activeCredential.projectId;
         }
         if (this.keyFilename) {
           const creds = await this.getClient();
@@ -37134,7 +37413,10 @@ var require_googleauth = __commonJS({
             return creds.projectId;
           }
         }
-        const r6 = await this._tryGetApplicationCredentialsFromEnvironmentVariable();
+        if (pendingCredential === null) {
+          return null;
+        }
+        const r6 = await this._tryGetApplicationCredentialsFromEnvironmentVariable({ ...this.clientOptions }, false);
         if (r6) {
           return r6.projectId;
         } else {
@@ -37144,7 +37426,11 @@ var require_googleauth = __commonJS({
       /**
        * Gets the project ID from external account client if available.
        */
-      async getExternalAccountClientProjectId() {
+      async getExternalAccountClientProjectId(pendingCredential) {
+        const activeCredential = pendingCredential || this.cachedCredential;
+        if (activeCredential instanceof baseexternalclient_1.BaseExternalAccountClient) {
+          return await activeCredential.getProjectId();
+        }
         if (!this.jsonContent || this.jsonContent.type !== baseexternalclient_1.EXTERNAL_ACCOUNT_TYPE) {
           return null;
         }
@@ -37428,6 +37714,7 @@ var require_downscopedclient = __commonJS({
     var stream = require("stream");
     var authclient_1 = require_authclient();
     var sts = require_stscredentials();
+    var util_1 = require_util10();
     var STS_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
     var STS_REQUEST_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
     var STS_SUBJECT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
@@ -37437,7 +37724,11 @@ var require_downscopedclient = __commonJS({
       authClient;
       credentialAccessBoundary;
       cachedDownscopedAccessToken;
-      stsCredential;
+      get stsCredential() {
+        return new sts.StsCredentials({
+          tokenExchangeEndpoint: `https://sts.${this.universeDomain}/v1/token`
+        });
+      }
       /**
        * Instantiates a downscoped client object using the provided source
        * AuthClient and credential access boundary rules.
@@ -37472,9 +37763,9 @@ var require_downscopedclient = __commonJS({
             throw new Error("At least one permission should be defined in access boundary rules.");
           }
         }
-        this.stsCredential = new sts.StsCredentials({
-          tokenExchangeEndpoint: `https://sts.${this.universeDomain}/v1/token`
-        });
+        const explicitUniverseDomain = options instanceof authclient_1.AuthClient ? void 0 : (0, util_1.originalOrCamelOptions)(options).get("universe_domain");
+        this.universeDomain = explicitUniverseDomain || this.authClient.universeDomain || authclient_1.DEFAULT_UNIVERSE;
+        this.assertMatchingUniverseDomain();
         this.cachedDownscopedAccessToken = null;
       }
       /**
@@ -37517,7 +37808,7 @@ var require_downscopedclient = __commonJS({
       }
       request(opts, callback) {
         if (callback) {
-          this.requestAsync(opts).then((r6) => callback(null, r6), (e6) => {
+          void this.requestAsync(opts).then((r6) => callback(null, r6), (e6) => {
             return callback(e6, e6.response);
           });
         } else {
@@ -37553,6 +37844,12 @@ var require_downscopedclient = __commonJS({
         }
         return response;
       }
+      assertMatchingUniverseDomain() {
+        const sourceUniverse = this.authClient.universeDomain || authclient_1.DEFAULT_UNIVERSE;
+        if (sourceUniverse !== this.universeDomain) {
+          throw new RangeError(`Universe domain ${sourceUniverse} in source credentials does not match ${this.universeDomain} universe domain set for downscoped credentials.`);
+        }
+      }
       /**
        * Forces token refresh, even if unexpired tokens are currently cached.
        * GCP access tokens are retrieved from authclient object/source credential.
@@ -37561,7 +37858,9 @@ var require_downscopedclient = __commonJS({
        * @return A promise that resolves with the fresh downscoped access token.
        */
       async refreshAccessTokenAsync() {
+        this.assertMatchingUniverseDomain();
         const subjectToken = (await this.authClient.getAccessToken()).token;
+        this.assertMatchingUniverseDomain();
         const stsCredentialsOptions = {
           grantType: STS_GRANT_TYPE,
           requestedTokenType: STS_REQUEST_TOKEN_TYPE,
@@ -68287,25 +68586,17 @@ var require_util13 = __commonJS({
   "node_modules/google-gax/build/src/util.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.DEPTH_TO_CHECK = exports2.ignoredClientHeaderTokens = exports2.preConnectionCodes = exports2.genericClasses = exports2.redirectCodes = exports2.decodeCodes = exports2.requestBodyCodes = exports2.requestCodes = exports2.connectionCodes = exports2.decodeAnyProtosInArray = exports2.decodeProtobufAny = exports2.getProtoNameFromFullName = void 0;
-    exports2.checkTelemetryEnabled = checkTelemetryEnabled;
+    exports2.ignoredClientHeaderTokens = exports2.decodeAnyProtosInArray = exports2.decodeProtobufAny = exports2.getProtoNameFromFullName = void 0;
     exports2.camelToSnakeCase = camelToSnakeCase;
     exports2.toCamelCase = toCamelCase;
     exports2.toLowerCamelCase = toLowerCamelCase;
     exports2.makeUUID = makeUUID;
+    exports2.shouldSkipUniverseValidation = shouldSkipUniverseValidation;
+    exports2.resolveUniverseDomain = resolveUniverseDomain;
+    var google_auth_library_1 = require_src5();
     var PROTO_TYPE_PREFIX = "type.googleapis.com/";
     var NUM_OF_PARTS_IN_PROTO_TYPE_NAME = 2;
     var randomUUID4 = () => globalThis.crypto?.randomUUID() || require("crypto").randomUUID();
-    function checkTelemetryEnabled(settings) {
-      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
-      const envOptIn = env2.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
-      if (envOptIn !== void 0 && envOptIn !== "") {
-        const lower2 = envOptIn.toLowerCase();
-        return lower2 === "true" || lower2 === "1";
-      }
-      const clientOptIn = Boolean(settings?.enableTelemetryTracing || settings?.otherArgs?.enableTelemetryTracing);
-      return clientOptIn && settings?.otherArgs?.internalTelemetryInfo !== void 0;
-    }
     function words(str, normalize = false) {
       if (normalize) {
         str = str.replace(/([A-Z])([A-Z]+)([A-Z])/g, (str2) => {
@@ -68396,72 +68687,1875 @@ var require_util13 = __commonJS({
       return protoListDecoded;
     };
     exports2.decodeAnyProtosInArray = decodeAnyProtosInArray;
-    exports2.connectionCodes = [
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ENETDOWN",
-      "EPIPE",
-      "UND_ERR_CONNECT_TIMEOUT",
-      "UND_ERR_SOCKET",
-      "CERT_HAS_EXPIRED",
-      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-      "DEPTH_ZERO_SELF_SIGNED_CERT",
-      "SELF_SIGNED_CERT_IN_CHAIN",
-      "ERR_TLS_CERT_ALTNAME_INVALID",
-      "UNABLE_TO_GET_ISSUER_CERT"
-    ];
-    exports2.requestCodes = [
-      "ERR_INVALID_ARG_TYPE",
-      "ERR_INVALID_URL",
-      "ERR_HTTP_INVALID_HEADER_VALUE",
-      "ERR_INVALID_HTTP_TOKEN",
-      "ERR_INVALID_PROTOCOL",
-      "ERR_INVALID_ARG_VALUE"
-    ];
-    exports2.requestBodyCodes = [
-      "ERR_STREAM_WRITE_AFTER_END",
-      "ERR_STREAM_DESTROYED",
-      "ERR_STREAM_ALREADY_FINISHED",
-      "ERR_STREAM_CANNOT_PIPE",
-      "ERR_STREAM_NULL_VALUES",
-      "ERR_STREAM_PREMATURE_CLOSE"
-    ];
-    exports2.decodeCodes = ["ERR_BUFFER_OUT_OF_BOUNDS"];
-    exports2.redirectCodes = [
-      "ERR_TOO_MANY_REDIRECTS",
-      "ERR_FR_TOO_MANY_REDIRECTS"
-    ];
-    exports2.genericClasses = [
-      "Error",
-      "GoogleError",
-      "Object",
-      "DOMException"
-    ];
-    exports2.preConnectionCodes = [
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ERR_INVALID_ARG_TYPE",
-      "ERR_INVALID_URL"
-    ];
     exports2.ignoredClientHeaderTokens = [
       "gl-node",
       "gl-web",
       "grpc",
+      "grpc-web",
       "rest",
       "gax",
       "auth",
       "gapic",
       "gccl"
     ];
-    exports2.DEPTH_TO_CHECK = 10;
+    function shouldSkipUniverseValidation(credential) {
+      return credential instanceof google_auth_library_1.Compute || credential instanceof google_auth_library_1.PassThroughClient || typeof credential === "object" && credential !== null && (credential.constructor?.name === "Compute" || credential.constructor?.name === "PassThroughClient");
+    }
+    function resolveUniverseDomain(universeDomain, universeDomainSnake) {
+      if (universeDomain !== void 0 && universeDomainSnake !== void 0 && universeDomain !== universeDomainSnake) {
+        throw new Error("Please set either universe_domain or universeDomain, but not both.");
+      }
+      const configured = universeDomain ?? universeDomainSnake;
+      if (configured !== void 0) {
+        if (!configured) {
+          throw new Error("The universe domain cannot be empty.");
+        }
+        return configured;
+      }
+      const envUniverseDomain = typeof process === "object" && typeof process.env === "object" ? process.env["GOOGLE_CLOUD_UNIVERSE_DOMAIN"] : void 0;
+      return envUniverseDomain || google_auth_library_1.DEFAULT_UNIVERSE;
+    }
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/version.js
+var VERSION;
+var init_version = __esm({
+  "node_modules/@opentelemetry/api/build/esm/version.js"() {
+    VERSION = "1.9.1";
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/internal/semver.js
+function _makeCompatibilityCheck(ownVersion) {
+  const acceptedVersions = /* @__PURE__ */ new Set([ownVersion]);
+  const rejectedVersions = /* @__PURE__ */ new Set();
+  const myVersionMatch = ownVersion.match(re);
+  if (!myVersionMatch) {
+    return () => false;
+  }
+  const ownVersionParsed = {
+    major: +myVersionMatch[1],
+    minor: +myVersionMatch[2],
+    patch: +myVersionMatch[3],
+    prerelease: myVersionMatch[4]
+  };
+  if (ownVersionParsed.prerelease != null) {
+    return function isExactmatch(globalVersion) {
+      return globalVersion === ownVersion;
+    };
+  }
+  function _reject(v) {
+    rejectedVersions.add(v);
+    return false;
+  }
+  function _accept(v) {
+    acceptedVersions.add(v);
+    return true;
+  }
+  return function isCompatible2(globalVersion) {
+    if (acceptedVersions.has(globalVersion)) {
+      return true;
+    }
+    if (rejectedVersions.has(globalVersion)) {
+      return false;
+    }
+    const globalVersionMatch = globalVersion.match(re);
+    if (!globalVersionMatch) {
+      return _reject(globalVersion);
+    }
+    const globalVersionParsed = {
+      major: +globalVersionMatch[1],
+      minor: +globalVersionMatch[2],
+      patch: +globalVersionMatch[3],
+      prerelease: globalVersionMatch[4]
+    };
+    if (globalVersionParsed.prerelease != null) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major !== globalVersionParsed.major) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major === 0) {
+      if (ownVersionParsed.minor === globalVersionParsed.minor && ownVersionParsed.patch <= globalVersionParsed.patch) {
+        return _accept(globalVersion);
+      }
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.minor <= globalVersionParsed.minor) {
+      return _accept(globalVersion);
+    }
+    return _reject(globalVersion);
+  };
+}
+var re, isCompatible;
+var init_semver = __esm({
+  "node_modules/@opentelemetry/api/build/esm/internal/semver.js"() {
+    init_version();
+    re = /^(\d+)\.(\d+)\.(\d+)(-(.+))?$/;
+    isCompatible = _makeCompatibilityCheck(VERSION);
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/internal/global-utils.js
+function registerGlobal(type, instance, diag3, allowOverride = false) {
+  var _a2;
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY] = (_a2 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) !== null && _a2 !== void 0 ? _a2 : {
+    version: VERSION
+  };
+  if (!allowOverride && api[type]) {
+    const err2 = new Error(`@opentelemetry/api: Attempted duplicate registration of API: ${type}`);
+    diag3.error(err2.stack || err2.message);
+    return false;
+  }
+  if (api.version !== VERSION) {
+    const err2 = new Error(`@opentelemetry/api: Registration of version v${api.version} for ${type} does not match previously registered API v${VERSION}`);
+    diag3.error(err2.stack || err2.message);
+    return false;
+  }
+  api[type] = instance;
+  diag3.debug(`@opentelemetry/api: Registered a global for ${type} v${VERSION}.`);
+  return true;
+}
+function getGlobal(type) {
+  var _a2, _b;
+  const globalVersion = (_a2 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _a2 === void 0 ? void 0 : _a2.version;
+  if (!globalVersion || !isCompatible(globalVersion)) {
+    return;
+  }
+  return (_b = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _b === void 0 ? void 0 : _b[type];
+}
+function unregisterGlobal(type, diag3) {
+  diag3.debug(`@opentelemetry/api: Unregistering a global for ${type} v${VERSION}.`);
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY];
+  if (api) {
+    delete api[type];
+  }
+}
+var major, GLOBAL_OPENTELEMETRY_API_KEY, _global;
+var init_global_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/internal/global-utils.js"() {
+    init_version();
+    init_semver();
+    major = VERSION.split(".")[0];
+    GLOBAL_OPENTELEMETRY_API_KEY = /* @__PURE__ */ Symbol.for(`opentelemetry.js.api.${major}`);
+    _global = typeof globalThis === "object" ? globalThis : typeof self === "object" ? self : typeof window === "object" ? window : typeof global === "object" ? global : {};
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js
+function logProxy(funcName, namespace, args) {
+  const logger2 = getGlobal("diag");
+  if (!logger2) {
+    return;
+  }
+  return logger2[funcName](namespace, ...args);
+}
+var DiagComponentLogger;
+var init_ComponentLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js"() {
+    init_global_utils();
+    DiagComponentLogger = class {
+      constructor(props) {
+        this._namespace = props.namespace || "DiagComponentLogger";
+      }
+      debug(...args) {
+        return logProxy("debug", this._namespace, args);
+      }
+      error(...args) {
+        return logProxy("error", this._namespace, args);
+      }
+      info(...args) {
+        return logProxy("info", this._namespace, args);
+      }
+      warn(...args) {
+        return logProxy("warn", this._namespace, args);
+      }
+      verbose(...args) {
+        return logProxy("verbose", this._namespace, args);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/types.js
+var DiagLogLevel;
+var init_types = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/types.js"() {
+    (function(DiagLogLevel2) {
+      DiagLogLevel2[DiagLogLevel2["NONE"] = 0] = "NONE";
+      DiagLogLevel2[DiagLogLevel2["ERROR"] = 30] = "ERROR";
+      DiagLogLevel2[DiagLogLevel2["WARN"] = 50] = "WARN";
+      DiagLogLevel2[DiagLogLevel2["INFO"] = 60] = "INFO";
+      DiagLogLevel2[DiagLogLevel2["DEBUG"] = 70] = "DEBUG";
+      DiagLogLevel2[DiagLogLevel2["VERBOSE"] = 80] = "VERBOSE";
+      DiagLogLevel2[DiagLogLevel2["ALL"] = 9999] = "ALL";
+    })(DiagLogLevel || (DiagLogLevel = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js
+function createLogLevelDiagLogger(maxLevel, logger2) {
+  if (maxLevel < DiagLogLevel.NONE) {
+    maxLevel = DiagLogLevel.NONE;
+  } else if (maxLevel > DiagLogLevel.ALL) {
+    maxLevel = DiagLogLevel.ALL;
+  }
+  logger2 = logger2 || {};
+  function _filterFunc(funcName, theLevel) {
+    const theFunc = logger2[funcName];
+    if (typeof theFunc === "function" && maxLevel >= theLevel) {
+      return theFunc.bind(logger2);
+    }
+    return function() {
+    };
+  }
+  return {
+    error: _filterFunc("error", DiagLogLevel.ERROR),
+    warn: _filterFunc("warn", DiagLogLevel.WARN),
+    info: _filterFunc("info", DiagLogLevel.INFO),
+    debug: _filterFunc("debug", DiagLogLevel.DEBUG),
+    verbose: _filterFunc("verbose", DiagLogLevel.VERBOSE)
+  };
+}
+var init_logLevelLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js"() {
+    init_types();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/diag.js
+var API_NAME, DiagAPI;
+var init_diag = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/diag.js"() {
+    init_ComponentLogger();
+    init_logLevelLogger();
+    init_types();
+    init_global_utils();
+    API_NAME = "diag";
+    DiagAPI = class _DiagAPI {
+      /** Get the singleton instance of the DiagAPI API */
+      static instance() {
+        if (!this._instance) {
+          this._instance = new _DiagAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Private internal constructor
+       * @private
+       */
+      constructor() {
+        function _logProxy(funcName) {
+          return function(...args) {
+            const logger2 = getGlobal("diag");
+            if (!logger2)
+              return;
+            return logger2[funcName](...args);
+          };
+        }
+        const self2 = this;
+        const setLogger = (logger2, optionsOrLogLevel = { logLevel: DiagLogLevel.INFO }) => {
+          var _a2, _b, _c5;
+          if (logger2 === self2) {
+            const err2 = new Error("Cannot use diag as the logger for itself. Please use a DiagLogger implementation like ConsoleDiagLogger or a custom implementation");
+            self2.error((_a2 = err2.stack) !== null && _a2 !== void 0 ? _a2 : err2.message);
+            return false;
+          }
+          if (typeof optionsOrLogLevel === "number") {
+            optionsOrLogLevel = {
+              logLevel: optionsOrLogLevel
+            };
+          }
+          const oldLogger = getGlobal("diag");
+          const newLogger = createLogLevelDiagLogger((_b = optionsOrLogLevel.logLevel) !== null && _b !== void 0 ? _b : DiagLogLevel.INFO, logger2);
+          if (oldLogger && !optionsOrLogLevel.suppressOverrideMessage) {
+            const stack = (_c5 = new Error().stack) !== null && _c5 !== void 0 ? _c5 : "<failed to generate stacktrace>";
+            oldLogger.warn(`Current logger will be overwritten from ${stack}`);
+            newLogger.warn(`Current logger will overwrite one already registered from ${stack}`);
+          }
+          return registerGlobal("diag", newLogger, self2, true);
+        };
+        self2.setLogger = setLogger;
+        self2.disable = () => {
+          unregisterGlobal(API_NAME, self2);
+        };
+        self2.createComponentLogger = (options) => {
+          return new DiagComponentLogger(options);
+        };
+        self2.verbose = _logProxy("verbose");
+        self2.debug = _logProxy("debug");
+        self2.info = _logProxy("info");
+        self2.warn = _logProxy("warn");
+        self2.error = _logProxy("error");
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js
+var BaggageImpl;
+var init_baggage_impl = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js"() {
+    BaggageImpl = class _BaggageImpl {
+      constructor(entries) {
+        this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
+      }
+      getEntry(key) {
+        const entry = this._entries.get(key);
+        if (!entry) {
+          return void 0;
+        }
+        return Object.assign({}, entry);
+      }
+      getAllEntries() {
+        return Array.from(this._entries.entries());
+      }
+      setEntry(key, entry) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        newBaggage._entries.set(key, entry);
+        return newBaggage;
+      }
+      removeEntry(key) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        newBaggage._entries.delete(key);
+        return newBaggage;
+      }
+      removeEntries(...keys) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        for (const key of keys) {
+          newBaggage._entries.delete(key);
+        }
+        return newBaggage;
+      }
+      clear() {
+        return new _BaggageImpl();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js
+var baggageEntryMetadataSymbol;
+var init_symbol = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js"() {
+    baggageEntryMetadataSymbol = /* @__PURE__ */ Symbol("BaggageEntryMetadata");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/utils.js
+function createBaggage(entries = {}) {
+  return new BaggageImpl(new Map(Object.entries(entries)));
+}
+function baggageEntryMetadataFromString(str) {
+  if (typeof str !== "string") {
+    diag.error(`Cannot create baggage metadata from unknown type: ${typeof str}`);
+    str = "";
+  }
+  return {
+    __TYPE__: baggageEntryMetadataSymbol,
+    toString() {
+      return str;
+    }
+  };
+}
+var diag;
+var init_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/utils.js"() {
+    init_diag();
+    init_baggage_impl();
+    init_symbol();
+    diag = DiagAPI.instance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context/context.js
+function createContextKey(description) {
+  return Symbol.for(description);
+}
+var BaseContext, ROOT_CONTEXT;
+var init_context = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context/context.js"() {
+    BaseContext = class _BaseContext {
+      /**
+       * Construct a new context which inherits values from an optional parent context.
+       *
+       * @param parentContext a context from which to inherit values
+       */
+      constructor(parentContext) {
+        const self2 = this;
+        self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
+        self2.getValue = (key) => self2._currentContext.get(key);
+        self2.setValue = (key, value) => {
+          const context2 = new _BaseContext(self2._currentContext);
+          context2._currentContext.set(key, value);
+          return context2;
+        };
+        self2.deleteValue = (key) => {
+          const context2 = new _BaseContext(self2._currentContext);
+          context2._currentContext.delete(key);
+          return context2;
+        };
+      }
+    };
+    ROOT_CONTEXT = new BaseContext();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js
+var consoleMap, _originalConsoleMethods, DiagConsoleLogger;
+var init_consoleLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js"() {
+    consoleMap = [
+      { n: "error", c: "error" },
+      { n: "warn", c: "warn" },
+      { n: "info", c: "info" },
+      { n: "debug", c: "debug" },
+      { n: "verbose", c: "trace" }
+    ];
+    _originalConsoleMethods = {};
+    if (typeof console !== "undefined") {
+      const keys = [
+        "error",
+        "warn",
+        "info",
+        "debug",
+        "trace",
+        "log"
+      ];
+      for (const key of keys) {
+        if (typeof console[key] === "function") {
+          _originalConsoleMethods[key] = console[key];
+        }
+      }
+    }
+    DiagConsoleLogger = class {
+      constructor() {
+        function _consoleFunc(funcName) {
+          return function(...args) {
+            let theFunc = _originalConsoleMethods[funcName];
+            if (typeof theFunc !== "function") {
+              theFunc = _originalConsoleMethods["log"];
+            }
+            if (typeof theFunc !== "function" && console) {
+              theFunc = console[funcName];
+              if (typeof theFunc !== "function") {
+                theFunc = console.log;
+              }
+            }
+            if (typeof theFunc === "function") {
+              return theFunc.apply(console, args);
+            }
+          };
+        }
+        for (let i6 = 0; i6 < consoleMap.length; i6++) {
+          this[consoleMap[i6].n] = _consoleFunc(consoleMap[i6].c);
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js
+function createNoopMeter() {
+  return NOOP_METER;
+}
+var NoopMeter, NoopMetric, NoopCounterMetric, NoopUpDownCounterMetric, NoopGaugeMetric, NoopHistogramMetric, NoopObservableMetric, NoopObservableCounterMetric, NoopObservableGaugeMetric, NoopObservableUpDownCounterMetric, NOOP_METER, NOOP_COUNTER_METRIC, NOOP_GAUGE_METRIC, NOOP_HISTOGRAM_METRIC, NOOP_UP_DOWN_COUNTER_METRIC, NOOP_OBSERVABLE_COUNTER_METRIC, NOOP_OBSERVABLE_GAUGE_METRIC, NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
+var init_NoopMeter = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js"() {
+    NoopMeter = class {
+      constructor() {
+      }
+      /**
+       * @see {@link Meter.createGauge}
+       */
+      createGauge(_name, _options) {
+        return NOOP_GAUGE_METRIC;
+      }
+      /**
+       * @see {@link Meter.createHistogram}
+       */
+      createHistogram(_name, _options) {
+        return NOOP_HISTOGRAM_METRIC;
+      }
+      /**
+       * @see {@link Meter.createCounter}
+       */
+      createCounter(_name, _options) {
+        return NOOP_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createUpDownCounter}
+       */
+      createUpDownCounter(_name, _options) {
+        return NOOP_UP_DOWN_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableGauge}
+       */
+      createObservableGauge(_name, _options) {
+        return NOOP_OBSERVABLE_GAUGE_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableCounter}
+       */
+      createObservableCounter(_name, _options) {
+        return NOOP_OBSERVABLE_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableUpDownCounter}
+       */
+      createObservableUpDownCounter(_name, _options) {
+        return NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.addBatchObservableCallback}
+       */
+      addBatchObservableCallback(_callback, _observables) {
+      }
+      /**
+       * @see {@link Meter.removeBatchObservableCallback}
+       */
+      removeBatchObservableCallback(_callback) {
+      }
+    };
+    NoopMetric = class {
+    };
+    NoopCounterMetric = class extends NoopMetric {
+      add(_value, _attributes) {
+      }
+    };
+    NoopUpDownCounterMetric = class extends NoopMetric {
+      add(_value, _attributes) {
+      }
+    };
+    NoopGaugeMetric = class extends NoopMetric {
+      record(_value, _attributes) {
+      }
+    };
+    NoopHistogramMetric = class extends NoopMetric {
+      record(_value, _attributes) {
+      }
+    };
+    NoopObservableMetric = class {
+      addCallback(_callback) {
+      }
+      removeCallback(_callback) {
+      }
+    };
+    NoopObservableCounterMetric = class extends NoopObservableMetric {
+    };
+    NoopObservableGaugeMetric = class extends NoopObservableMetric {
+    };
+    NoopObservableUpDownCounterMetric = class extends NoopObservableMetric {
+    };
+    NOOP_METER = new NoopMeter();
+    NOOP_COUNTER_METRIC = new NoopCounterMetric();
+    NOOP_GAUGE_METRIC = new NoopGaugeMetric();
+    NOOP_HISTOGRAM_METRIC = new NoopHistogramMetric();
+    NOOP_UP_DOWN_COUNTER_METRIC = new NoopUpDownCounterMetric();
+    NOOP_OBSERVABLE_COUNTER_METRIC = new NoopObservableCounterMetric();
+    NOOP_OBSERVABLE_GAUGE_METRIC = new NoopObservableGaugeMetric();
+    NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC = new NoopObservableUpDownCounterMetric();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/Metric.js
+var ValueType;
+var init_Metric = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/Metric.js"() {
+    (function(ValueType2) {
+      ValueType2[ValueType2["INT"] = 0] = "INT";
+      ValueType2[ValueType2["DOUBLE"] = 1] = "DOUBLE";
+    })(ValueType || (ValueType = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js
+var defaultTextMapGetter, defaultTextMapSetter;
+var init_TextMapPropagator = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js"() {
+    defaultTextMapGetter = {
+      get(carrier, key) {
+        if (carrier == null) {
+          return void 0;
+        }
+        return carrier[key];
+      },
+      keys(carrier) {
+        if (carrier == null) {
+          return [];
+        }
+        return Object.keys(carrier);
+      }
+    };
+    defaultTextMapSetter = {
+      set(carrier, key, value) {
+        if (carrier == null) {
+          return;
+        }
+        carrier[key] = value;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js
+var NoopContextManager;
+var init_NoopContextManager = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js"() {
+    init_context();
+    NoopContextManager = class {
+      active() {
+        return ROOT_CONTEXT;
+      }
+      with(_context, fn, thisArg, ...args) {
+        return fn.call(thisArg, ...args);
+      }
+      bind(_context, target) {
+        return target;
+      }
+      enable() {
+        return this;
+      }
+      disable() {
+        return this;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/context.js
+var API_NAME2, NOOP_CONTEXT_MANAGER, ContextAPI;
+var init_context2 = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/context.js"() {
+    init_NoopContextManager();
+    init_global_utils();
+    init_diag();
+    API_NAME2 = "context";
+    NOOP_CONTEXT_MANAGER = new NoopContextManager();
+    ContextAPI = class _ContextAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+      }
+      /** Get the singleton instance of the Context API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _ContextAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current context manager.
+       *
+       * @returns true if the context manager was successfully registered, else false
+       */
+      setGlobalContextManager(contextManager) {
+        return registerGlobal(API_NAME2, contextManager, DiagAPI.instance());
+      }
+      /**
+       * Get the currently active context
+       */
+      active() {
+        return this._getContextManager().active();
+      }
+      /**
+       * Execute a function with an active context
+       *
+       * @param context context to be active during function execution
+       * @param fn function to execute in a context
+       * @param thisArg optional receiver to be used for calling fn
+       * @param args optional arguments forwarded to fn
+       */
+      with(context2, fn, thisArg, ...args) {
+        return this._getContextManager().with(context2, fn, thisArg, ...args);
+      }
+      /**
+       * Bind a context to a target function or event emitter
+       *
+       * @param context context to bind to the event emitter or function. Defaults to the currently active context
+       * @param target function or event emitter to bind
+       */
+      bind(context2, target) {
+        return this._getContextManager().bind(context2, target);
+      }
+      _getContextManager() {
+        return getGlobal(API_NAME2) || NOOP_CONTEXT_MANAGER;
+      }
+      /** Disable and remove the global context manager */
+      disable() {
+        this._getContextManager().disable();
+        unregisterGlobal(API_NAME2, DiagAPI.instance());
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js
+var TraceFlags;
+var init_trace_flags = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js"() {
+    (function(TraceFlags2) {
+      TraceFlags2[TraceFlags2["NONE"] = 0] = "NONE";
+      TraceFlags2[TraceFlags2["SAMPLED"] = 1] = "SAMPLED";
+    })(TraceFlags || (TraceFlags = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js
+var INVALID_SPANID, INVALID_TRACEID, INVALID_SPAN_CONTEXT;
+var init_invalid_span_constants = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js"() {
+    init_trace_flags();
+    INVALID_SPANID = "0000000000000000";
+    INVALID_TRACEID = "00000000000000000000000000000000";
+    INVALID_SPAN_CONTEXT = {
+      traceId: INVALID_TRACEID,
+      spanId: INVALID_SPANID,
+      traceFlags: TraceFlags.NONE
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js
+var NonRecordingSpan;
+var init_NonRecordingSpan = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js"() {
+    init_invalid_span_constants();
+    NonRecordingSpan = class {
+      constructor(spanContext = INVALID_SPAN_CONTEXT) {
+        this._spanContext = spanContext;
+      }
+      // Returns a SpanContext.
+      spanContext() {
+        return this._spanContext;
+      }
+      // By default does nothing
+      setAttribute(_key, _value) {
+        return this;
+      }
+      // By default does nothing
+      setAttributes(_attributes) {
+        return this;
+      }
+      // By default does nothing
+      addEvent(_name, _attributes) {
+        return this;
+      }
+      addLink(_link) {
+        return this;
+      }
+      addLinks(_links) {
+        return this;
+      }
+      // By default does nothing
+      setStatus(_status) {
+        return this;
+      }
+      // By default does nothing
+      updateName(_name) {
+        return this;
+      }
+      // By default does nothing
+      end(_endTime) {
+      }
+      // isRecording always returns false for NonRecordingSpan.
+      isRecording() {
+        return false;
+      }
+      // By default does nothing
+      recordException(_exception, _time) {
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/context-utils.js
+function getSpan(context2) {
+  return context2.getValue(SPAN_KEY) || void 0;
+}
+function getActiveSpan() {
+  return getSpan(ContextAPI.getInstance().active());
+}
+function setSpan(context2, span) {
+  return context2.setValue(SPAN_KEY, span);
+}
+function deleteSpan(context2) {
+  return context2.deleteValue(SPAN_KEY);
+}
+function setSpanContext(context2, spanContext) {
+  return setSpan(context2, new NonRecordingSpan(spanContext));
+}
+function getSpanContext(context2) {
+  var _a2;
+  return (_a2 = getSpan(context2)) === null || _a2 === void 0 ? void 0 : _a2.spanContext();
+}
+var SPAN_KEY;
+var init_context_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/context-utils.js"() {
+    init_context();
+    init_NonRecordingSpan();
+    init_context2();
+    SPAN_KEY = createContextKey("OpenTelemetry Context Key SPAN");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js
+function isValidHex(id, length) {
+  if (typeof id !== "string" || id.length !== length)
+    return false;
+  let r6 = 0;
+  for (let i6 = 0; i6 < id.length; i6 += 4) {
+    r6 += (isHex[id.charCodeAt(i6)] | 0) + (isHex[id.charCodeAt(i6 + 1)] | 0) + (isHex[id.charCodeAt(i6 + 2)] | 0) + (isHex[id.charCodeAt(i6 + 3)] | 0);
+  }
+  return r6 === length;
+}
+function isValidTraceId(traceId) {
+  return isValidHex(traceId, 32) && traceId !== INVALID_TRACEID;
+}
+function isValidSpanId(spanId) {
+  return isValidHex(spanId, 16) && spanId !== INVALID_SPANID;
+}
+function isSpanContextValid(spanContext) {
+  return isValidTraceId(spanContext.traceId) && isValidSpanId(spanContext.spanId);
+}
+function wrapSpanContext(spanContext) {
+  return new NonRecordingSpan(spanContext);
+}
+var isHex;
+var init_spancontext_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js"() {
+    init_invalid_span_constants();
+    init_NonRecordingSpan();
+    isHex = new Uint8Array([
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]);
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js
+function isSpanContext(spanContext) {
+  return spanContext !== null && typeof spanContext === "object" && "spanId" in spanContext && typeof spanContext["spanId"] === "string" && "traceId" in spanContext && typeof spanContext["traceId"] === "string" && "traceFlags" in spanContext && typeof spanContext["traceFlags"] === "number";
+}
+var contextApi, NoopTracer;
+var init_NoopTracer = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js"() {
+    init_context2();
+    init_context_utils();
+    init_NonRecordingSpan();
+    init_spancontext_utils();
+    contextApi = ContextAPI.getInstance();
+    NoopTracer = class {
+      // startSpan starts a noop span.
+      startSpan(name, options, context2 = contextApi.active()) {
+        const root5 = Boolean(options === null || options === void 0 ? void 0 : options.root);
+        if (root5) {
+          return new NonRecordingSpan();
+        }
+        const parentFromContext = context2 && getSpanContext(context2);
+        if (isSpanContext(parentFromContext) && isSpanContextValid(parentFromContext)) {
+          return new NonRecordingSpan(parentFromContext);
+        } else {
+          return new NonRecordingSpan();
+        }
+      }
+      startActiveSpan(name, arg2, arg3, arg4) {
+        let opts;
+        let ctx;
+        let fn;
+        if (arguments.length < 2) {
+          return;
+        } else if (arguments.length === 2) {
+          fn = arg2;
+        } else if (arguments.length === 3) {
+          opts = arg2;
+          fn = arg3;
+        } else {
+          opts = arg2;
+          ctx = arg3;
+          fn = arg4;
+        }
+        const parentContext = ctx !== null && ctx !== void 0 ? ctx : contextApi.active();
+        const span = this.startSpan(name, opts, parentContext);
+        const contextWithSpanSet = setSpan(parentContext, span);
+        return contextApi.with(contextWithSpanSet, fn, void 0, span);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js
+var NOOP_TRACER, ProxyTracer;
+var init_ProxyTracer = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js"() {
+    init_NoopTracer();
+    NOOP_TRACER = new NoopTracer();
+    ProxyTracer = class {
+      constructor(provider, name, version, options) {
+        this._provider = provider;
+        this.name = name;
+        this.version = version;
+        this.options = options;
+      }
+      startSpan(name, options, context2) {
+        return this._getTracer().startSpan(name, options, context2);
+      }
+      startActiveSpan(_name, _options, _context, _fn) {
+        const tracer = this._getTracer();
+        return Reflect.apply(tracer.startActiveSpan, tracer, arguments);
+      }
+      /**
+       * Try to get a tracer from the proxy tracer provider.
+       * If the proxy tracer provider has no delegate, return a noop tracer.
+       */
+      _getTracer() {
+        if (this._delegate) {
+          return this._delegate;
+        }
+        const tracer = this._provider.getDelegateTracer(this.name, this.version, this.options);
+        if (!tracer) {
+          return NOOP_TRACER;
+        }
+        this._delegate = tracer;
+        return this._delegate;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js
+var NoopTracerProvider;
+var init_NoopTracerProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js"() {
+    init_NoopTracer();
+    NoopTracerProvider = class {
+      getTracer(_name, _version, _options) {
+        return new NoopTracer();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js
+var NOOP_TRACER_PROVIDER, ProxyTracerProvider;
+var init_ProxyTracerProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js"() {
+    init_ProxyTracer();
+    init_NoopTracerProvider();
+    NOOP_TRACER_PROVIDER = new NoopTracerProvider();
+    ProxyTracerProvider = class {
+      /**
+       * Get a {@link ProxyTracer}
+       */
+      getTracer(name, version, options) {
+        var _a2;
+        return (_a2 = this.getDelegateTracer(name, version, options)) !== null && _a2 !== void 0 ? _a2 : new ProxyTracer(this, name, version, options);
+      }
+      getDelegate() {
+        var _a2;
+        return (_a2 = this._delegate) !== null && _a2 !== void 0 ? _a2 : NOOP_TRACER_PROVIDER;
+      }
+      /**
+       * Set the delegate tracer provider
+       */
+      setDelegate(delegate) {
+        this._delegate = delegate;
+      }
+      getDelegateTracer(name, version, options) {
+        var _a2;
+        return (_a2 = this._delegate) === null || _a2 === void 0 ? void 0 : _a2.getTracer(name, version, options);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js
+var SamplingDecision;
+var init_SamplingResult = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js"() {
+    (function(SamplingDecision2) {
+      SamplingDecision2[SamplingDecision2["NOT_RECORD"] = 0] = "NOT_RECORD";
+      SamplingDecision2[SamplingDecision2["RECORD"] = 1] = "RECORD";
+      SamplingDecision2[SamplingDecision2["RECORD_AND_SAMPLED"] = 2] = "RECORD_AND_SAMPLED";
+    })(SamplingDecision || (SamplingDecision = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/span_kind.js
+var SpanKind;
+var init_span_kind = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/span_kind.js"() {
+    (function(SpanKind2) {
+      SpanKind2[SpanKind2["INTERNAL"] = 0] = "INTERNAL";
+      SpanKind2[SpanKind2["SERVER"] = 1] = "SERVER";
+      SpanKind2[SpanKind2["CLIENT"] = 2] = "CLIENT";
+      SpanKind2[SpanKind2["PRODUCER"] = 3] = "PRODUCER";
+      SpanKind2[SpanKind2["CONSUMER"] = 4] = "CONSUMER";
+    })(SpanKind || (SpanKind = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/status.js
+var SpanStatusCode;
+var init_status = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/status.js"() {
+    (function(SpanStatusCode2) {
+      SpanStatusCode2[SpanStatusCode2["UNSET"] = 0] = "UNSET";
+      SpanStatusCode2[SpanStatusCode2["OK"] = 1] = "OK";
+      SpanStatusCode2[SpanStatusCode2["ERROR"] = 2] = "ERROR";
+    })(SpanStatusCode || (SpanStatusCode = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js
+function validateKey(key) {
+  return VALID_KEY_REGEX.test(key);
+}
+function validateValue(value) {
+  return VALID_VALUE_BASE_REGEX.test(value) && !INVALID_VALUE_COMMA_EQUAL_REGEX.test(value);
+}
+var VALID_KEY_CHAR_RANGE, VALID_KEY, VALID_VENDOR_KEY, VALID_KEY_REGEX, VALID_VALUE_BASE_REGEX, INVALID_VALUE_COMMA_EQUAL_REGEX;
+var init_tracestate_validators = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js"() {
+    VALID_KEY_CHAR_RANGE = "[_0-9a-z-*/]";
+    VALID_KEY = `[a-z]${VALID_KEY_CHAR_RANGE}{0,255}`;
+    VALID_VENDOR_KEY = `[a-z0-9]${VALID_KEY_CHAR_RANGE}{0,240}@[a-z]${VALID_KEY_CHAR_RANGE}{0,13}`;
+    VALID_KEY_REGEX = new RegExp(`^(?:${VALID_KEY}|${VALID_VENDOR_KEY})$`);
+    VALID_VALUE_BASE_REGEX = /^[ -~]{0,255}[!-~]$/;
+    INVALID_VALUE_COMMA_EQUAL_REGEX = /,|=/;
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js
+var MAX_TRACE_STATE_ITEMS, MAX_TRACE_STATE_LEN, LIST_MEMBERS_SEPARATOR, LIST_MEMBER_KEY_VALUE_SPLITTER, TraceStateImpl;
+var init_tracestate_impl = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js"() {
+    init_tracestate_validators();
+    MAX_TRACE_STATE_ITEMS = 32;
+    MAX_TRACE_STATE_LEN = 512;
+    LIST_MEMBERS_SEPARATOR = ",";
+    LIST_MEMBER_KEY_VALUE_SPLITTER = "=";
+    TraceStateImpl = class _TraceStateImpl {
+      constructor(rawTraceState) {
+        this._internalState = /* @__PURE__ */ new Map();
+        if (rawTraceState)
+          this._parse(rawTraceState);
+      }
+      set(key, value) {
+        const traceState = this._clone();
+        if (traceState._internalState.has(key)) {
+          traceState._internalState.delete(key);
+        }
+        traceState._internalState.set(key, value);
+        return traceState;
+      }
+      unset(key) {
+        const traceState = this._clone();
+        traceState._internalState.delete(key);
+        return traceState;
+      }
+      get(key) {
+        return this._internalState.get(key);
+      }
+      serialize() {
+        return Array.from(this._internalState.keys()).reduceRight((agg, key) => {
+          agg.push(key + LIST_MEMBER_KEY_VALUE_SPLITTER + this.get(key));
+          return agg;
+        }, []).join(LIST_MEMBERS_SEPARATOR);
+      }
+      _parse(rawTraceState) {
+        if (rawTraceState.length > MAX_TRACE_STATE_LEN)
+          return;
+        this._internalState = rawTraceState.split(LIST_MEMBERS_SEPARATOR).reduceRight((agg, part) => {
+          const listMember = part.trim();
+          const i6 = listMember.indexOf(LIST_MEMBER_KEY_VALUE_SPLITTER);
+          if (i6 !== -1) {
+            const key = listMember.slice(0, i6);
+            const value = listMember.slice(i6 + 1, part.length);
+            if (validateKey(key) && validateValue(value)) {
+              agg.set(key, value);
+            } else {
+            }
+          }
+          return agg;
+        }, /* @__PURE__ */ new Map());
+        if (this._internalState.size > MAX_TRACE_STATE_ITEMS) {
+          this._internalState = new Map(Array.from(this._internalState.entries()).reverse().slice(0, MAX_TRACE_STATE_ITEMS));
+        }
+      }
+      // @ts-expect-error TS6133 Accessed in tests only.
+      _keys() {
+        return Array.from(this._internalState.keys()).reverse();
+      }
+      _clone() {
+        const traceState = new _TraceStateImpl();
+        traceState._internalState = new Map(this._internalState);
+        return traceState;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js
+function createTraceState(rawTraceState) {
+  return new TraceStateImpl(rawTraceState);
+}
+var init_utils2 = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js"() {
+    init_tracestate_impl();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context-api.js
+var context;
+var init_context_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context-api.js"() {
+    init_context2();
+    context = ContextAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag-api.js
+var diag2;
+var init_diag_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag-api.js"() {
+    init_diag();
+    diag2 = DiagAPI.instance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js
+var NoopMeterProvider, NOOP_METER_PROVIDER;
+var init_NoopMeterProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js"() {
+    init_NoopMeter();
+    NoopMeterProvider = class {
+      getMeter(_name, _version, _options) {
+        return NOOP_METER;
+      }
+    };
+    NOOP_METER_PROVIDER = new NoopMeterProvider();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/metrics.js
+var API_NAME3, MetricsAPI;
+var init_metrics = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/metrics.js"() {
+    init_NoopMeterProvider();
+    init_global_utils();
+    init_diag();
+    API_NAME3 = "metrics";
+    MetricsAPI = class _MetricsAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+      }
+      /** Get the singleton instance of the Metrics API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _MetricsAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current global meter provider.
+       * Returns true if the meter provider was successfully registered, else false.
+       */
+      setGlobalMeterProvider(provider) {
+        return registerGlobal(API_NAME3, provider, DiagAPI.instance());
+      }
+      /**
+       * Returns the global meter provider.
+       */
+      getMeterProvider() {
+        return getGlobal(API_NAME3) || NOOP_METER_PROVIDER;
+      }
+      /**
+       * Returns a meter from the global meter provider.
+       */
+      getMeter(name, version, options) {
+        return this.getMeterProvider().getMeter(name, version, options);
+      }
+      /** Remove the global meter provider */
+      disable() {
+        unregisterGlobal(API_NAME3, DiagAPI.instance());
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics-api.js
+var metrics;
+var init_metrics_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics-api.js"() {
+    init_metrics();
+    metrics = MetricsAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js
+var NoopTextMapPropagator;
+var init_NoopTextMapPropagator = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js"() {
+    NoopTextMapPropagator = class {
+      /** Noop inject function does nothing */
+      inject(_context, _carrier) {
+      }
+      /** Noop extract function does nothing and returns the input context */
+      extract(context2, _carrier) {
+        return context2;
+      }
+      fields() {
+        return [];
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js
+function getBaggage(context2) {
+  return context2.getValue(BAGGAGE_KEY) || void 0;
+}
+function getActiveBaggage() {
+  return getBaggage(ContextAPI.getInstance().active());
+}
+function setBaggage(context2, baggage) {
+  return context2.setValue(BAGGAGE_KEY, baggage);
+}
+function deleteBaggage(context2) {
+  return context2.deleteValue(BAGGAGE_KEY);
+}
+var BAGGAGE_KEY;
+var init_context_helpers = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js"() {
+    init_context2();
+    init_context();
+    BAGGAGE_KEY = createContextKey("OpenTelemetry Baggage Key");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/propagation.js
+var API_NAME4, NOOP_TEXT_MAP_PROPAGATOR, PropagationAPI;
+var init_propagation = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/propagation.js"() {
+    init_global_utils();
+    init_NoopTextMapPropagator();
+    init_TextMapPropagator();
+    init_context_helpers();
+    init_utils();
+    init_diag();
+    API_NAME4 = "propagation";
+    NOOP_TEXT_MAP_PROPAGATOR = new NoopTextMapPropagator();
+    PropagationAPI = class _PropagationAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+        this.createBaggage = createBaggage;
+        this.getBaggage = getBaggage;
+        this.getActiveBaggage = getActiveBaggage;
+        this.setBaggage = setBaggage;
+        this.deleteBaggage = deleteBaggage;
+      }
+      /** Get the singleton instance of the Propagator API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _PropagationAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current propagator.
+       *
+       * @returns true if the propagator was successfully registered, else false
+       */
+      setGlobalPropagator(propagator) {
+        return registerGlobal(API_NAME4, propagator, DiagAPI.instance());
+      }
+      /**
+       * Inject context into a carrier to be propagated inter-process
+       *
+       * @param context Context carrying tracing data to inject
+       * @param carrier carrier to inject context into
+       * @param setter Function used to set values on the carrier
+       */
+      inject(context2, carrier, setter = defaultTextMapSetter) {
+        return this._getGlobalPropagator().inject(context2, carrier, setter);
+      }
+      /**
+       * Extract context from a carrier
+       *
+       * @param context Context which the newly created context will inherit from
+       * @param carrier Carrier to extract context from
+       * @param getter Function used to extract keys from a carrier
+       */
+      extract(context2, carrier, getter2 = defaultTextMapGetter) {
+        return this._getGlobalPropagator().extract(context2, carrier, getter2);
+      }
+      /**
+       * Return a list of all fields which may be used by the propagator.
+       */
+      fields() {
+        return this._getGlobalPropagator().fields();
+      }
+      /** Remove the global propagator */
+      disable() {
+        unregisterGlobal(API_NAME4, DiagAPI.instance());
+      }
+      _getGlobalPropagator() {
+        return getGlobal(API_NAME4) || NOOP_TEXT_MAP_PROPAGATOR;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation-api.js
+var propagation;
+var init_propagation_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation-api.js"() {
+    init_propagation();
+    propagation = PropagationAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/trace.js
+var API_NAME5, TraceAPI;
+var init_trace = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/trace.js"() {
+    init_global_utils();
+    init_ProxyTracerProvider();
+    init_spancontext_utils();
+    init_context_utils();
+    init_diag();
+    API_NAME5 = "trace";
+    TraceAPI = class _TraceAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+        this._proxyTracerProvider = new ProxyTracerProvider();
+        this.wrapSpanContext = wrapSpanContext;
+        this.isSpanContextValid = isSpanContextValid;
+        this.deleteSpan = deleteSpan;
+        this.getSpan = getSpan;
+        this.getActiveSpan = getActiveSpan;
+        this.getSpanContext = getSpanContext;
+        this.setSpan = setSpan;
+        this.setSpanContext = setSpanContext;
+      }
+      /** Get the singleton instance of the Trace API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _TraceAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current global tracer.
+       *
+       * @returns true if the tracer provider was successfully registered, else false
+       */
+      setGlobalTracerProvider(provider) {
+        const success = registerGlobal(API_NAME5, this._proxyTracerProvider, DiagAPI.instance());
+        if (success) {
+          this._proxyTracerProvider.setDelegate(provider);
+        }
+        return success;
+      }
+      /**
+       * Returns the global tracer provider.
+       */
+      getTracerProvider() {
+        return getGlobal(API_NAME5) || this._proxyTracerProvider;
+      }
+      /**
+       * Returns a tracer from the global tracer provider.
+       */
+      getTracer(name, version) {
+        return this.getTracerProvider().getTracer(name, version);
+      }
+      /** Remove the global tracer provider */
+      disable() {
+        unregisterGlobal(API_NAME5, DiagAPI.instance());
+        this._proxyTracerProvider = new ProxyTracerProvider();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace-api.js
+var trace;
+var init_trace_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace-api.js"() {
+    init_trace();
+    trace = TraceAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/index.js
+var esm_exports = {};
+__export(esm_exports, {
+  DiagConsoleLogger: () => DiagConsoleLogger,
+  DiagLogLevel: () => DiagLogLevel,
+  INVALID_SPANID: () => INVALID_SPANID,
+  INVALID_SPAN_CONTEXT: () => INVALID_SPAN_CONTEXT,
+  INVALID_TRACEID: () => INVALID_TRACEID,
+  ProxyTracer: () => ProxyTracer,
+  ProxyTracerProvider: () => ProxyTracerProvider,
+  ROOT_CONTEXT: () => ROOT_CONTEXT,
+  SamplingDecision: () => SamplingDecision,
+  SpanKind: () => SpanKind,
+  SpanStatusCode: () => SpanStatusCode,
+  TraceFlags: () => TraceFlags,
+  ValueType: () => ValueType,
+  baggageEntryMetadataFromString: () => baggageEntryMetadataFromString,
+  context: () => context,
+  createContextKey: () => createContextKey,
+  createNoopMeter: () => createNoopMeter,
+  createTraceState: () => createTraceState,
+  default: () => esm_default,
+  defaultTextMapGetter: () => defaultTextMapGetter,
+  defaultTextMapSetter: () => defaultTextMapSetter,
+  diag: () => diag2,
+  isSpanContextValid: () => isSpanContextValid,
+  isValidSpanId: () => isValidSpanId,
+  isValidTraceId: () => isValidTraceId,
+  metrics: () => metrics,
+  propagation: () => propagation,
+  trace: () => trace
+});
+var esm_default;
+var init_esm = __esm({
+  "node_modules/@opentelemetry/api/build/esm/index.js"() {
+    init_utils();
+    init_context();
+    init_consoleLogger();
+    init_types();
+    init_NoopMeter();
+    init_Metric();
+    init_TextMapPropagator();
+    init_ProxyTracer();
+    init_ProxyTracerProvider();
+    init_SamplingResult();
+    init_span_kind();
+    init_status();
+    init_trace_flags();
+    init_utils2();
+    init_spancontext_utils();
+    init_invalid_span_constants();
+    init_context_api();
+    init_diag_api();
+    init_metrics_api();
+    init_propagation_api();
+    init_trace_api();
+    esm_default = {
+      context,
+      diag: diag2,
+      metrics,
+      propagation,
+      trace
+    };
+  }
+});
+
+// node_modules/google-gax/build/src/observability/contextUtil.js
+var require_contextUtil = __commonJS({
+  "node_modules/google-gax/build/src/observability/contextUtil.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.ATTEMPT_SPAN_KEY = exports2.CLIENT_REQUEST_SPAN_KEY = exports2.DEFAULT_GCP_REPO = void 0;
+    exports2.setSettingsDefaultDomain = setSettingsDefaultDomain;
+    exports2.getSettingsDefaultDomain = getSettingsDefaultDomain;
+    exports2.extractClientServiceFromPackageName = extractClientServiceFromPackageName;
+    exports2.extractServiceFromApiName = extractServiceFromApiName;
+    exports2.extractFromSettings = extractFromSettings;
+    exports2.extractFromEnvironment = extractFromEnvironment;
+    exports2.clearMetadataCache = clearMetadataCache;
+    exports2.resolveStaticTraceContext = resolveStaticTraceContext;
+    exports2.resolveEndpointAndDomain = resolveEndpointAndDomain;
+    exports2.resolveRpcMethod = resolveRpcMethod;
+    exports2.buildInitialAttributes = buildInitialAttributes;
+    exports2.getActiveTraceContext = getActiveTraceContext;
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
+    var util_1 = require_util13();
+    exports2.DEFAULT_GCP_REPO = "googleapis/google-cloud-node";
+    exports2.CLIENT_REQUEST_SPAN_KEY = (0, api_1.createContextKey)("google-gax-client-request-span");
+    exports2.ATTEMPT_SPAN_KEY = (0, api_1.createContextKey)("google-gax-attempt-span");
+    var settingsDefaultDomain = /* @__PURE__ */ new WeakMap();
+    var staticContextDefaultDomain = /* @__PURE__ */ new WeakMap();
+    function normalizeDomainHost(value) {
+      if (!value || !value.includes(".")) {
+        return void 0;
+      }
+      const match = value.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+      return match ? match[1] : value;
+    }
+    function setSettingsDefaultDomain(settings, domain) {
+      const normalized = normalizeDomainHost(domain.trim());
+      if (normalized) {
+        settingsDefaultDomain.set(settings, normalized);
+      }
+    }
+    function getSettingsDefaultDomain(settings) {
+      return settings ? settingsDefaultDomain.get(settings) : void 0;
+    }
+    function extractClientServiceFromPackageName(name) {
+      const scopedMatch = name.match(/^@[^/]+\/(?:google-cloud-)?(.*)$/);
+      if (scopedMatch && scopedMatch[1]) {
+        return scopedMatch[1];
+      }
+      const unscopedMatch = name.match(/^google-cloud-(.*)$/);
+      if (unscopedMatch && unscopedMatch[1]) {
+        return unscopedMatch[1];
+      }
+      return name;
+    }
+    function extractServiceFromApiName(apiName) {
+      if (!apiName) {
+        return void 0;
+      }
+      const parts = apiName.split(".");
+      const versionIndex = parts.findIndex((p3) => /^v\d+(?:[a-z\d_]+)?$/i.test(p3));
+      if (versionIndex > 0) {
+        return parts[versionIndex - 1];
+      }
+      if (parts.length >= 2) {
+        const candidate = parts[parts.length - 2];
+        if (candidate && candidate !== "google" && candidate !== "cloud") {
+          return candidate;
+        }
+        const last = parts[parts.length - 1];
+        if (last) {
+          return last[0].toLowerCase() + last.slice(1);
+        }
+      }
+      return void 0;
+    }
+    function extractFromSettings(settings) {
+      const result = {};
+      if (!settings) {
+        return result;
+      }
+      const otherArgsWithMeta = settings.otherArgs;
+      let rawClientHeader = otherArgsWithMeta?.headers?.["x-goog-api-client"];
+      if (!rawClientHeader && typeof otherArgsWithMeta?.metadataBuilder === "function") {
+        try {
+          const built = otherArgsWithMeta.metadataBuilder();
+          if (built && typeof built.get === "function") {
+            rawClientHeader = built.get("x-goog-api-client");
+          } else if (built && typeof built === "object") {
+            rawClientHeader = built["x-goog-api-client"];
+          }
+        } catch {
+        }
+      }
+      const clientHeader = Array.isArray(rawClientHeader) ? rawClientHeader.join(" ") : rawClientHeader;
+      if (typeof clientHeader === "string") {
+        const tokens = clientHeader.trim().split(/\s+/);
+        for (const token of tokens) {
+          const match = token.match(/^([^/]+(?:\/[^/]+)?)\/([^\s]+)$/);
+          if (match) {
+            const [, name, ver] = match;
+            if (name === "gapic") {
+              result.gcpVersion = ver;
+            } else if (name === "gccl") {
+              if (!result.gcpVersion) {
+                result.gcpVersion = ver;
+              }
+            } else if (!util_1.ignoredClientHeaderTokens.includes(name)) {
+              result.gcpArtifact = name;
+              if (!result.gcpVersion) {
+                result.gcpVersion = ver;
+              }
+            }
+          }
+        }
+      }
+      if (typeof settings.apiName === "string" && settings.apiName) {
+        const serviceFromApi = extractServiceFromApiName(settings.apiName);
+        if (serviceFromApi) {
+          result.gcpClientService = serviceFromApi;
+          if (!result.gcpArtifact) {
+            result.gcpArtifact = serviceFromApi === "gax" ? "google-gax" : `@google-cloud/${serviceFromApi}`;
+          }
+        }
+      }
+      const otherArgs = settings.otherArgs;
+      const endpoint = settings.servicePath || settings.apiEndpoint || otherArgs?.servicePath || otherArgs?.apiEndpoint;
+      if (endpoint && typeof endpoint === "string") {
+        const match = endpoint.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+        if (match) {
+          result.serverAddress = match[1];
+          result.serverPort = Number(match[2]);
+        } else {
+          result.serverAddress = endpoint;
+        }
+      }
+      const rawPort = settings.port || settings.servicePort || otherArgs?.port || otherArgs?.servicePort;
+      const port = typeof rawPort === "string" ? parseInt(rawPort, 10) : rawPort;
+      if (port && typeof port === "number" && !result.serverPort) {
+        result.serverPort = port;
+      }
+      return result;
+    }
+    function extractFromEnvironment() {
+      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const result = {};
+      const service = env2.GOOGLE_SDK_NODE_CLIENT_SERVICE || env2.GCP_CLIENT_SERVICE;
+      if (service?.trim()) {
+        result.gcpClientService = service.trim();
+      }
+      const version = env2.GOOGLE_SDK_NODE_CLIENT_VERSION || env2.GCP_CLIENT_VERSION;
+      if (version?.trim()) {
+        result.gcpVersion = version.trim();
+      }
+      const artifact = env2.GOOGLE_SDK_NODE_ARTIFACT || env2.GCP_ARTIFACT;
+      if (artifact?.trim()) {
+        result.gcpArtifact = artifact.trim();
+      }
+      const serverAddress = env2.GOOGLE_SDK_NODE_SERVER_ADDRESS || env2.SERVER_ADDRESS;
+      if (serverAddress?.trim()) {
+        result.serverAddress = serverAddress.trim();
+      }
+      const serverPort = env2.GOOGLE_SDK_NODE_SERVER_PORT || env2.SERVER_PORT;
+      if (serverPort && !isNaN(Number(serverPort))) {
+        result.serverPort = Number(serverPort);
+      }
+      return result;
+    }
+    function clearMetadataCache() {
+    }
+    function resolveStaticTraceContext(settings, _callerFilePath) {
+      const envMeta = extractFromEnvironment();
+      const dynamic = extractFromSettings(settings);
+      const context2 = {
+        gcpClientService: envMeta.gcpClientService ?? dynamic.gcpClientService,
+        gcpVersion: envMeta.gcpVersion ?? dynamic.gcpVersion,
+        gcpRepo: exports2.DEFAULT_GCP_REPO,
+        gcpArtifact: envMeta.gcpArtifact ?? dynamic.gcpArtifact
+      };
+      const defaultDomain = getSettingsDefaultDomain(settings);
+      if (defaultDomain && !envMeta.gcpClientService?.includes(".")) {
+        staticContextDefaultDomain.set(context2, defaultDomain);
+      }
+      const serverAddress = envMeta.serverAddress ?? dynamic.serverAddress;
+      if (serverAddress !== void 0) {
+        context2.serverAddress = serverAddress;
+      }
+      const serverPort = envMeta.serverPort ?? dynamic.serverPort;
+      if (serverPort !== void 0) {
+        context2.serverPort = serverPort;
+      }
+      return context2;
+    }
+    function resolveEndpointAndDomain(dynamicArgs, staticArgs, defaultPort) {
+      let rawAddress = dynamicArgs.serverAddress ?? staticArgs.serverAddress;
+      let rawPort = dynamicArgs.serverPort ?? staticArgs.serverPort;
+      const splitHostAndPort = (addr) => {
+        const match = addr.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+        if (match) {
+          rawAddress = match[1];
+          rawPort = rawPort ?? Number(match[2]);
+        } else {
+          rawAddress = addr;
+        }
+      };
+      if (rawAddress) {
+        splitHostAndPort(rawAddress);
+      }
+      const serviceDomain = normalizeDomainHost(staticArgs.gcpClientService);
+      const urlDomain = dynamicArgs.urlDomain ?? staticArgs.urlDomain ?? staticContextDefaultDomain.get(staticArgs) ?? serviceDomain ?? rawAddress;
+      if (defaultPort !== void 0) {
+        if (!rawAddress && urlDomain) {
+          splitHostAndPort(urlDomain);
+        }
+        if (rawAddress) {
+          rawPort = rawPort ?? defaultPort;
+        }
+      }
+      return { rawAddress, rawPort, urlDomain };
+    }
+    function resolveRpcMethod(dynamicArgs) {
+      return dynamicArgs.apiName ? `${dynamicArgs.apiName}/${dynamicArgs.methodName}` : dynamicArgs.methodName;
+    }
+    function buildInitialAttributes(dynamicArgs, staticArgs, urlDomain) {
+      const attributes = {
+        "gcp.client.service": staticArgs.gcpClientService,
+        "gcp.client.version": staticArgs.gcpVersion,
+        "gcp.client.repo": staticArgs.gcpRepo,
+        "gcp.client.artifact": staticArgs.gcpArtifact,
+        "rpc.system.name": dynamicArgs.rpcType
+      };
+      if (urlDomain !== void 0) {
+        attributes["url.domain"] = urlDomain;
+      }
+      return attributes;
+    }
+    function getValidSpan(span) {
+      return span && (0, api_1.isSpanContextValid)(span.spanContext()) ? span : void 0;
+    }
+    function getActiveTraceContext(activeContext = api_1.context.active()) {
+      const attemptSpan = getValidSpan(activeContext.getValue(exports2.ATTEMPT_SPAN_KEY));
+      const clientRequestSpan = getValidSpan(activeContext.getValue(exports2.CLIENT_REQUEST_SPAN_KEY));
+      const activeSpan = attemptSpan ?? clientRequestSpan ?? getValidSpan(api_1.trace.getSpan(activeContext));
+      if (!activeSpan) {
+        return void 0;
+      }
+      const spanContext = activeSpan.spanContext();
+      return {
+        traceId: spanContext.traceId,
+        spanId: spanContext.spanId,
+        span: activeSpan,
+        attemptSpan,
+        clientRequestSpan
+      };
+    }
+  }
+});
+
+// node_modules/google-gax/build/src/observability/util.js
+var require_util14 = __commonJS({
+  "node_modules/google-gax/build/src/observability/util.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.checkTracingEnabled = checkTracingEnabled;
+    exports2.checkLoggingEnabled = checkLoggingEnabled;
+    var contextUtil_1 = require_contextUtil();
+    function checkTracingEnabled(settings) {
+      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envOptIn = env2.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
+      if (envOptIn !== void 0 && envOptIn !== "") {
+        const lower2 = envOptIn.toLowerCase();
+        return lower2 === "true" || lower2 === "1";
+      }
+      return Boolean(settings?.enableTelemetryTracing || settings?.otherArgs?.enableTelemetryTracing);
+    }
+    function matchesLoggingEnvFilter(envOptIn, namespace) {
+      if (!envOptIn || !namespace) {
+        return false;
+      }
+      const normalized = envOptIn.split(",").map((filter) => filter.trim()).filter((filter) => filter.length > 0).map((filter) => filter === "all" || filter === "true" ? "*" : filter);
+      if (normalized.length === 0) {
+        return false;
+      }
+      const regexp = normalized.map((filter) => filter.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*")).join("$|^");
+      return new RegExp(`^${regexp}$`, "i").test(namespace);
+    }
+    function checkLoggingEnabled(settings) {
+      if (typeof settings?.enableTelemetryLogging === "boolean") {
+        return settings.enableTelemetryLogging;
+      }
+      if (settings?.otherArgs?.enableTelemetryLogging === true) {
+        return true;
+      }
+      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envOptIn = env2.GOOGLE_SDK_NODE_LOGGING;
+      if (!envOptIn) {
+        return false;
+      }
+      const envService = (env2.GOOGLE_SDK_NODE_CLIENT_SERVICE || env2.GCP_CLIENT_SERVICE)?.trim();
+      const apiService = typeof settings?.apiName === "string" && settings.apiName ? (0, contextUtil_1.extractServiceFromApiName)(settings.apiName) : void 0;
+      const namespace = envService || apiService || "google-gax";
+      return matchesLoggingEnvFilter(envOptIn, namespace);
+    }
   }
 });
 
@@ -68539,6 +70633,8 @@ var require_gax = __commonJS({
     exports2.createByteLengthFunction = createByteLengthFunction;
     var warnings_1 = require_warnings();
     var util_1 = require_util13();
+    var util_2 = require_util14();
+    var contextUtil_1 = require_contextUtil();
     var status_1 = require_status();
     var RetryOptions = class {
       retryCodes;
@@ -68568,7 +70664,9 @@ var require_gax = __commonJS({
       apiName;
       retryRequestOptions;
       enableTelemetryTracing;
+      enableTelemetryLogging;
       resumableUpload;
+      signal;
       /**
        * @param {Object} settings - An object containing parameters of this settings.
        * @param {number} settings.timeout - The client-side timeout for API calls.
@@ -68600,7 +70698,9 @@ var require_gax = __commonJS({
         this.apiName = settings.apiName ?? void 0;
         this.retryRequestOptions = settings.retryRequestOptions;
         this.enableTelemetryTracing = settings.enableTelemetryTracing;
+        this.enableTelemetryLogging = settings.enableTelemetryLogging;
         this.resumableUpload = "resumableUpload" in settings ? settings.resumableUpload : void 0;
+        this.signal = "signal" in settings ? settings.signal : void 0;
       }
       /**
        * Returns a new CallSettings merged from this and a CallOptions object.
@@ -68612,10 +70712,16 @@ var require_gax = __commonJS({
        */
       merge(options) {
         if (!options) {
-          return new _CallSettings(this);
+          const merged2 = new _CallSettings(this);
+          const defaultDomain2 = (0, contextUtil_1.getSettingsDefaultDomain)(this);
+          if (defaultDomain2) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(merged2, defaultDomain2);
+          }
+          return merged2;
         }
         let timeout = this.timeout;
         let retry = this.retry;
+        let retryCloned = false;
         let autoPaginate = this.autoPaginate;
         let maxResults = this.maxResults;
         let otherArgs = this.otherArgs;
@@ -68624,17 +70730,28 @@ var require_gax = __commonJS({
         let apiName = this.apiName;
         let retryRequestOptions = this.retryRequestOptions;
         let enableTelemetryTracing = this.enableTelemetryTracing;
+        let enableTelemetryLogging = this.enableTelemetryLogging;
         let resumableUpload = this.resumableUpload;
+        let signal = this.signal;
         if ("timeout" in options) {
           timeout = options.timeout;
         }
-        if (retry?.retryCodes) {
-          retry.backoffSettings.initialRpcTimeoutMillis = timeout;
-          retry.backoffSettings.maxRpcTimeoutMillis = timeout;
-          retry.backoffSettings.totalTimeoutMillis = timeout;
+        if (retry?.retryCodes && !("retry" in options && (!options.retry || options.retry.backoffSettings))) {
+          const backoff2 = retry.backoffSettings;
+          if (!backoff2 || backoff2.initialRpcTimeoutMillis !== timeout || backoff2.maxRpcTimeoutMillis !== timeout || backoff2.totalTimeoutMillis !== timeout) {
+            retry = cloneRetryOptions(retry);
+            retryCloned = true;
+            retry.backoffSettings.initialRpcTimeoutMillis = timeout;
+            retry.backoffSettings.maxRpcTimeoutMillis = timeout;
+            retry.backoffSettings.totalTimeoutMillis = timeout;
+          }
         }
         if ("retry" in options) {
-          retry = mergeRetryOptions(retry || {}, options.retry);
+          const mergedRetry = mergeRetryOptions(retry || {}, options.retry);
+          if (!mergedRetry || mergedRetry.backoffSettings !== retry?.backoffSettings) {
+            retryCloned = false;
+          }
+          retry = mergedRetry;
         }
         if ("autoPaginate" in options && !options.autoPaginate) {
           autoPaginate = false;
@@ -68655,6 +70772,10 @@ var require_gax = __commonJS({
           isBundling = options.isBundling;
         }
         if ("maxRetries" in options && options.maxRetries !== void 0) {
+          if (!retryCloned) {
+            retry = cloneRetryOptions(retry);
+            retryCloned = true;
+          }
           retry.backoffSettings.maxRetries = options.maxRetries;
           delete retry.backoffSettings.totalTimeoutMillis;
         }
@@ -68670,10 +70791,16 @@ var require_gax = __commonJS({
         if ("enableTelemetryTracing" in options) {
           enableTelemetryTracing = options.enableTelemetryTracing;
         }
+        if ("enableTelemetryLogging" in options) {
+          enableTelemetryLogging = options.enableTelemetryLogging;
+        }
         if ("resumableUpload" in options) {
           resumableUpload = options.resumableUpload;
         }
-        return new _CallSettings({
+        if ("signal" in options) {
+          signal = options.signal;
+        }
+        const merged = new _CallSettings({
           timeout,
           retry,
           bundleOptions: this.bundleOptions,
@@ -68685,8 +70812,15 @@ var require_gax = __commonJS({
           apiName,
           retryRequestOptions,
           enableTelemetryTracing,
-          resumableUpload
+          enableTelemetryLogging,
+          resumableUpload,
+          signal
         });
+        const defaultDomain = (options instanceof _CallSettings ? (0, contextUtil_1.getSettingsDefaultDomain)(options) : void 0) ?? (!("apiName" in options) || options.apiName === this.apiName ? (0, contextUtil_1.getSettingsDefaultDomain)(this) : void 0);
+        if (defaultDomain) {
+          (0, contextUtil_1.setSettingsDefaultDomain)(merged, defaultDomain);
+        }
+        return merged;
       }
     };
     exports2.CallSettings = CallSettings;
@@ -68822,6 +70956,12 @@ var require_gax = __commonJS({
       }
       return createRetryOptions(codes, backoffSettings);
     }
+    function cloneRetryOptions(retry) {
+      if (!retry) {
+        return retry;
+      }
+      return createRetryOptions(retry.retryCodes ? [...retry.retryCodes] : retry.retryCodes, retry.backoffSettings ? { ...retry.backoffSettings } : retry.backoffSettings, retry.shouldRetryFn, retry.getResumptionRequestFn);
+    }
     function mergeRetryOptions(retry, overrides) {
       if (!overrides) {
         return null;
@@ -68835,13 +70975,16 @@ var require_gax = __commonJS({
       const getResumptionRequestFn = overrides.getResumptionRequestFn ? overrides.getResumptionRequestFn : retry.getResumptionRequestFn;
       return createRetryOptions(retryCodes, backoffSettings, shouldRetryFn, getResumptionRequestFn);
     }
-    function constructSettings(serviceName, clientConfig, configOverrides, retryNames, otherArgs, enableTelemetryTracing, internalTelemetryInfo) {
+    function constructSettings(serviceName, clientConfig, configOverrides, retryNames, otherArgs, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
       const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
       const envTracing = env2.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
       const isEnvSet = envTracing !== void 0 && envTracing !== "";
-      const isEnvEnabled = (0, util_1.checkTelemetryEnabled)();
-      const tracingRequested = isEnvSet ? isEnvEnabled : Boolean(internalTelemetryInfo || enableTelemetryTracing);
-      otherArgs = internalTelemetryInfo ? { ...otherArgs, internalTelemetryInfo } : otherArgs || {};
+      const isEnvEnabled = (0, util_2.checkTracingEnabled)();
+      const tracingRequested = isEnvSet ? isEnvEnabled : Boolean(enableTelemetryTracing);
+      const isLoggingEnvEnabled = enableTelemetryLogging === void 0 ? (0, util_2.checkLoggingEnabled)(new CallSettings({ apiName: serviceName })) : false;
+      const resolvedLogging = enableTelemetryLogging !== void 0 ? enableTelemetryLogging : isLoggingEnvEnabled ? true : void 0;
+      const loggingRequested = Boolean(resolvedLogging);
+      otherArgs = otherArgs || {};
       const defaults = {};
       const serviceConfig = (clientConfig.interfaces || {})[serviceName];
       if (!serviceConfig) {
@@ -68873,9 +71016,15 @@ var require_gax = __commonJS({
           timeout,
           retry,
           bundleOptions: bundlingConfig ? createBundleOptions(bundlingConfig) : null,
-          otherArgs: tracingRequested ? { ...otherArgs, internalMethodName: methodName } : otherArgs,
+          otherArgs: tracingRequested || loggingRequested ? {
+            ...otherArgs,
+            internalMethodName: methodName,
+            enableTelemetryTracing: tracingRequested,
+            enableTelemetryLogging: loggingRequested
+          } : otherArgs,
           apiName,
-          enableTelemetryTracing: isEnvSet ? isEnvEnabled : enableTelemetryTracing
+          enableTelemetryTracing: isEnvSet ? isEnvEnabled : enableTelemetryTracing,
+          enableTelemetryLogging: resolvedLogging
         });
       }
       return defaults;
@@ -69094,6 +71243,8 @@ var require_grpc = __commonJS({
     var protobuf = __importStar(require_protobufjs());
     var object_hash_1 = __importDefault(require_object_hash());
     var gax = __importStar(require_gax());
+    var contextUtil_1 = require_contextUtil();
+    var util_1 = require_util13();
     var googleProtoFilesDir = path.join(__dirname, "..", "..", "build", "protos");
     var INCLUDE_DIRS = [];
     INCLUDE_DIRS.push(googleProtoFilesDir);
@@ -69129,6 +71280,10 @@ var require_grpc = __commonJS({
       fallback;
       static protoCache = /* @__PURE__ */ new Map();
       httpRules;
+      _servicePath;
+      _port;
+      _enableTelemetryTracing;
+      _enableTelemetryLogging;
       /**
        * Base directory for resolving client certificates.
        *
@@ -69159,9 +71314,11 @@ var require_grpc = __commonJS({
       /**
        * A class which keeps the context of gRPC and auth for the gRPC.
        *
-       * @param {Object=} options - The optional parameters. It will be directly
-       *   passed to google-auth-library library, so parameters like keyFile or
-       *   credentials will be valid.
+       * @param {Object=} options - The optional parameters. Forwarded to
+       *   `google-auth-library` (except `universeDomain`, which configures the
+       *   target service universe rather than overriding credential universe,
+       *   unless `apiKey` is the sole auth option and
+       *   `clientOptions.universeDomain` is unset).
        * @param {Object=} options.auth - An instance of google-auth-library.
        *   When specified, this auth instance will be used instead of creating
        *   a new one.
@@ -69171,8 +71328,23 @@ var require_grpc = __commonJS({
        * @constructor
        */
       constructor(options = {}) {
-        this.auth = options.auth || new google_auth_library_1.GoogleAuth(options);
+        if (options.auth) {
+          this.auth = options.auth;
+        } else {
+          const authOptions = { ...options };
+          const isApiKeyOnly = Boolean(options.apiKey && !options.credentials && !options.keyFilename && !options.keyFile && !options.authClient && !options.clientOptions?.universeDomain);
+          if (isApiKeyOnly) {
+            authOptions.universeDomain = (0, util_1.resolveUniverseDomain)(options.universeDomain, options.universe_domain);
+          } else {
+            delete authOptions.universeDomain;
+          }
+          this.auth = new google_auth_library_1.GoogleAuth(authOptions);
+        }
         this.fallback = false;
+        this._servicePath = options.servicePath || options.apiEndpoint;
+        this._port = typeof options.port === "string" ? parseInt(options.port, 10) : options.port;
+        this._enableTelemetryTracing = options.enableTelemetryTracing;
+        this._enableTelemetryLogging = options.enableTelemetryLogging;
         const minimumVersion = 10;
         const major2 = Number(process.version.match(/^v(\d+)/)?.[1]);
         if (Number.isNaN(major2) || major2 < minimumVersion) {
@@ -69335,11 +71507,28 @@ var require_grpc = __commonJS({
        * @param {Object} headers - A dictionary of additional HTTP header name to
        *   its value.
        * @param {boolean} [enableTelemetryTracing] - Flag to enable telemetry tracing.
-       * @param {StaticTraceContext} [internalTelemetryInfo] - Static trace context for telemetry.
+       * @param {unknown} [_legacyTelemetryInfo] - Unused legacy parameter kept for backward compatibility.
+       * @param {boolean} [enableTelemetryLogging] - Flag to enable telemetry logging.
        * @return {Object} A mapping of method names to CallSettings.
        */
-      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, internalTelemetryInfo) {
-        return gax.constructSettings(serviceName, clientConfig, configOverrides, this.grpc.status, { metadataBuilder: this.metadataBuilder(headers) }, enableTelemetryTracing, internalTelemetryInfo);
+      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
+        const otherArgs = {
+          metadataBuilder: this.metadataBuilder(headers)
+        };
+        if (this._servicePath) {
+          otherArgs.servicePath = this._servicePath;
+        }
+        if (this._port !== void 0) {
+          otherArgs.port = this._port;
+        }
+        const defaults = gax.constructSettings(serviceName, clientConfig, configOverrides, this.grpc.status, otherArgs, enableTelemetryTracing ?? this._enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging ?? this._enableTelemetryLogging);
+        const defaultServicePath = this.auth?.defaultServicePath;
+        if (typeof defaultServicePath === "string" && defaultServicePath.includes(".")) {
+          for (const methodName of Object.keys(defaults)) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(defaults[methodName], defaultServicePath);
+          }
+        }
+        return defaults;
       }
       /**
        * Creates a gRPC stub with current gRPC and auth.
@@ -69360,17 +71549,19 @@ var require_grpc = __commonJS({
           "grpc.channelFactoryOverride",
           "grpc.gcpApiConfig"
         ];
-        const [cert, key] = await this._detectClientCertificate(options, options.universeDomain);
-        const servicePath = this._mtlsServicePath(options.servicePath, customServicePath, cert && key);
+        const universeDomain = (0, util_1.resolveUniverseDomain)(options.universeDomain, options.universe_domain);
+        const [cert, key] = await this._detectClientCertificate(options, universeDomain);
+        const servicePath = this._mtlsServicePath(options.servicePath, customServicePath, cert && key, universeDomain);
         const opts = Object.assign({}, options, { cert, key, servicePath });
         const serviceAddress = servicePath + ":" + opts.port;
-        if (!options.universeDomain) {
-          options.universeDomain = "googleapis.com";
-        }
-        if (options.universeDomain) {
-          const universeFromAuth = await this.auth.getUniverseDomain();
-          if (universeFromAuth && options.universeDomain !== universeFromAuth) {
-            throw new Error(`The configured universe domain (${options.universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+        options.universeDomain = universeDomain;
+        if (!opts.sslCreds) {
+          const authClient2 = await this.auth.getClient();
+          if (!(0, util_1.shouldSkipUniverseValidation)(authClient2)) {
+            const universeFromAuth = await this.auth.getUniverseDomain();
+            if (universeFromAuth && universeDomain !== universeFromAuth) {
+              throw new Error(`The configured universe domain (${universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+            }
           }
         }
         const creds = await this._getCredentials(opts);
@@ -69403,11 +71594,11 @@ var require_grpc = __commonJS({
        * @param {object} [options] - The configuration object.
        * @returns {Promise} Resolves array of strings representing cert and key.
        */
-      async _detectClientCertificate(opts, universeDomain) {
+      async _detectClientCertificate(opts, universeDomain = google_auth_library_1.DEFAULT_UNIVERSE) {
         const certRegex = /(?<cert>-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/s;
         const keyRegex = /(?<key>-----BEGIN PRIVATE KEY-----.*?-----END PRIVATE KEY-----)/s;
         if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_CLIENT_CERTIFICATE === "true") {
-          if (universeDomain && universeDomain !== "googleapis.com") {
+          if (universeDomain !== google_auth_library_1.DEFAULT_UNIVERSE) {
             throw new Error("mTLS is not supported outside of googleapis.com universe domain.");
           }
           if (opts?.cert && opts?.key) {
@@ -69438,9 +71629,12 @@ var require_grpc = __commonJS({
        * @param {boolean} hasCertificate - Was a certificate found.
        * @returns {string} The DNS address for this service.
        */
-      _mtlsServicePath(servicePath, customServicePath, hasCertificate) {
+      _mtlsServicePath(servicePath, customServicePath, hasCertificate, universeDomain = google_auth_library_1.DEFAULT_UNIVERSE) {
         if (customServicePath || !servicePath)
           return servicePath;
+        if (universeDomain !== google_auth_library_1.DEFAULT_UNIVERSE) {
+          return servicePath;
+        }
         if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_MTLS_ENDPOINT === "never") {
           return servicePath;
         } else if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_MTLS_ENDPOINT === "always" || hasCertificate) {
@@ -90319,7 +92513,7 @@ var require_enum2 = __commonJS({
 });
 
 // node_modules/proto3-json-serializer/build/src/util.js
-var require_util14 = __commonJS({
+var require_util15 = __commonJS({
   "node_modules/proto3-json-serializer/build/src/util.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -90364,7 +92558,7 @@ var require_value = __commonJS({
     exports2.googleProtobufStructFromProto3JSON = googleProtobufStructFromProto3JSON;
     exports2.googleProtobufListValueFromProto3JSON = googleProtobufListValueFromProto3JSON;
     exports2.googleProtobufValueFromProto3JSON = googleProtobufValueFromProto3JSON;
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     function googleProtobufStructToProto3JSON(obj) {
       const result = {};
       const fields = obj.fields;
@@ -90531,7 +92725,7 @@ var require_wrappers2 = __commonJS({
     exports2.wrapperToProto3JSON = wrapperToProto3JSON;
     exports2.wrapperFromProto3JSON = wrapperFromProto3JSON;
     var bytes_1 = require_bytes();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     function wrapperToProto3JSON(obj) {
       if (!Object.prototype.hasOwnProperty.call(obj, "value")) {
         return null;
@@ -90598,7 +92792,7 @@ var require_fromproto3json = __commonJS({
     var bytes_1 = require_bytes();
     var enum_1 = require_enum2();
     var value_1 = require_value();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     var duration_1 = require_duration2();
     var timestamp_1 = require_timestamp();
     var wrappers_1 = require_wrappers2();
@@ -90812,7 +93006,7 @@ var require_toproto3json = __commonJS({
     exports2.toProto3JSON = toProto3JSON;
     var any_1 = require_any();
     var bytes_1 = require_bytes();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     var enum_1 = require_enum2();
     var value_1 = require_value();
     var duration_1 = require_duration2();
@@ -91005,6 +93199,7 @@ var require_transcoding = __commonJS({
   "node_modules/google-gax/build/src/transcoding.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.getMatchedUrlTemplate = getMatchedUrlTemplate;
     exports2.getField = getField;
     exports2.deepCopyWithoutMatchedFields = deepCopyWithoutMatchedFields;
     exports2.deleteField = deleteField;
@@ -91018,6 +93213,10 @@ var require_transcoding = __commonJS({
     exports2.transcode = transcode;
     exports2.overrideHttpRules = overrideHttpRules;
     var util_1 = require_util13();
+    var matchedUrlTemplates = /* @__PURE__ */ new WeakMap();
+    function getMatchedUrlTemplate(transcoded) {
+      return matchedUrlTemplates.get(transcoded);
+    }
     var httpOptionName = "(google.api.http)";
     var proto3OptionalName = "proto3_optional";
     var supportedHttpMethods = ["get", "post", "put", "patch", "delete"];
@@ -91216,7 +93415,14 @@ var require_transcoding = __commonJS({
           const { url, matchedFields } = matchResult;
           let data = deepCopyWithoutMatchedFields(request, new Set(matchedFields));
           if (httpRule.body === "*") {
-            return { httpMethod, url, queryString: "", data };
+            const result2 = {
+              httpMethod,
+              url,
+              queryString: "",
+              data
+            };
+            matchedUrlTemplates.set(result2, pathTemplate);
+            return result2;
           }
           const queryStringObject = data;
           if (httpRule.body) {
@@ -91235,7 +93441,9 @@ var require_transcoding = __commonJS({
           if (!data || typeof data === "object" && Object.keys(data).length === 0) {
             data = "";
           }
-          return { httpMethod, url, queryString, data };
+          const result = { httpMethod, url, queryString, data };
+          matchedUrlTemplates.set(result, pathTemplate);
+          return result;
         }
       }
       return void 0;
@@ -91351,6 +93559,7 @@ var require_fallbackRest = __commonJS({
       return {
         method,
         url,
+        urlTemplate: (0, transcoding_1.getMatchedUrlTemplate)(transcoded),
         headers,
         body
       };
@@ -91380,18 +93589,23 @@ var require_fallbackRest = __commonJS({
         if (ok) {
           throw err2;
         }
-        throw _undecodableErrorResponse(rpc, httpStatusCode, `the response body is not JSON: ${decodedString.length > MAX_ERROR_BODY_LENGTH ? `${decodedString.slice(0, MAX_ERROR_BODY_LENGTH)}\u2026 (truncated)` : decodedString}`, err2);
+        const undecodableError = _undecodableErrorResponse(rpc, httpStatusCode, `the response body is not JSON: ${decodedString.length > MAX_ERROR_BODY_LENGTH ? `${decodedString.slice(0, MAX_ERROR_BODY_LENGTH)}\u2026 (truncated)` : decodedString}`, err2);
+        (0, googleError_1.setRawHttpResponsePayload)(undecodableError, decodedString);
+        throw undecodableError;
       }
       if (!ok) {
         let error3;
         try {
           error3 = googleError_1.GoogleError.parseHttpError(json);
         } catch (err2) {
-          throw _undecodableErrorResponse(rpc, httpStatusCode, "the response body is not a JSON error object", err2);
+          const undecodableError = _undecodableErrorResponse(rpc, httpStatusCode, "the response body is not a JSON error object", err2);
+          (0, googleError_1.setRawHttpResponsePayload)(undecodableError, decodedString);
+          throw undecodableError;
         }
         if (httpStatusCode !== void 0) {
           error3.httpStatusCode = httpStatusCode;
         }
+        (0, googleError_1.setRawHttpResponsePayload)(error3, decodedString);
         throw error3;
       }
       const message = serializer.fromProto3JSON(rpc.resolvedResponseType, json);
@@ -91526,6 +93740,9 @@ var require_streamArrayParser = __commonJS({
       _flush(callback) {
         callback();
       }
+      _destroy(err2, callback) {
+        callback(this.cancelRequested ? null : err2);
+      }
       cancel() {
         this._done = true;
         this.cancelRequested = true;
@@ -91534,6 +93751,860 @@ var require_streamArrayParser = __commonJS({
       }
     };
     exports2.StreamArrayParser = StreamArrayParser;
+  }
+});
+
+// node_modules/google-gax/build/src/observability/errorUtil.js
+var require_errorUtil = __commonJS({
+  "node_modules/google-gax/build/src/observability/errorUtil.js"(exports2) {
+    "use strict";
+    var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o3, m4, k5, k22) {
+      if (k22 === void 0) k22 = k5;
+      var desc = Object.getOwnPropertyDescriptor(m4, k5);
+      if (!desc || ("get" in desc ? !m4.__esModule : desc.writable || desc.configurable)) {
+        desc = { enumerable: true, get: function() {
+          return m4[k5];
+        } };
+      }
+      Object.defineProperty(o3, k22, desc);
+    }) : (function(o3, m4, k5, k22) {
+      if (k22 === void 0) k22 = k5;
+      o3[k22] = m4[k5];
+    }));
+    var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? (function(o3, v) {
+      Object.defineProperty(o3, "default", { enumerable: true, value: v });
+    }) : function(o3, v) {
+      o3["default"] = v;
+    });
+    var __importStar = exports2 && exports2.__importStar || /* @__PURE__ */ (function() {
+      var ownKeys = function(o3) {
+        ownKeys = Object.getOwnPropertyNames || function(o4) {
+          var ar = [];
+          for (var k5 in o4) if (Object.prototype.hasOwnProperty.call(o4, k5)) ar[ar.length] = k5;
+          return ar;
+        };
+        return ownKeys(o3);
+      };
+      return function(mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) {
+          for (var k5 = ownKeys(mod), i6 = 0; i6 < k5.length; i6++) if (k5[i6] !== "default") __createBinding(result, mod, k5[i6]);
+        }
+        __setModuleDefault(result, mod);
+        return result;
+      };
+    })();
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.DEPTH_TO_CHECK = exports2.preConnectionCodes = exports2.genericClasses = exports2.redirectCodes = exports2.decodeCodes = exports2.requestBodyCodes = exports2.requestCodes = exports2.connectionCodes = void 0;
+    exports2.ensureGrpcStatusDetailsParsed = ensureGrpcStatusDetailsParsed;
+    exports2.resolveErrorInfo = resolveErrorInfo;
+    exports2.resolveErrorInfoReason = resolveErrorInfoReason;
+    exports2.resolveErrorInfoDomain = resolveErrorInfoDomain;
+    exports2.resolveErrorInfoMetadataAttributes = resolveErrorInfoMetadataAttributes;
+    exports2.resolveServerErrorCode = resolveServerErrorCode;
+    exports2.resolveClientNetworkOrOperationalError = resolveClientNetworkOrOperationalError;
+    exports2.resolveLanguageSpecificErrorType = resolveLanguageSpecificErrorType;
+    exports2.resolveErrorType = resolveErrorType;
+    exports2.resolveExceptionType = resolveExceptionType;
+    exports2.resolveSystemErrorCode = resolveSystemErrorCode;
+    exports2.resolveRpcStatusName = resolveRpcStatusName;
+    exports2.resolveHttpStatusCode = resolveHttpStatusCode;
+    exports2.resolveResponseStatusCode = resolveResponseStatusCode;
+    exports2.isPreConnectionFailure = isPreConnectionFailure;
+    exports2.resolveErrorMessage = resolveErrorMessage;
+    exports2.isServerSideError = isServerSideError;
+    exports2.safeJsonStringify = safeJsonStringify;
+    exports2.resolveResponsePayload = resolveResponsePayload;
+    exports2.resolveErrorResponsePayload = resolveErrorResponsePayload;
+    exports2.resolveServerExceptionDetails = resolveServerExceptionDetails;
+    exports2.resolveExceptionMessage = resolveExceptionMessage;
+    exports2.resolveExceptionStacktrace = resolveExceptionStacktrace;
+    exports2.recordExceptionEvent = recordExceptionEvent;
+    var protobuf = __importStar(require_protobufjs());
+    var googleError_1 = require_googleError();
+    var status_1 = require_status();
+    exports2.connectionCodes = [
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "ENETDOWN",
+      "EPIPE",
+      "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_SOCKET",
+      "CERT_HAS_EXPIRED",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "DEPTH_ZERO_SELF_SIGNED_CERT",
+      "SELF_SIGNED_CERT_IN_CHAIN",
+      "ERR_TLS_CERT_ALTNAME_INVALID",
+      "UNABLE_TO_GET_ISSUER_CERT"
+    ];
+    exports2.requestCodes = [
+      "ERR_INVALID_ARG_TYPE",
+      "ERR_INVALID_URL",
+      "ERR_HTTP_INVALID_HEADER_VALUE",
+      "ERR_INVALID_HTTP_TOKEN",
+      "ERR_INVALID_PROTOCOL",
+      "ERR_INVALID_ARG_VALUE"
+    ];
+    exports2.requestBodyCodes = [
+      "ERR_STREAM_WRITE_AFTER_END",
+      "ERR_STREAM_DESTROYED",
+      "ERR_STREAM_ALREADY_FINISHED",
+      "ERR_STREAM_CANNOT_PIPE",
+      "ERR_STREAM_NULL_VALUES",
+      "ERR_STREAM_PREMATURE_CLOSE"
+    ];
+    exports2.decodeCodes = ["ERR_BUFFER_OUT_OF_BOUNDS"];
+    exports2.redirectCodes = [
+      "ERR_TOO_MANY_REDIRECTS",
+      "ERR_FR_TOO_MANY_REDIRECTS"
+    ];
+    exports2.genericClasses = [
+      "Error",
+      "GoogleError",
+      "Object",
+      "DOMException"
+    ];
+    exports2.preConnectionCodes = [
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "ERR_INVALID_ARG_TYPE",
+      "ERR_INVALID_URL"
+    ];
+    exports2.DEPTH_TO_CHECK = 10;
+    function ensureGrpcStatusDetailsParsed(e6) {
+      if (!e6 || typeof e6 !== "object") {
+        return;
+      }
+      const errWithMeta = e6;
+      if (!errWithMeta.reason && !errWithMeta.domain && !errWithMeta.errorInfoMetadata && !errWithMeta.statusDetails && errWithMeta.metadata && typeof errWithMeta.metadata.get === "function" && errWithMeta.metadata.get("grpc-status-details-bin")?.length > 0) {
+        try {
+          googleError_1.GoogleError.parseGRPCStatusDetails(errWithMeta);
+        } catch {
+        }
+      }
+    }
+    function readNonEmptyString(value) {
+      return typeof value === "string" && value.length > 0 ? value : void 0;
+    }
+    function readErrorInfoMetadataEntries(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return void 0;
+      }
+      const entries = [];
+      for (const [key, entryValue] of Object.entries(value)) {
+        if (key.length > 0 && typeof entryValue === "string") {
+          entries.push([key, entryValue]);
+        }
+      }
+      return entries;
+    }
+    function readErrorInfoFrom(obj, metadataField) {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+        return void 0;
+      }
+      const record = obj;
+      const reason = readNonEmptyString(record.reason);
+      const domain = readNonEmptyString(record.domain);
+      const metadataEntries = readErrorInfoMetadataEntries(record[metadataField]);
+      if (reason === void 0 && domain === void 0 && metadataEntries === void 0) {
+        return void 0;
+      }
+      const metadataAttributes = {};
+      for (const [key, value] of metadataEntries ?? []) {
+        metadataAttributes[`gcp.errors.metadata.${key}`] = value;
+      }
+      return { reason, domain, metadataAttributes };
+    }
+    function resolveErrorInfo(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        ensureGrpcStatusDetailsParsed(current);
+        const err2 = current;
+        const info2 = readErrorInfoFrom(err2, "errorInfoMetadata") ?? readErrorInfoFrom(err2.errorInfo, "metadata");
+        if (info2 !== void 0) {
+          return info2;
+        }
+        if (Array.isArray(err2.statusDetails)) {
+          for (const detail of err2.statusDetails) {
+            if (detail && typeof detail === "object") {
+              const detailInfo = readErrorInfoFrom(detail, "metadata") ?? readErrorInfoFrom(detail.errorInfo, "metadata");
+              if (detailInfo !== void 0) {
+                return detailInfo;
+              }
+            }
+          }
+        }
+        current = err2.cause;
+      }
+      return { metadataAttributes: {} };
+    }
+    function resolveErrorInfoReason(e6) {
+      return resolveErrorInfo(e6).reason;
+    }
+    function resolveErrorInfoDomain(e6) {
+      return resolveErrorInfo(e6).domain;
+    }
+    function resolveErrorInfoMetadataAttributes(e6) {
+      return resolveErrorInfo(e6).metadataAttributes;
+    }
+    function resolveServerErrorCode(e6, rpcType) {
+      if (rpcType === "http") {
+        const httpStatus2 = resolveHttpStatusCode(e6);
+        return httpStatus2 !== void 0 ? httpStatus2.toString() : void 0;
+      }
+      if (rpcType === "grpc") {
+        if (isPreConnectionFailure(e6) || resolveClientNetworkOrOperationalError(e6) !== void 0) {
+          return void 0;
+        }
+        let current = e6;
+        const seen = /* @__PURE__ */ new Set();
+        for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+          if (!current || typeof current !== "object" || seen.has(current)) {
+            break;
+          }
+          seen.add(current);
+          const err2 = current;
+          if (err2.name === "AbortError") {
+            return void 0;
+          }
+          current = err2.cause;
+        }
+        return resolveRpcStatusName(e6);
+      }
+      return void 0;
+    }
+    function resolveClientNetworkOrOperationalError(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const err2 = current;
+        const name = typeof err2.name === "string" ? err2.name : void 0;
+        const constructorName = err2.constructor?.name;
+        const code = typeof err2.code === "string" ? err2.code : void 0;
+        const message = typeof err2.message === "string" ? err2.message : "";
+        if (name === "TimeoutError" || code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || /timeout.*exceeded|deadline.*exceeded|total timeout/i.test(message)) {
+          return "CLIENT_TIMEOUT";
+        }
+        if (code && exports2.connectionCodes.includes(code) || code && code.startsWith("ERR_SSL") || name === "TLSError") {
+          return "CLIENT_CONNECTION_ERROR";
+        }
+        if (code && exports2.requestCodes.includes(code) || name === "URIError" || constructorName === "URIError") {
+          return "CLIENT_REQUEST_ERROR";
+        }
+        if (code && exports2.requestBodyCodes.includes(code)) {
+          return "CLIENT_REQUEST_BODY_ERROR";
+        }
+        if (code && exports2.decodeCodes.includes(code) || name === "DecodeError" || constructorName === "DecodeError" || name === "SyntaxError" || constructorName === "SyntaxError") {
+          return "CLIENT_RESPONSE_DECODE_ERROR";
+        }
+        if (code && exports2.redirectCodes.includes(code)) {
+          return "CLIENT_REDIRECT_ERROR";
+        }
+        if (name === "GoogleAuthError" || constructorName === "GoogleAuthError" || code === "ERR_NO_CREDENTIALS" || code === "MISSING_CREDENTIALS") {
+          return "CLIENT_AUTHENTICATION_ERROR";
+        }
+        current = err2.cause;
+      }
+      return void 0;
+    }
+    function resolveLanguageSpecificErrorType(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const err2 = current;
+        if (err2.name === "AbortError") {
+          return "AbortError";
+        }
+        const className = err2.constructor?.name;
+        if (className && !exports2.genericClasses.includes(className)) {
+          return className;
+        }
+        if (typeof err2.name === "string" && err2.name.length > 0 && !exports2.genericClasses.includes(err2.name)) {
+          return err2.name;
+        }
+        current = err2.cause;
+      }
+      return void 0;
+    }
+    function resolveErrorType(e6, rpcType, errorInfo = resolveErrorInfo(e6)) {
+      if (errorInfo.reason) {
+        return errorInfo.reason;
+      }
+      const serverErrorCode = resolveServerErrorCode(e6, rpcType);
+      if (serverErrorCode) {
+        return serverErrorCode;
+      }
+      const clientError = resolveClientNetworkOrOperationalError(e6);
+      if (clientError) {
+        return clientError;
+      }
+      const languageError = resolveLanguageSpecificErrorType(e6);
+      if (languageError) {
+        return languageError;
+      }
+      return "INTERNAL";
+    }
+    function resolveExceptionType(e6) {
+      if (!e6 || typeof e6 !== "object") {
+        return "Error";
+      }
+      const errObj = e6;
+      const name = typeof errObj.name === "string" && errObj.name.length > 0 ? errObj.name : void 0;
+      if (name === "AbortError" || name === "TimeoutError") {
+        return name;
+      }
+      const className = errObj.constructor?.name;
+      if (typeof className === "string" && className.length > 0 && className !== "Error" && className !== "Object" && className !== "DOMException") {
+        return className;
+      }
+      return name ?? "Error";
+    }
+    function resolveSystemErrorCode(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.code;
+        if (typeof code === "string" && code.length > 0) {
+          return code;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveRpcStatusName(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.code;
+        if (typeof code === "number" && code !== status_1.Status.OK && status_1.Status[code] !== void 0) {
+          return status_1.Status[code];
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveHttpStatusCode(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.httpStatusCode;
+        if (typeof code === "number") {
+          return code;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveResponseStatusCode(rpcType, failed2, e6) {
+      if (rpcType === "grpc") {
+        return {
+          rpcStatusName: failed2 ? resolveRpcStatusName(e6) : status_1.Status[status_1.Status.OK]
+        };
+      }
+      if (rpcType === "http") {
+        return { httpStatusCode: failed2 ? resolveHttpStatusCode(e6) : 200 };
+      }
+      return {};
+    }
+    function isPreConnectionFailure(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (resolveHttpStatusCode(current) !== void 0 || resolveRpcStatusName(current) !== void 0) {
+          return false;
+        }
+        if (!current || !(current instanceof Error || typeof current === "object" && "stack" in current)) {
+          return true;
+        }
+        if (seen.has(current)) {
+          return false;
+        }
+        seen.add(current);
+        const err2 = current;
+        if (current instanceof TypeError || current instanceof RangeError || current instanceof URIError || err2.name === "TypeError" || err2.name === "RangeError" || err2.name === "URIError") {
+          return true;
+        }
+        const systemCode = resolveSystemErrorCode(current);
+        if (systemCode && exports2.preConnectionCodes.includes(systemCode)) {
+          return true;
+        }
+        if ((current instanceof googleError_1.GoogleError || current.constructor?.name === "GoogleError") && err2.cause) {
+          current = err2.cause;
+        } else {
+          return false;
+        }
+      }
+      return false;
+    }
+    function resolveErrorMessage(e6) {
+      const message = e6?.message;
+      return typeof message === "string" ? message : String(e6);
+    }
+    function isServerSideError(e6, rpcType) {
+      return resolveServerErrorCode(e6, rpcType) !== void 0;
+    }
+    function toBytes2(value) {
+      if (ArrayBuffer.isView(value)) {
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      }
+      if (value instanceof ArrayBuffer) {
+        return new Uint8Array(value);
+      }
+      return void 0;
+    }
+    function encodeBase64(bytes) {
+      if (typeof Buffer !== "undefined") {
+        return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      }
+      return protobuf.util.base64.encode(bytes, 0, bytes.length);
+    }
+    function safeJsonStringify(value) {
+      if (value === void 0) {
+        return void 0;
+      }
+      try {
+        const ancestors = [];
+        return JSON.stringify(value, function(key, val) {
+          if (typeof val === "bigint") {
+            return val.toString();
+          }
+          if (typeof val !== "object" || val === null) {
+            return val;
+          }
+          const bytes = toBytes2(val.type === "Buffer" ? this[key] : val);
+          if (bytes) {
+            return encodeBase64(bytes);
+          }
+          if (ancestors.includes(this)) {
+            while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+              ancestors.pop();
+            }
+          }
+          if (ancestors.includes(val)) {
+            return "[Circular]";
+          }
+          ancestors.push(val);
+          return val;
+        });
+      } catch {
+        try {
+          return String(value);
+        } catch {
+          return void 0;
+        }
+      }
+    }
+    function resolveResponsePayload(response, rawResponse) {
+      const payload2 = rawResponse ?? response;
+      if (payload2 === void 0 || payload2 === null) {
+        return void 0;
+      }
+      if (typeof payload2 === "string") {
+        return payload2;
+      }
+      const bytes = toBytes2(payload2);
+      return bytes ? encodeBase64(bytes) : safeJsonStringify(payload2);
+    }
+    var GAXIOS_REDACTED_BODY = "<<REDACTED> - See `errorRedactor` option in `gaxios` for configuration>.";
+    function isStreamLike(value) {
+      if (!value || typeof value !== "object") {
+        return false;
+      }
+      const stream = value;
+      return typeof stream.pipe === "function" || typeof stream.getReader === "function";
+    }
+    function resolveErrorResponsePayload(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object" || seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const rawHttpPayload = (0, googleError_1.getRawHttpResponsePayload)(current);
+        if (rawHttpPayload !== void 0) {
+          return resolveResponsePayload(rawHttpPayload);
+        }
+        const errObj = current;
+        const responseData = errObj.response && typeof errObj.response === "object" ? errObj.response.data : void 0;
+        if (responseData !== void 0 && responseData !== null && responseData !== "" && responseData !== GAXIOS_REDACTED_BODY && !isStreamLike(responseData)) {
+          return resolveResponsePayload(responseData);
+        }
+        if (errObj.metadata !== void 0 && errObj.metadata !== null) {
+          if (typeof errObj.metadata === "string") {
+            if (errObj.metadata.length > 0) {
+              return errObj.metadata;
+            }
+          } else {
+            const bytes = toBytes2(errObj.metadata);
+            if (bytes) {
+              if (bytes.byteLength > 0) {
+                return encodeBase64(bytes);
+              }
+            } else if (typeof errObj.metadata === "object") {
+              let map3 = errObj.metadata;
+              if (typeof errObj.metadata.getMap === "function") {
+                try {
+                  map3 = errObj.metadata.getMap();
+                } catch {
+                  map3 = errObj.metadata;
+                }
+              }
+              if (map3 && typeof map3 === "object" && Object.keys(map3).length > 0) {
+                return resolveResponsePayload(map3);
+              }
+            }
+          }
+        }
+        current = errObj.cause;
+      }
+      return void 0;
+    }
+    function resolveServerExceptionDetails(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const errObj = current;
+        if (typeof errObj.details === "string" && errObj.details.length > 0) {
+          return { message: errObj.details };
+        }
+        current = errObj.cause;
+      }
+      return { message: e6.message };
+    }
+    function resolveExceptionMessage(e6, rpcType) {
+      return e6 instanceof Error && isServerSideError(e6, rpcType) ? resolveServerExceptionDetails(e6).message : resolveErrorMessage(e6);
+    }
+    function resolveExceptionStacktrace(e6) {
+      let current = e6;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const stack = current.stack;
+        if (typeof stack === "string" && stack.length > 0) {
+          return stack;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function recordExceptionEvent(span, e6, rpcType, includeMessage = false) {
+      const attributes = {
+        "exception.type": resolveExceptionType(e6)
+      };
+      if (includeMessage) {
+        attributes["exception.message"] = resolveExceptionMessage(e6, rpcType);
+      }
+      span.addEvent("exception", attributes);
+    }
+  }
+});
+
+// node_modules/google-gax/build/src/observability/TracerHelper.js
+var require_TracerHelper = __commonJS({
+  "node_modules/google-gax/build/src/observability/TracerHelper.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.setAttemptHttpMethod = setAttemptHttpMethod;
+    exports2.getGaxTracer = getGaxTracer;
+    exports2.getPromiseTarget = getPromiseTarget;
+    exports2.handlePromise = handlePromise;
+    exports2.handleStream = handleStream;
+    exports2.traceCall = traceCall;
+    exports2.traceAttempt = traceAttempt;
+    var events_1 = require("events");
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
+    var contextUtil_1 = require_contextUtil();
+    var errorUtil_1 = require_errorUtil();
+    var attemptUrlTemplates = /* @__PURE__ */ new WeakMap();
+    var clientRequestFirstAttempt = /* @__PURE__ */ new WeakMap();
+    function formatHttpAttemptSpanName(httpMethod, urlTemplate) {
+      return urlTemplate ? `${httpMethod} ${urlTemplate}` : httpMethod;
+    }
+    function propagateUrlTemplateToClientSpan(clientRequestSpan, attemptSpan, urlTemplate) {
+      if (!clientRequestSpan || !urlTemplate) {
+        return;
+      }
+      const boundAttempt = clientRequestFirstAttempt.get(clientRequestSpan);
+      if (!boundAttempt) {
+        clientRequestFirstAttempt.set(clientRequestSpan, attemptSpan);
+        clientRequestSpan.setAttribute("url.template", urlTemplate);
+      } else if (boundAttempt === attemptSpan) {
+        clientRequestSpan.setAttribute("url.template", urlTemplate);
+      }
+    }
+    function setAttemptHttpMethod(httpMethod, urlTemplate) {
+      const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+      const attemptSpan = activeTrace?.attemptSpan;
+      const clientRequestSpan = activeTrace?.clientRequestSpan;
+      if (attemptSpan) {
+        attemptSpan.setAttribute("http.request.method", httpMethod);
+        if (urlTemplate) {
+          attemptUrlTemplates.set(attemptSpan, urlTemplate);
+          attemptSpan.setAttribute("url.template", urlTemplate);
+          propagateUrlTemplateToClientSpan(clientRequestSpan, attemptSpan, urlTemplate);
+        }
+        const resolvedUrlTemplate = urlTemplate || attemptUrlTemplates.get(attemptSpan);
+        attemptSpan.updateName(formatHttpAttemptSpanName(httpMethod, resolvedUrlTemplate));
+      }
+    }
+    function getGaxTracer() {
+      return api_1.trace.getTracer("google-gax");
+    }
+    function isPromiseLike(value) {
+      return value instanceof Promise || value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
+    }
+    function getPromiseTarget(value) {
+      if (isPromiseLike(value)) {
+        return value;
+      }
+      if (value !== null && (typeof value === "object" || typeof value === "function") && "promise" in value && isPromiseLike(value.promise)) {
+        return value.promise;
+      }
+      return null;
+    }
+    function handlePromise(promise, recordError, endSpan) {
+      let spanEnded = false;
+      const endSpanOnce = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          endSpan();
+        }
+      };
+      const target = getPromiseTarget(promise) ?? promise;
+      Promise.resolve(target).then(() => {
+        endSpanOnce();
+        return null;
+      }).catch((err2) => {
+        if (!spanEnded) {
+          recordError(err2);
+          endSpanOnce();
+        }
+      });
+    }
+    function handleStream(stream, recordError, endSpan, hasCallback = false) {
+      let spanEnded = false;
+      const isWriteOnly = "writable" in stream && stream.writable === true && (!("readable" in stream) || stream.readable !== true);
+      const useFinish = isWriteOnly && !hasCallback;
+      const cleanup = () => {
+        stream.removeListener("error", onError);
+        stream.removeListener("end", endSpanOnce);
+        stream.removeListener("close", endSpanOnce);
+        stream.removeListener("finish", endSpanOnce);
+      };
+      const endSpanOnce = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          cleanup();
+          endSpan();
+        }
+      };
+      const onError = (err2) => {
+        if (!spanEnded) {
+          recordError(err2);
+          endSpanOnce();
+        }
+      };
+      stream.on("error", onError);
+      stream.on("end", endSpanOnce);
+      stream.on("close", endSpanOnce);
+      if (useFinish) {
+        stream.on("finish", endSpanOnce);
+      }
+    }
+    function resolveResendCountAttribute(rpcType) {
+      return rpcType === "grpc" ? "gcp.grpc.resend_count" : "http.request.resend_count";
+    }
+    function setFinalStatusAttributes(span, rpcType, rpcStatusName, httpStatusCode, rawAddress, rawPort, errorRecorded, recordedError) {
+      const attributes = {};
+      if (rpcType === "grpc" && rpcStatusName !== void 0) {
+        attributes["rpc.response.status_code"] = rpcStatusName;
+      }
+      if (rpcType === "http" && httpStatusCode !== void 0) {
+        attributes["http.response.status_code"] = httpStatusCode;
+      }
+      if (rawAddress !== void 0 && (!errorRecorded || !(0, errorUtil_1.isPreConnectionFailure)(recordedError))) {
+        attributes["server.address"] = rawAddress;
+        if (rawPort !== void 0) {
+          attributes["server.port"] = rawPort;
+        }
+      }
+      span.setAttributes(attributes);
+    }
+    function recordSpanError(span, e6, rpcType, includeExceptionMessage = false) {
+      const message = e6 instanceof Error ? e6.message : (0, errorUtil_1.resolveErrorMessage)(e6);
+      span.setAttributes({
+        "error.type": (0, errorUtil_1.resolveErrorType)(e6, rpcType),
+        "status.message": message
+      });
+      if (e6 instanceof Error) {
+        (0, errorUtil_1.recordExceptionEvent)(span, e6, rpcType, includeExceptionMessage);
+      }
+      span.setStatus({ code: api_1.SpanStatusCode.ERROR, message });
+    }
+    function createSpanCompletionHandlers(options, callback) {
+      const { span, rpcType, rawAddress, rawPort, includeExceptionMessage } = options;
+      let spanEnded = false;
+      let errorRecorded = false;
+      let recordedError;
+      const recordError = (e6) => {
+        recordedError = e6;
+        errorRecorded = true;
+        recordSpanError(span, e6, rpcType, includeExceptionMessage);
+      };
+      const endSpan = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          const { rpcStatusName, httpStatusCode } = (0, errorUtil_1.resolveResponseStatusCode)(rpcType, errorRecorded, recordedError);
+          setFinalStatusAttributes(span, rpcType, rpcStatusName, httpStatusCode, rawAddress, rawPort, errorRecorded, recordedError);
+          span.end();
+        }
+      };
+      const tracedCallback = callback ? function(...args) {
+        const err2 = args[0];
+        if (err2) {
+          recordError(err2);
+        }
+        endSpan();
+        callback.apply(this, args);
+      } : void 0;
+      return { recordError, endSpan, tracedCallback };
+    }
+    function executeTracedOperation(executionContext, fn, isStreamCall, options, callback) {
+      const { recordError, endSpan, tracedCallback } = createSpanCompletionHandlers(options, callback);
+      try {
+        const result = api_1.context.with(executionContext, () => fn(tracedCallback));
+        const promiseTarget = !isStreamCall ? getPromiseTarget(result) : null;
+        if (isStreamCall && result instanceof events_1.EventEmitter) {
+          handleStream(result, recordError, endSpan, !!tracedCallback);
+        } else if (promiseTarget) {
+          handlePromise(promiseTarget, recordError, endSpan);
+        } else if (!tracedCallback) {
+          endSpan();
+        }
+        return result;
+      } catch (e6) {
+        recordError(e6);
+        endSpan();
+        throw e6;
+      }
+    }
+    function traceCall(dynamicArgs, staticArgs, fn, isStreamCall = false, callback) {
+      const spanName = `${dynamicArgs.clientName}.${dynamicArgs.methodName}`;
+      return getGaxTracer().startActiveSpan(spanName, {}, (span) => {
+        const { rawAddress, rawPort, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs);
+        span.setAttributes((0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain));
+        const activeContext = api_1.context.active().setValue(contextUtil_1.CLIENT_REQUEST_SPAN_KEY, span);
+        return executeTracedOperation(activeContext, fn, isStreamCall, {
+          span,
+          rpcType: dynamicArgs.rpcType,
+          rawAddress,
+          rawPort
+        }, callback);
+      });
+    }
+    function traceAttempt(dynamicArgs, staticArgs, fn, isStreamCall = false, callback, parentContext) {
+      const rpcMethod = (0, contextUtil_1.resolveRpcMethod)(dynamicArgs);
+      const httpMethod = dynamicArgs.httpMethod ?? "POST";
+      const urlTemplate = dynamicArgs.urlTemplate;
+      const spanName = dynamicArgs.rpcType === "http" ? formatHttpAttemptSpanName(httpMethod, urlTemplate) : rpcMethod;
+      const baseContext = parentContext ?? api_1.context.active();
+      const clientRequestSpan = (0, contextUtil_1.getActiveTraceContext)(baseContext)?.clientRequestSpan;
+      return getGaxTracer().startActiveSpan(spanName, { kind: api_1.SpanKind.CLIENT }, baseContext, (span) => {
+        if (clientRequestSpan && rpcMethod) {
+          clientRequestSpan.setAttribute("rpc.method", rpcMethod);
+        }
+        const { rawAddress, rawPort, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs, 443);
+        const initialAttributes = (0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain);
+        if (dynamicArgs.rpcType === "grpc") {
+          initialAttributes["rpc.method"] = rpcMethod;
+        } else {
+          initialAttributes["http.request.method"] = httpMethod;
+          if (urlTemplate) {
+            attemptUrlTemplates.set(span, urlTemplate);
+            initialAttributes["url.template"] = urlTemplate;
+            propagateUrlTemplateToClientSpan(clientRequestSpan, span, urlTemplate);
+          }
+        }
+        if (dynamicArgs.resendCount !== void 0 && dynamicArgs.resendCount > 0) {
+          initialAttributes[resolveResendCountAttribute(dynamicArgs.rpcType)] = dynamicArgs.resendCount;
+        }
+        span.setAttributes(initialAttributes);
+        const attemptContext = api_1.context.active().setValue(contextUtil_1.ATTEMPT_SPAN_KEY, span);
+        return executeTracedOperation(attemptContext, fn, isStreamCall, {
+          span,
+          rpcType: dynamicArgs.rpcType,
+          rawAddress,
+          rawPort,
+          includeExceptionMessage: true
+        }, callback);
+      });
+    }
   }
 });
 
@@ -91585,6 +94656,7 @@ var require_fallbackServiceStub = __commonJS({
     var streamArrayParser_1 = require_streamArrayParser();
     var fallback_1 = require_fallback();
     var googleError_1 = require_googleError();
+    var TracerHelper_1 = require_TracerHelper();
     var status_1 = require_status();
     var stream_1 = require("stream");
     var agentOption = null;
@@ -91605,6 +94677,84 @@ var require_fallbackServiceStub = __commonJS({
       const resp = rpc.resolvedResponseType.toObject(emptyMessage, fallback_1.defaultToObjectOptions);
       return resp;
     }
+    function _isPlainObject(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+      }
+      const proto = Object.getPrototypeOf(value);
+      return proto === Object.prototype || proto === null;
+    }
+    function _isGoogleErrorStatusObject(value, wrapped) {
+      if (!_isPlainObject(value)) {
+        return false;
+      }
+      const hasProtoDetails = Array.isArray(value.details) && value.details.some((detail) => _isPlainObject(detail) && typeof detail["@type"] === "string");
+      if (hasProtoDetails) {
+        return true;
+      }
+      if (typeof value.message === "string") {
+        return wrapped || value.code === void 0 || typeof value.code === "number" && value.code >= 100 && value.code < 600;
+      }
+      return wrapped && (typeof value.status === "string" || typeof value.code === "number" || Array.isArray(value.details));
+    }
+    function _isHttpErrorPayload(json) {
+      if (Array.isArray(json)) {
+        const entry = json.find((item) => _isPlainObject(item) && "error" in item);
+        return entry !== void 0 && _isGoogleErrorStatusObject(entry.error, true);
+      }
+      if (!_isPlainObject(json)) {
+        return false;
+      }
+      if ("error" in json) {
+        return _isGoogleErrorStatusObject(json.error, true);
+      }
+      return _isGoogleErrorStatusObject(json, false);
+    }
+    function _parseHttpErrorFromRejection(err2, responseData) {
+      for (const candidate of [responseData, err2.message]) {
+        let json;
+        if (typeof candidate === "string") {
+          try {
+            json = JSON.parse(candidate);
+          } catch {
+            continue;
+          }
+        } else if (_isHttpErrorPayload(candidate)) {
+          try {
+            json = JSON.parse(JSON.stringify(candidate));
+          } catch {
+            continue;
+          }
+        } else {
+          continue;
+        }
+        if (!_isHttpErrorPayload(json)) {
+          continue;
+        }
+        try {
+          return googleError_1.GoogleError.parseHttpError(json);
+        } catch {
+        }
+      }
+      return void 0;
+    }
+    var GAXIOS_REDACTED_BODY = "<<REDACTED> - See `errorRedactor` option in `gaxios` for configuration>.";
+    function _isStreamLike(value) {
+      if (!value || typeof value !== "object") {
+        return false;
+      }
+      const stream = value;
+      return typeof stream.pipe === "function" || typeof stream.getReader === "function";
+    }
+    function _extractRawPayloadFromRejection(err2, responseData, httpStatus2) {
+      if (responseData !== void 0 && responseData !== null && responseData !== "" && responseData !== GAXIOS_REDACTED_BODY && !_isStreamLike(responseData)) {
+        return responseData;
+      }
+      if (err2.message.length > 0 && err2.message !== GAXIOS_REDACTED_BODY && err2.message !== `Request failed with status code ${httpStatus2}`) {
+        return err2.message;
+      }
+      return void 0;
+    }
     function _toGoogleError(err2, outcome) {
       if (err2 instanceof googleError_1.GoogleError) {
         return err2;
@@ -91617,9 +94767,18 @@ var require_fallbackServiceStub = __commonJS({
       const fetchError = err2;
       const httpStatus2 = typeof fetchError.status === "number" ? fetchError.status : fetchError.response?.status;
       if (typeof httpStatus2 === "number") {
-        error3.code = (0, status_1.rpcCodeFromHttpStatusCode)(httpStatus2);
-        error3.httpStatusCode = httpStatus2;
-        return error3;
+        const responseData = fetchError.response?.data;
+        const parsedError = _parseHttpErrorFromRejection(err2, responseData) ?? error3;
+        parsedError.cause = err2;
+        if (typeof parsedError.code !== "number") {
+          parsedError.code = (0, status_1.rpcCodeFromHttpStatusCode)(httpStatus2);
+        }
+        parsedError.httpStatusCode = httpStatus2;
+        const rawPayload = _extractRawPayloadFromRejection(err2, responseData, httpStatus2);
+        if (rawPayload !== void 0) {
+          (0, googleError_1.setRawHttpResponsePayload)(parsedError, rawPayload);
+        }
+        return parsedError;
       }
       if (outcome.timedOut) {
         const timedOutError = new googleError_1.GoogleError(`Deadline exceeded: ${outcome.rpcName} did not respond within ${outcome.timeoutMs} milliseconds.`, { cause: err2 });
@@ -91671,6 +94830,7 @@ var require_fallbackServiceStub = __commonJS({
               }
             };
           }
+          (0, TracerHelper_1.setAttemptHttpMethod)(fetchParameters.method, fetchParameters.urlTemplate);
           const cancelController = new AbortController();
           const cancelSignal = cancelController.signal;
           let cancelRequested = false;
@@ -91712,12 +94872,9 @@ var require_fallbackServiceStub = __commonJS({
             // ensure gaxios returns the data directly so that it handle data/streams itself
             // Error responses must resolve so that they are decoded below into a
             // GoogleError carrying a gRPC status code. 401 and 403 keep rejecting
-            // so that the auth client can refresh credentials and retry.
-            //
-            // Those two therefore never reach the decoder: they are mapped from the
-            // HTTP status alone, so an ErrorInfo or statusDetails payload in a 401
-            // or 403 body is not promoted onto the error the way it is for every
-            // other failing status.
+            // so that the auth client can refresh credentials and retry; if they
+            // still fail, `_toGoogleError` decodes their error payload off the
+            // rejection.
             validateStatus: (status) => status !== 401 && status !== 403,
             agent: agentOption || void 0
           };
@@ -95656,7 +98813,7 @@ var require_package4 = __commonJS({
   "node_modules/google-gax/package.json"(exports2, module2) {
     module2.exports = {
       name: "google-gax",
-      version: "6.10.0",
+      version: "6.18.1",
       description: "Google API Extensions",
       main: "build/src/index.js",
       types: "build/src/index.d.ts",
@@ -95670,44 +98827,41 @@ var require_package4 = __commonJS({
         "@grpc/proto-loader": "^0.8.0",
         "@opentelemetry/api": "^1.9.0",
         duplexify: "^4.1.3",
-        "google-auth-library": "^11.0.0",
-        "google-logging-utils": "^2.0.0",
+        "google-auth-library": "^11.3.1",
+        "google-logging-utils": "^2.3.0",
         "node-fetch": "^3.3.2",
         "object-hash": "^3.0.0",
-        "proto3-json-serializer": "^4.0.0",
+        "proto3-json-serializer": "^4.1.0",
         protobufjs: "^7.5.4",
-        "retry-request": "^9.0.0"
+        "retry-request": "^9.1.0"
       },
       devDependencies: {
         "@babel/plugin-proposal-private-methods": "^7.18.6",
-        "@google-cloud/dialogflow-cx": "^6.0.1",
+        "@google-cloud/dialogflow-cx": "6.0.1",
         "@opentelemetry/sdk-trace-base": "^2.10.0",
         "@types/mocha": "^10.0.10",
         "@types/ncp": "^2.0.8",
         "@types/node": "^24.0.0",
         "@types/object-hash": "^3.0.6",
-        "@types/proxyquire": "^1.3.31",
         "@types/pumpify": "^1.4.4",
         "@types/sinon": "^21.0.0",
         "@types/uglify-js": "^3.17.5",
         c8: "^10.1.3",
         codecov: "^3.8.3",
         execa: "^5.0.0",
-        glob: "10.5.0",
-        "google-proto-files": "^6.0.0",
+        glob: "14.0.6",
+        "google-proto-files": "^6.1.0",
         gts: "^6.0.2",
         jackspeak: "^3.0.2",
         jsdoc: "^4.0.4",
-        "jsdoc-fresh": "^6.0.0",
-        "jsdoc-region-tag": "^5.0.0",
+        "jsdoc-fresh": "^6.1.0",
+        "jsdoc-region-tag": "^5.1.0",
         long: "^5.2.4",
         "lru-cache": "^10.0.0",
         mkdirp: "^3.0.1",
         mocha: "^11.1.0",
         ncp: "^2.0.0",
         "null-loader": "^4.0.1",
-        pdfmake: "^0.2.18",
-        proxyquire: "^2.1.3",
         pumpify: "^2.0.1",
         sinon: "21.0.3",
         "stream-events": "^1.0.5",
@@ -95717,31 +98871,6 @@ var require_package4 = __commonJS({
         walkdir: "^0.4.1",
         webpack: "^5.97.1",
         "webpack-cli": "^6.0.1"
-      },
-      scripts: {
-        docs: "jsdoc -c .jsdoc.js",
-        pretest: "pnpm run compile",
-        test: "node ../../../bin/run-test.cjs build/test/unit",
-        lint: "gts check src samples test",
-        clean: "gts clean",
-        compile: "node ./scripts/copy-protos.js && tsc -p . && cp src/*.json build/src && cp -r test/fixtures build/test && cp -r protos build/",
-        "compile-operation-protos": "pbjs -t json google/longrunning/operations.proto -p ./protos > protos/operations.json && pbjs -t static-module -r operations_protos google/longrunning/operations.proto -p ./protos > protos/operations.js && pbts protos/operations.js -o protos/operations.d.ts",
-        "compile-compute-operations-protos": "pbjs -t json google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.json && pbjs -t static-module -r compute_operations_protos google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.js && pbts protos/compute_operations.js -o protos/compute_operations.d.ts",
-        "compile-iam-protos": "pbjs -t json google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.json && pbjs -t static-module -r iam_protos google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.js && pbts protos/iam_service.js -o protos/iam_service.d.ts",
-        "compile-location-protos": "pbjs -t json google/cloud/location/locations.proto -p ./protos > protos/locations.json && pbjs -t static-module -r locations_protos google/cloud/location/locations.proto -p ./protos > protos/locations.js && pbts protos/locations.js -o protos/locations.d.ts",
-        "compile-status-protos": "pbjs -t json google/rpc/status.proto google/rpc/error_details.proto -p ./protos > protos/status.json",
-        "compile-http-protos": "pbjs -t static-module -r http_proto --keep-case google/api/http.proto -p ./protos > protos/http.js && pbts protos/http.js -o protos/http.d.ts",
-        fix: "gts fix",
-        prepare: "npm run compile",
-        "system-test": "node ../../../bin/run-test.cjs build/test/system-test --timeout 600000 && pnpm run test-application && pnpm run showcase-resumable-upload",
-        "samples-test": "cd samples/ && pnpm link ../ && pnpm test && cd ../",
-        "browser-test": "cd test/browser-test && pnpm run prefetch && pnpm install && pnpm test",
-        "test-application": "cd test/test-application && pnpm run prefetch && pnpm install && pnpm start",
-        "showcase-resumable-upload": "./test/showcase-resumable-upload/run.sh",
-        prelint: "cd samples; pnpm link ../; pnpm install",
-        precompile: "gts clean",
-        "update-protos": "cd ../tools && rm -rf node_modules build && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/listProtos.js .",
-        "minify-proto-json": "cd ../tools && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/minify.js"
       },
       keywords: [
         "grpc"
@@ -95767,7 +98896,31 @@ var require_package4 = __commonJS({
       engines: {
         node: ">=22"
       },
-      browser: "build/src/fallback.js"
+      browser: "build/src/fallback.js",
+      scripts: {
+        docs: "jsdoc -c .jsdoc.js",
+        pretest: "pnpm run compile",
+        test: "node ../../../bin/run-test.cjs build/test/unit",
+        lint: "gts check src samples test",
+        clean: "gts clean",
+        compile: "node ./scripts/copy-protos.js && tsc -p . && cp src/*.json build/src && cp -r test/fixtures build/test && cp -r protos build/",
+        "compile-operation-protos": "pbjs -t json google/longrunning/operations.proto -p ./protos > protos/operations.json && pbjs -t static-module -r operations_protos google/longrunning/operations.proto -p ./protos > protos/operations.js && pbts protos/operations.js -o protos/operations.d.ts",
+        "compile-compute-operations-protos": "pbjs -t json google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.json && pbjs -t static-module -r compute_operations_protos google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.js && pbts protos/compute_operations.js -o protos/compute_operations.d.ts",
+        "compile-iam-protos": "pbjs -t json google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.json && pbjs -t static-module -r iam_protos google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.js && pbts protos/iam_service.js -o protos/iam_service.d.ts",
+        "compile-location-protos": "pbjs -t json google/cloud/location/locations.proto -p ./protos > protos/locations.json && pbjs -t static-module -r locations_protos google/cloud/location/locations.proto -p ./protos > protos/locations.js && pbts protos/locations.js -o protos/locations.d.ts",
+        "compile-status-protos": "pbjs -t json google/rpc/status.proto google/rpc/error_details.proto -p ./protos > protos/status.json",
+        "compile-http-protos": "pbjs -t static-module -r http_proto --keep-case google/api/http.proto -p ./protos > protos/http.js && pbts protos/http.js -o protos/http.d.ts",
+        fix: "gts fix",
+        "system-test": "node ../../../bin/run-test.cjs build/test/system-test --timeout 600000 && pnpm run test-application && pnpm run showcase-resumable-upload",
+        "samples-test": "cd samples/ && pnpm link ../ && pnpm test && cd ../",
+        "browser-test": "cd test/browser-test && pnpm run prefetch && pnpm install && pnpm test",
+        "test-application": "cd test/test-application && pnpm run prefetch && pnpm install && pnpm start",
+        "showcase-resumable-upload": "./test/showcase-resumable-upload/run.sh",
+        prelint: "cd samples; pnpm link ../; pnpm install",
+        precompile: "gts clean",
+        "update-protos": "cd ../tools && rm -rf node_modules build && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/listProtos.js .",
+        "minify-proto-json": "cd ../tools && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/minify.js"
+      }
     };
   }
 });
@@ -97192,6 +100345,10 @@ var require_resumableUpload = __commonJS({
       const parsed = parseInt(value, 10);
       return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
     }
+    function parsePositiveHeaderInt(value) {
+      const parsed = parseHeaderInt(value);
+      return parsed === null || parsed <= 0 ? null : parsed;
+    }
     var ResumableUploadDescriptor = class {
       uploadPrefix;
       constructor(uploadPrefix = "/resumable/upload") {
@@ -97259,6 +100416,7 @@ var require_resumableUpload = __commonJS({
       startTimeMs = 0;
       globalDeadlineMs = exports2.DEFAULT_GLOBAL_DEADLINE_MS;
       effectiveChunkSize_ = exports2.DEFAULT_CHUNK_SIZE;
+      negotiatedGranularity_ = null;
       activeAbortController = null;
       activeStream_ = null;
       activeIterator_ = null;
@@ -97350,7 +100508,6 @@ var require_resumableUpload = __commonJS({
         this.globalDeadlineMs = this.computeGlobalDeadlineMs(params);
         this.armDeadlineTimer();
         let sessionUrl;
-        let granularity = null;
         let finalResponse;
         try {
           if (params.resumeUrl) {
@@ -97358,6 +100515,7 @@ var require_resumableUpload = __commonJS({
             const queried = await this.queryOffset(params.resumeUrl);
             this.uploadUrl_ = params.resumeUrl;
             this.committedBytes_ = queried.offset;
+            this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, queried.granularity);
             this.reportProgress();
             sessionUrl = params.resumeUrl;
             finalResponse = queried.finalResponse;
@@ -97365,8 +100523,8 @@ var require_resumableUpload = __commonJS({
             this.state_ = ResumableUploadState.STARTING;
             const started = await this.sendStart();
             sessionUrl = started.uploadUrl;
-            granularity = started.granularity;
             this.uploadUrl_ = sessionUrl;
+            this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, started.granularity);
             if (started.committedOffset !== void 0) {
               this.committedBytes_ = started.committedOffset;
               this.reportProgress();
@@ -97379,7 +100537,6 @@ var require_resumableUpload = __commonJS({
           this.rejectFinished_(err2);
           throw err2;
         }
-        this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, granularity);
         if (finalResponse !== void 0) {
           this.state_ = ResumableUploadState.FINALIZING;
           this.done_ = true;
@@ -97421,6 +100578,7 @@ var require_resumableUpload = __commonJS({
         if (!granularity || granularity <= 0) {
           return requested;
         }
+        this.negotiatedGranularity_ = granularity;
         const effective = Math.floor(requested / granularity) * granularity;
         return effective > 0 ? effective : granularity;
       }
@@ -97469,13 +100627,13 @@ var require_resumableUpload = __commonJS({
         if (!uploadUrl) {
           throw new Category3Error(`The resumable upload start response did not include a ${UPLOAD_URL_HEADER} header.`);
         }
-        const granularity = parseHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
+        const granularity = parsePositiveHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
         if (response.headers.get(UPLOAD_STATUS_HEADER) === null) {
           this.state_ = ResumableUploadState.RECOVERY;
           const queried = await this.queryOffset(uploadUrl);
           return {
             uploadUrl,
-            granularity,
+            granularity: granularity ?? queried.granularity,
             committedOffset: queried.offset,
             finalResponse: queried.finalResponse
           };
@@ -97505,15 +100663,16 @@ var require_resumableUpload = __commonJS({
         }
         const uploadStatus = response.headers.get(UPLOAD_STATUS_HEADER);
         const size = parseHeaderInt(response.headers.get(UPLOAD_SIZE_RECEIVED_HEADER));
+        const granularity = parsePositiveHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
         if (uploadStatus === "final") {
           const finalResponse = this.decodeFinalResponse(response);
           const offset = size ?? (this.params ? this.uploadSizeForDeadline(this.params) : 0) ?? this.committedBytes_;
-          return { offset, finalResponse };
+          return { offset, granularity, finalResponse };
         }
         if (size === null) {
           throw new Category3Error(`The resumable upload recovery query did not include a ${UPLOAD_SIZE_RECEIVED_HEADER} header.`);
         }
-        return { offset: size };
+        return { offset: size, granularity };
       }
       async runTransmission(sessionUrl) {
         try {
@@ -97562,7 +100721,6 @@ var require_resumableUpload = __commonJS({
           if (err2 instanceof RestartUploadError) {
             try {
               this.committedBytes_ = err2.offset;
-              this.reportProgress();
               this.state_ = ResumableUploadState.TRANSMISSION;
               await this.runTransmission(sessionUrl);
               return;
@@ -97728,7 +100886,12 @@ var require_resumableUpload = __commonJS({
               throw err2;
             }
             this.state_ = ResumableUploadState.RECOVERY;
+            const prevEffectiveChunkSize = this.effectiveChunkSize_;
             const queried = await this.queryOffset(sessionUrl);
+            if (queried.granularity !== null && queried.granularity > 0) {
+              this.effectiveChunkSize_ = this.computeEffectiveChunkSize(this.params?.chunkSize, queried.granularity);
+            }
+            const chunkSizeChanged = this.effectiveChunkSize_ !== prevEffectiveChunkSize;
             const serverOffset = queried.offset;
             this.committedBytes_ = serverOffset;
             this.reportProgress();
@@ -97747,8 +100910,11 @@ var require_resumableUpload = __commonJS({
               throw new RestartUploadError(serverOffset);
             }
             if (serverOffset === currentOffset) {
+              if (!isFinal && (chunkSizeChanged || this.negotiatedGranularity_ !== null && currentChunk.length % this.negotiatedGranularity_ !== 0)) {
+                throw new RestartUploadError(serverOffset);
+              }
               if (sameOffsetAttempts >= retry.maxRetries) {
-                throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) without forward progress at byte offset ${currentOffset}.`, status_1.Status.DEADLINE_EXCEEDED);
+                throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) without forward progress at byte offset ${currentOffset}: ${err2.message}`, status_1.Status.DEADLINE_EXCEEDED);
               }
               this.assertDeadline();
               await sleep5(sameOffsetDelay);
@@ -97791,7 +100957,11 @@ var require_resumableUpload = __commonJS({
                   skipAhead: serverOffset - (currentOffset + currentChunk.length)
                 };
               }
-              currentChunk = currentChunk.subarray(serverOffset - currentOffset);
+              const tail = currentChunk.subarray(serverOffset - currentOffset);
+              if (!isFinal && (chunkSizeChanged || this.negotiatedGranularity_ !== null && tail.length % this.negotiatedGranularity_ !== 0)) {
+                throw new RestartUploadError(serverOffset);
+              }
+              currentChunk = tail;
               currentOffset = serverOffset;
               sameOffsetAttempts = 0;
               sameOffsetDelay = retry.initialDelayMs;
@@ -97826,6 +100996,9 @@ var require_resumableUpload = __commonJS({
             }
             this.state_ = ResumableUploadState.RECOVERY;
             const queried = await this.queryOffset(sessionUrl);
+            if (queried.granularity !== null && queried.granularity > 0) {
+              this.effectiveChunkSize_ = this.computeEffectiveChunkSize(this.params?.chunkSize, queried.granularity);
+            }
             const serverOffset = queried.offset;
             this.committedBytes_ = serverOffset;
             this.reportProgress();
@@ -97840,7 +101013,7 @@ var require_resumableUpload = __commonJS({
             if (serverOffset >= currentOffset) {
               if (serverOffset === currentOffset) {
                 if (sameOffsetAttempts >= retry.maxRetries) {
-                  throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) while finalizing at byte offset ${currentOffset}.`, status_1.Status.DEADLINE_EXCEEDED);
+                  throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) while finalizing at byte offset ${currentOffset}: ${err2.message}`, status_1.Status.DEADLINE_EXCEEDED);
                 }
                 this.assertDeadline();
                 await sleep5(sameOffsetDelay);
@@ -97886,7 +101059,7 @@ var require_resumableUpload = __commonJS({
               throw err2;
             }
             if (attempt >= retry.maxRetries) {
-              throw createGoogleError(`Exceeded the maximum number of retries (${retry.maxRetries}) while sending the resumable upload command "${command5}".`, status_1.Status.DEADLINE_EXCEEDED);
+              throw createGoogleError(`Exceeded the maximum number of retries (${retry.maxRetries}) while sending the resumable upload command "${command5}": ${err2.message}`, status_1.Status.DEADLINE_EXCEEDED);
             }
             this.assertDeadline();
             await sleep5(delay);
@@ -97951,10 +101124,10 @@ var require_resumableUpload = __commonJS({
           if (stalled) {
             throw new StallError(`The resumable upload request stalled: no progress was made within ${this.params?.stallTimeoutMs ?? exports2.DEFAULT_STALL_TIMEOUT_MS} ms.`);
           }
-          if (err2 instanceof Category2Error || err2 instanceof Category3Error || err2 instanceof googleError_1.GoogleError) {
+          if (err2 instanceof Category2Error || err2 instanceof Category3Error || err2 instanceof googleError_1.GoogleError || err2 instanceof TransientError) {
             throw err2;
           }
-          throw new TransientError(`Transient failure while sending the resumable upload command "${command5}": ${err2.message}`);
+          throw new TransientError(err2 instanceof Error ? err2.message : String(err2));
         } finally {
           this.clearStallTimer();
           if (this.activeAbortController === controller) {
@@ -97975,7 +101148,10 @@ var require_resumableUpload = __commonJS({
               throw new Category3Error(`The resumable upload ${command5} response did not include a ${UPLOAD_STATUS_HEADER} header while in recovery.`);
             }
             if (command5 === COMMAND_START) {
-              return;
+              if (response.headers.get(UPLOAD_URL_HEADER)) {
+                return;
+              }
+              throw new TransientError(`The resumable upload start response did not include ${UPLOAD_STATUS_HEADER} or ${UPLOAD_URL_HEADER} headers.`);
             }
             if (this.state_ === ResumableUploadState.STARTING || this.state_ === ResumableUploadState.TRANSMISSION || this.state_ === ResumableUploadState.FINALIZING) {
               throw new Category2Error(`The resumable upload response did not include a ${UPLOAD_STATUS_HEADER} header.`);
@@ -99650,6 +102826,9 @@ var require_iamService = __commonJS({
           apiEndpoint: options.apiEndpoint,
           fallback: options.fallback
         }, options);
+        if (!opts.fallback && gaxGrpc.fallback) {
+          opts.fallback = gaxGrpc.fallback;
+        }
         version = opts.fallback ? fallback2.version : version;
         opts.scopes = this.constructor.scopes;
         this._opts = opts;
@@ -99667,7 +102846,24 @@ var require_iamService = __commonJS({
           clientHeader.push(`${opts.libName}/${opts.libVersion}`);
         }
         this._protos = this.gaxGrpc.loadProtoJSON(jsonProtos);
-        this._defaults = gaxGrpc.constructSettings("google.iam.v1.IAMPolicy", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") });
+        this._defaults = gaxGrpc.constructSettings("google.iam.v1.IAMPolicy", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const gaxGrpcEndpoint = gaxGrpc;
+        const servicePath = opts.servicePath || opts.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        if (servicePath && !opts.servicePath) {
+          opts.servicePath = servicePath;
+        }
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(this._defaults)) {
+          const otherArgs = this._defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (servicePath) {
+              otherArgs.servicePath = servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.innerApiCalls = {};
       }
       /**
@@ -99701,7 +102897,7 @@ var require_iamService = __commonJS({
           }, (err2) => () => {
             throw err2;
           });
-          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, this._defaults[methodName], this.descriptors.page[methodName]);
+          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, this._defaults[methodName], this.descriptors.page[methodName], this._opts.fallback || this.gaxGrpc.fallback);
         }
         return this.iamPolicyStub;
       }
@@ -101067,6 +104263,8 @@ var require_locationService = __commonJS({
     var gax = __importStar(require_gax());
     var warnings_1 = require_warnings();
     var createApiCall_1 = require_createApiCall();
+    var google_auth_library_1 = require_src5();
+    var util_1 = require_util13();
     var routingHeader = __importStar(require_routingHeader());
     var pageDescriptor_1 = require_pageDescriptor();
     var jsonProtos = require_locations2();
@@ -101128,12 +104326,23 @@ var require_locationService = __commonJS({
       constructor(gaxGrpc, opts) {
         this.gaxGrpc = gaxGrpc;
         const staticMembers = this.constructor;
-        const servicePath = opts?.servicePath || opts?.apiEndpoint || staticMembers.servicePath;
-        this._providedCustomServicePath = !!(opts?.servicePath || opts?.apiEndpoint);
-        const port = opts?.port || staticMembers.port;
+        const gaxGrpcEndpoint = gaxGrpc;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(opts?.universeDomain, opts?.universe_domain);
+        const explicitServicePath = opts?.servicePath || opts?.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        const servicePath = explicitServicePath || (universeDomain === google_auth_library_1.DEFAULT_UNIVERSE ? staticMembers.servicePath : void 0);
+        if (!servicePath) {
+          throw new Error("Cannot determine service API path for service Locations. Provide servicePath or apiEndpoint when using a non-default universe domain.");
+        }
+        this._providedCustomServicePath = !!explicitServicePath;
+        const port = opts?.port ?? gaxGrpcEndpoint._port ?? staticMembers.port;
         const clientConfig = opts?.clientConfig ?? {};
-        const fallback2 = opts?.fallback ?? (typeof window !== "undefined" && typeof window?.fetch === "function");
-        opts = Object.assign({ servicePath, port, clientConfig, fallback: fallback2 }, opts);
+        const fallback2 = opts?.fallback ?? (gaxGrpc.fallback || typeof window !== "undefined" && typeof window?.fetch === "function");
+        opts = Object.assign({ clientConfig }, opts, {
+          servicePath,
+          port,
+          fallback: fallback2,
+          universeDomain
+        });
         if (servicePath !== staticMembers.servicePath && !("scopes" in opts)) {
           opts["scopes"] = staticMembers.scopes;
         }
@@ -101160,7 +104369,19 @@ var require_locationService = __commonJS({
         this.descriptors.page = {
           listLocations: new pageDescriptor_1.PageDescriptor("pageToken", "nextPageToken", "locations")
         };
-        this._defaults = gaxGrpc.constructSettings("google.cloud.location.Locations", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") });
+        this._defaults = gaxGrpc.constructSettings("google.cloud.location.Locations", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(this._defaults)) {
+          const otherArgs = this._defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (opts.servicePath) {
+              otherArgs.servicePath = opts.servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.innerApiCalls = {};
         this.warn = warnings_1.warn;
       }
@@ -101195,7 +104416,7 @@ var require_locationService = __commonJS({
             throw err2;
           });
           const descriptor = this.descriptors.page[methodName] || void 0;
-          const apiCall = (0, createApiCall_1.createApiCall)(callPromise, this._defaults[methodName], descriptor);
+          const apiCall = (0, createApiCall_1.createApiCall)(callPromise, this._defaults[methodName], descriptor, this._opts.fallback || this.gaxGrpc.fallback);
           this.innerApiCalls[methodName] = apiCall;
         }
         return this.locationsStub;
@@ -101432,6 +104653,7 @@ var require_fallback = __commonJS({
     var protobuf = __importStar(require_protobufjs());
     exports2.protobuf = protobuf;
     var gax = __importStar(require_gax());
+    var contextUtil_1 = require_contextUtil();
     var routingHeader = __importStar(require_routingHeader());
     exports2.routingHeader = routingHeader;
     var status_1 = require_status();
@@ -101537,6 +104759,10 @@ var require_fallback = __commonJS({
       httpRules;
       numericEnums;
       minifyJson;
+      _servicePath;
+      _port;
+      _enableTelemetryTracing;
+      _enableTelemetryLogging;
       /**
        * In rare cases users might need to deallocate all memory consumed by loaded protos.
        * This method will delete the proto cache content.
@@ -101556,9 +104782,16 @@ var require_fallback = __commonJS({
         } else if ("authClient" in options) {
           this.auth = options.authClient;
         } else {
+          const authOptions = { ...options };
+          const isApiKeyOnly = Boolean(authOptions.apiKey && !authOptions.credentials && !authOptions.keyFilename && !authOptions.keyFile && !authOptions.clientOptions?.universeDomain);
+          if (isApiKeyOnly) {
+            authOptions.universeDomain = (0, util_1.resolveUniverseDomain)(authOptions.universeDomain, authOptions.universe_domain);
+          } else {
+            delete authOptions.universeDomain;
+          }
           this.auth = new google_auth_library_1.GoogleAuth({
             authClient: options.auth,
-            ...options
+            ...authOptions
           });
         }
         this.fallback = options.fallback ? true : false;
@@ -101566,6 +104799,11 @@ var require_fallback = __commonJS({
         this.httpRules = options.httpRules;
         this.numericEnums = options.numericEnums ?? false;
         this.minifyJson = options.minifyJson ?? false;
+        this._servicePath = options.servicePath || options.apiEndpoint;
+        const rawPort = options.port;
+        this._port = typeof rawPort === "string" ? parseInt(rawPort, 10) : rawPort;
+        this._enableTelemetryTracing = options.enableTelemetryTracing;
+        this._enableTelemetryLogging = options.enableTelemetryLogging;
       }
       /**
        * gRPC-fallback version of loadProto
@@ -101615,10 +104853,11 @@ var require_fallback = __commonJS({
        * @param {Object} headers - A dictionary of additional HTTP header name to
        *   its value.
        * @param {boolean} [enableTelemetryTracing] - Flag to enable telemetry tracing.
-       * @param {StaticTraceContext} [internalTelemetryInfo] - Static trace context for telemetry.
+       * @param {unknown} [_legacyTelemetryInfo] - Unused legacy parameter kept for backward compatibility.
+       * @param {boolean} [enableTelemetryLogging] - Flag to enable telemetry logging.
        * @return {Object} A mapping of method names to CallSettings.
        */
-      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, internalTelemetryInfo) {
+      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
         function buildMetadata(abTests, moreHeaders) {
           const metadata = {};
           if (!headers) {
@@ -101656,7 +104895,23 @@ var require_fallback = __commonJS({
           }
           return metadata;
         }
-        return gax.constructSettings(serviceName, clientConfig, configOverrides, status_1.Status, { metadataBuilder: buildMetadata }, enableTelemetryTracing, internalTelemetryInfo);
+        const otherArgs = {
+          metadataBuilder: buildMetadata
+        };
+        if (this._servicePath) {
+          otherArgs.servicePath = this._servicePath;
+        }
+        if (this._port !== void 0) {
+          otherArgs.port = this._port;
+        }
+        const defaults = gax.constructSettings(serviceName, clientConfig, configOverrides, status_1.Status, otherArgs, enableTelemetryTracing ?? this._enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging ?? this._enableTelemetryLogging);
+        const defaultServicePath = this.auth?.defaultServicePath;
+        if (typeof defaultServicePath === "string" && defaultServicePath.includes(".")) {
+          for (const methodName of Object.keys(defaults)) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(defaults[methodName], defaultServicePath);
+          }
+        }
+        return defaults;
       }
       /**
        * gRPC-fallback version of createStub
@@ -101670,30 +104925,31 @@ var require_fallback = __commonJS({
        * @return {Promise} A promise which resolves to a gRPC-fallback service stub, which is a protobuf.js service stub instance modified to match the gRPC stub API
        */
       async createStub(service, opts, customServicePath) {
-        if (!this.authClient) {
-          if (this.auth && "getClient" in this.auth) {
-            this.authClient = await this.auth.getClient();
-          } else if (this.auth && "getRequestHeaders" in this.auth) {
-            this.authClient = this.auth;
+        let authClient2 = this.authClient;
+        if (this.auth) {
+          if ("getClient" in this.auth) {
+            authClient2 = await this.auth.getClient();
+          } else if ("getRequestHeaders" in this.auth) {
+            authClient2 = this.auth;
           }
         }
-        if (!this.authClient) {
+        if (!authClient2) {
           throw new Error("No authentication was provided");
         }
-        if (!opts.universeDomain) {
-          opts.universeDomain = "googleapis.com";
-        }
-        if (opts.universeDomain) {
-          const universeFromAuth = this.authClient.universeDomain;
-          if (universeFromAuth && opts.universeDomain !== universeFromAuth) {
-            throw new Error(`The configured universe domain (${opts.universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+        this.authClient ??= authClient2;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(opts.universeDomain, opts.universe_domain);
+        opts.universeDomain = universeDomain;
+        if (!(0, util_1.shouldSkipUniverseValidation)(authClient2)) {
+          const universeFromAuth = this.auth && "getUniverseDomain" in this.auth ? await this.auth.getUniverseDomain() : authClient2.universeDomain;
+          if (universeFromAuth && universeDomain !== universeFromAuth) {
+            throw new Error(`The configured universe domain (${universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
           }
         }
         service.resolveAll();
         const methods = _GrpcClient.getServiceMethods(service);
         const protocol = opts.protocol || "https";
         let servicePath = opts.servicePath;
-        if (!servicePath && service.options && service.options["(google.api.default_host)"]) {
+        if (!servicePath && universeDomain === google_auth_library_1.DEFAULT_UNIVERSE && service.options && service.options["(google.api.default_host)"]) {
           servicePath = service.options["(google.api.default_host)"];
         }
         if (!servicePath) {
@@ -101706,7 +104962,7 @@ var require_fallback = __commonJS({
           servicePort = parseInt(match[2]);
         }
         if (opts.port) {
-          servicePort = opts.port;
+          servicePort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
         } else if (!servicePort) {
           servicePort = 443;
         }
@@ -102065,6 +105321,8 @@ var require_googleError = __commonJS({
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GoogleErrorDecoder = exports2.GoogleError = void 0;
+    exports2.setRawHttpResponsePayload = setRawHttpResponsePayload;
+    exports2.getRawHttpResponsePayload = getRawHttpResponsePayload;
     var status_1 = require_status();
     var protobuf = __importStar(require_protobufjs());
     var serializer = __importStar(require_src9());
@@ -102076,6 +105334,25 @@ var require_googleError = __commonJS({
     var UNKNOWN_TYPE_ENCONDED_ERROR_PREFIX = "Unknown type encoded in";
     var UNKNOWN_TYPE_NO_SUCH_TYPE = "no such type";
     var NUM_OF_PARTS_IN_PROTO_TYPE_NAME = 2;
+    var RAW_HTTP_RESPONSE_PAYLOAD = /* @__PURE__ */ Symbol.for("google-gax.rawHttpResponsePayload");
+    function setRawHttpResponsePayload(err2, payload2) {
+      try {
+        Object.defineProperty(err2, RAW_HTTP_RESPONSE_PAYLOAD, {
+          value: payload2,
+          configurable: true,
+          enumerable: false,
+          writable: true
+        });
+      } catch {
+      }
+    }
+    function getRawHttpResponsePayload(err2) {
+      try {
+        return err2[RAW_HTTP_RESPONSE_PAYLOAD];
+      } catch {
+        return void 0;
+      }
+    }
     var GoogleError = class _GoogleError extends Error {
       code;
       /**
@@ -102556,10 +105833,12 @@ var require_retries = __commonJS({
       return (argument, callback) => {
         let canceller;
         let timeoutId;
+        let cancelled = false;
         let now = /* @__PURE__ */ new Date();
         let deadline;
-        if (retry.backoffSettings.totalTimeoutMillis) {
-          deadline = now.getTime() + retry.backoffSettings.totalTimeoutMillis;
+        const totalTimeoutMillis = retry.backoffSettings.totalTimeoutMillis;
+        if (totalTimeoutMillis !== void 0 && totalTimeoutMillis !== null) {
+          deadline = now.getTime() + totalTimeoutMillis;
         }
         let retries = 0;
         const maxRetries = retry.backoffSettings.maxRetries;
@@ -102582,7 +105861,7 @@ var require_retries = __commonJS({
             errorsEncountered.push(err2);
           }
           timeoutId = null;
-          if (deadline && now.getTime() >= deadline) {
+          if (deadline !== void 0 && (retries > 0 || totalTimeoutMillis > 0) && now.getTime() >= deadline) {
             const error3 = new googleError_1.GoogleError(`Total timeout of API ${apiName} exceeded ${retry.backoffSettings.totalTimeoutMillis} milliseconds ${err2 ? `retrying error ${err2} ` : ""} before any response was received.${errorDetailsSuffix(errorsEncountered)}`);
             error3.code = status_1.Status.DEADLINE_EXCEEDED;
             callback(error3);
@@ -102609,17 +105888,26 @@ var require_retries = __commonJS({
               return;
             }
             canceller = null;
+            if (cancelled) {
+              callback(err3);
+              return;
+            }
             if (retry.retryCodes.length > 0 && retry.retryCodes.indexOf(err3.code) < 0) {
               err3.note = "Exception occurred in retry method that was not classified as transient";
               callback(err3);
             } else {
+              now = /* @__PURE__ */ new Date();
+              if (deadline !== void 0 && now.getTime() >= deadline) {
+                repeat(lastError);
+                return;
+              }
               const toSleep = Math.random() * delay;
               timeoutId = setTimeout(() => {
                 now = /* @__PURE__ */ new Date();
                 delay = Math.min(delay * delayMult, maxDelay);
                 const timeoutCal = timeout && timeoutMult ? timeout * timeoutMult : 0;
                 const rpcTimeout = maxTimeout ? maxTimeout : 0;
-                const newDeadline = deadline ? deadline - now.getTime() : Infinity;
+                const newDeadline = deadline !== void 0 ? deadline - now.getTime() : Infinity;
                 timeout = Math.min(timeoutCal, rpcTimeout, newDeadline);
                 repeat(lastError);
               }, toSleep);
@@ -102631,7 +105919,7 @@ var require_retries = __commonJS({
             });
           }
         }
-        if (maxRetries && deadline) {
+        if (maxRetries && deadline !== void 0) {
           const error3 = new googleError_1.GoogleError("Cannot set both totalTimeoutMillis and maxRetries in backoffSettings.");
           error3.code = status_1.Status.INVALID_ARGUMENT;
           callback(error3);
@@ -102640,6 +105928,7 @@ var require_retries = __commonJS({
         }
         return {
           cancel() {
+            cancelled = true;
             if (timeoutId) {
               clearTimeout(timeoutId);
             }
@@ -102657,2316 +105946,318 @@ var require_retries = __commonJS({
   }
 });
 
-// node_modules/@opentelemetry/api/build/esm/version.js
-var VERSION;
-var init_version = __esm({
-  "node_modules/@opentelemetry/api/build/esm/version.js"() {
-    VERSION = "1.9.1";
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/internal/semver.js
-function _makeCompatibilityCheck(ownVersion) {
-  const acceptedVersions = /* @__PURE__ */ new Set([ownVersion]);
-  const rejectedVersions = /* @__PURE__ */ new Set();
-  const myVersionMatch = ownVersion.match(re);
-  if (!myVersionMatch) {
-    return () => false;
-  }
-  const ownVersionParsed = {
-    major: +myVersionMatch[1],
-    minor: +myVersionMatch[2],
-    patch: +myVersionMatch[3],
-    prerelease: myVersionMatch[4]
-  };
-  if (ownVersionParsed.prerelease != null) {
-    return function isExactmatch(globalVersion) {
-      return globalVersion === ownVersion;
-    };
-  }
-  function _reject(v) {
-    rejectedVersions.add(v);
-    return false;
-  }
-  function _accept(v) {
-    acceptedVersions.add(v);
-    return true;
-  }
-  return function isCompatible2(globalVersion) {
-    if (acceptedVersions.has(globalVersion)) {
-      return true;
-    }
-    if (rejectedVersions.has(globalVersion)) {
-      return false;
-    }
-    const globalVersionMatch = globalVersion.match(re);
-    if (!globalVersionMatch) {
-      return _reject(globalVersion);
-    }
-    const globalVersionParsed = {
-      major: +globalVersionMatch[1],
-      minor: +globalVersionMatch[2],
-      patch: +globalVersionMatch[3],
-      prerelease: globalVersionMatch[4]
-    };
-    if (globalVersionParsed.prerelease != null) {
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.major !== globalVersionParsed.major) {
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.major === 0) {
-      if (ownVersionParsed.minor === globalVersionParsed.minor && ownVersionParsed.patch <= globalVersionParsed.patch) {
-        return _accept(globalVersion);
-      }
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.minor <= globalVersionParsed.minor) {
-      return _accept(globalVersion);
-    }
-    return _reject(globalVersion);
-  };
-}
-var re, isCompatible;
-var init_semver = __esm({
-  "node_modules/@opentelemetry/api/build/esm/internal/semver.js"() {
-    init_version();
-    re = /^(\d+)\.(\d+)\.(\d+)(-(.+))?$/;
-    isCompatible = _makeCompatibilityCheck(VERSION);
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/internal/global-utils.js
-function registerGlobal(type, instance, diag3, allowOverride = false) {
-  var _a2;
-  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY] = (_a2 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) !== null && _a2 !== void 0 ? _a2 : {
-    version: VERSION
-  };
-  if (!allowOverride && api[type]) {
-    const err2 = new Error(`@opentelemetry/api: Attempted duplicate registration of API: ${type}`);
-    diag3.error(err2.stack || err2.message);
-    return false;
-  }
-  if (api.version !== VERSION) {
-    const err2 = new Error(`@opentelemetry/api: Registration of version v${api.version} for ${type} does not match previously registered API v${VERSION}`);
-    diag3.error(err2.stack || err2.message);
-    return false;
-  }
-  api[type] = instance;
-  diag3.debug(`@opentelemetry/api: Registered a global for ${type} v${VERSION}.`);
-  return true;
-}
-function getGlobal(type) {
-  var _a2, _b;
-  const globalVersion = (_a2 = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _a2 === void 0 ? void 0 : _a2.version;
-  if (!globalVersion || !isCompatible(globalVersion)) {
-    return;
-  }
-  return (_b = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _b === void 0 ? void 0 : _b[type];
-}
-function unregisterGlobal(type, diag3) {
-  diag3.debug(`@opentelemetry/api: Unregistering a global for ${type} v${VERSION}.`);
-  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY];
-  if (api) {
-    delete api[type];
-  }
-}
-var major, GLOBAL_OPENTELEMETRY_API_KEY, _global;
-var init_global_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/internal/global-utils.js"() {
-    init_version();
-    init_semver();
-    major = VERSION.split(".")[0];
-    GLOBAL_OPENTELEMETRY_API_KEY = /* @__PURE__ */ Symbol.for(`opentelemetry.js.api.${major}`);
-    _global = typeof globalThis === "object" ? globalThis : typeof self === "object" ? self : typeof window === "object" ? window : typeof global === "object" ? global : {};
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js
-function logProxy(funcName, namespace, args) {
-  const logger2 = getGlobal("diag");
-  if (!logger2) {
-    return;
-  }
-  return logger2[funcName](namespace, ...args);
-}
-var DiagComponentLogger;
-var init_ComponentLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js"() {
-    init_global_utils();
-    DiagComponentLogger = class {
-      constructor(props) {
-        this._namespace = props.namespace || "DiagComponentLogger";
-      }
-      debug(...args) {
-        return logProxy("debug", this._namespace, args);
-      }
-      error(...args) {
-        return logProxy("error", this._namespace, args);
-      }
-      info(...args) {
-        return logProxy("info", this._namespace, args);
-      }
-      warn(...args) {
-        return logProxy("warn", this._namespace, args);
-      }
-      verbose(...args) {
-        return logProxy("verbose", this._namespace, args);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/types.js
-var DiagLogLevel;
-var init_types = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/types.js"() {
-    (function(DiagLogLevel2) {
-      DiagLogLevel2[DiagLogLevel2["NONE"] = 0] = "NONE";
-      DiagLogLevel2[DiagLogLevel2["ERROR"] = 30] = "ERROR";
-      DiagLogLevel2[DiagLogLevel2["WARN"] = 50] = "WARN";
-      DiagLogLevel2[DiagLogLevel2["INFO"] = 60] = "INFO";
-      DiagLogLevel2[DiagLogLevel2["DEBUG"] = 70] = "DEBUG";
-      DiagLogLevel2[DiagLogLevel2["VERBOSE"] = 80] = "VERBOSE";
-      DiagLogLevel2[DiagLogLevel2["ALL"] = 9999] = "ALL";
-    })(DiagLogLevel || (DiagLogLevel = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js
-function createLogLevelDiagLogger(maxLevel, logger2) {
-  if (maxLevel < DiagLogLevel.NONE) {
-    maxLevel = DiagLogLevel.NONE;
-  } else if (maxLevel > DiagLogLevel.ALL) {
-    maxLevel = DiagLogLevel.ALL;
-  }
-  logger2 = logger2 || {};
-  function _filterFunc(funcName, theLevel) {
-    const theFunc = logger2[funcName];
-    if (typeof theFunc === "function" && maxLevel >= theLevel) {
-      return theFunc.bind(logger2);
-    }
-    return function() {
-    };
-  }
-  return {
-    error: _filterFunc("error", DiagLogLevel.ERROR),
-    warn: _filterFunc("warn", DiagLogLevel.WARN),
-    info: _filterFunc("info", DiagLogLevel.INFO),
-    debug: _filterFunc("debug", DiagLogLevel.DEBUG),
-    verbose: _filterFunc("verbose", DiagLogLevel.VERBOSE)
-  };
-}
-var init_logLevelLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js"() {
-    init_types();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/diag.js
-var API_NAME, DiagAPI;
-var init_diag = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/diag.js"() {
-    init_ComponentLogger();
-    init_logLevelLogger();
-    init_types();
-    init_global_utils();
-    API_NAME = "diag";
-    DiagAPI = class _DiagAPI {
-      /** Get the singleton instance of the DiagAPI API */
-      static instance() {
-        if (!this._instance) {
-          this._instance = new _DiagAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Private internal constructor
-       * @private
-       */
-      constructor() {
-        function _logProxy(funcName) {
-          return function(...args) {
-            const logger2 = getGlobal("diag");
-            if (!logger2)
-              return;
-            return logger2[funcName](...args);
-          };
-        }
-        const self2 = this;
-        const setLogger = (logger2, optionsOrLogLevel = { logLevel: DiagLogLevel.INFO }) => {
-          var _a2, _b, _c5;
-          if (logger2 === self2) {
-            const err2 = new Error("Cannot use diag as the logger for itself. Please use a DiagLogger implementation like ConsoleDiagLogger or a custom implementation");
-            self2.error((_a2 = err2.stack) !== null && _a2 !== void 0 ? _a2 : err2.message);
-            return false;
-          }
-          if (typeof optionsOrLogLevel === "number") {
-            optionsOrLogLevel = {
-              logLevel: optionsOrLogLevel
-            };
-          }
-          const oldLogger = getGlobal("diag");
-          const newLogger = createLogLevelDiagLogger((_b = optionsOrLogLevel.logLevel) !== null && _b !== void 0 ? _b : DiagLogLevel.INFO, logger2);
-          if (oldLogger && !optionsOrLogLevel.suppressOverrideMessage) {
-            const stack = (_c5 = new Error().stack) !== null && _c5 !== void 0 ? _c5 : "<failed to generate stacktrace>";
-            oldLogger.warn(`Current logger will be overwritten from ${stack}`);
-            newLogger.warn(`Current logger will overwrite one already registered from ${stack}`);
-          }
-          return registerGlobal("diag", newLogger, self2, true);
-        };
-        self2.setLogger = setLogger;
-        self2.disable = () => {
-          unregisterGlobal(API_NAME, self2);
-        };
-        self2.createComponentLogger = (options) => {
-          return new DiagComponentLogger(options);
-        };
-        self2.verbose = _logProxy("verbose");
-        self2.debug = _logProxy("debug");
-        self2.info = _logProxy("info");
-        self2.warn = _logProxy("warn");
-        self2.error = _logProxy("error");
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js
-var BaggageImpl;
-var init_baggage_impl = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js"() {
-    BaggageImpl = class _BaggageImpl {
-      constructor(entries) {
-        this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
-      }
-      getEntry(key) {
-        const entry = this._entries.get(key);
-        if (!entry) {
-          return void 0;
-        }
-        return Object.assign({}, entry);
-      }
-      getAllEntries() {
-        return Array.from(this._entries.entries());
-      }
-      setEntry(key, entry) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        newBaggage._entries.set(key, entry);
-        return newBaggage;
-      }
-      removeEntry(key) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        newBaggage._entries.delete(key);
-        return newBaggage;
-      }
-      removeEntries(...keys) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        for (const key of keys) {
-          newBaggage._entries.delete(key);
-        }
-        return newBaggage;
-      }
-      clear() {
-        return new _BaggageImpl();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js
-var baggageEntryMetadataSymbol;
-var init_symbol = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js"() {
-    baggageEntryMetadataSymbol = /* @__PURE__ */ Symbol("BaggageEntryMetadata");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/utils.js
-function createBaggage(entries = {}) {
-  return new BaggageImpl(new Map(Object.entries(entries)));
-}
-function baggageEntryMetadataFromString(str) {
-  if (typeof str !== "string") {
-    diag.error(`Cannot create baggage metadata from unknown type: ${typeof str}`);
-    str = "";
-  }
-  return {
-    __TYPE__: baggageEntryMetadataSymbol,
-    toString() {
-      return str;
-    }
-  };
-}
-var diag;
-var init_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/utils.js"() {
-    init_diag();
-    init_baggage_impl();
-    init_symbol();
-    diag = DiagAPI.instance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context/context.js
-function createContextKey(description) {
-  return Symbol.for(description);
-}
-var BaseContext, ROOT_CONTEXT;
-var init_context = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context/context.js"() {
-    BaseContext = class _BaseContext {
-      /**
-       * Construct a new context which inherits values from an optional parent context.
-       *
-       * @param parentContext a context from which to inherit values
-       */
-      constructor(parentContext) {
-        const self2 = this;
-        self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
-        self2.getValue = (key) => self2._currentContext.get(key);
-        self2.setValue = (key, value) => {
-          const context2 = new _BaseContext(self2._currentContext);
-          context2._currentContext.set(key, value);
-          return context2;
-        };
-        self2.deleteValue = (key) => {
-          const context2 = new _BaseContext(self2._currentContext);
-          context2._currentContext.delete(key);
-          return context2;
-        };
-      }
-    };
-    ROOT_CONTEXT = new BaseContext();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js
-var consoleMap, _originalConsoleMethods, DiagConsoleLogger;
-var init_consoleLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js"() {
-    consoleMap = [
-      { n: "error", c: "error" },
-      { n: "warn", c: "warn" },
-      { n: "info", c: "info" },
-      { n: "debug", c: "debug" },
-      { n: "verbose", c: "trace" }
-    ];
-    _originalConsoleMethods = {};
-    if (typeof console !== "undefined") {
-      const keys = [
-        "error",
-        "warn",
-        "info",
-        "debug",
-        "trace",
-        "log"
-      ];
-      for (const key of keys) {
-        if (typeof console[key] === "function") {
-          _originalConsoleMethods[key] = console[key];
-        }
-      }
-    }
-    DiagConsoleLogger = class {
-      constructor() {
-        function _consoleFunc(funcName) {
-          return function(...args) {
-            let theFunc = _originalConsoleMethods[funcName];
-            if (typeof theFunc !== "function") {
-              theFunc = _originalConsoleMethods["log"];
-            }
-            if (typeof theFunc !== "function" && console) {
-              theFunc = console[funcName];
-              if (typeof theFunc !== "function") {
-                theFunc = console.log;
-              }
-            }
-            if (typeof theFunc === "function") {
-              return theFunc.apply(console, args);
-            }
-          };
-        }
-        for (let i6 = 0; i6 < consoleMap.length; i6++) {
-          this[consoleMap[i6].n] = _consoleFunc(consoleMap[i6].c);
-        }
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js
-function createNoopMeter() {
-  return NOOP_METER;
-}
-var NoopMeter, NoopMetric, NoopCounterMetric, NoopUpDownCounterMetric, NoopGaugeMetric, NoopHistogramMetric, NoopObservableMetric, NoopObservableCounterMetric, NoopObservableGaugeMetric, NoopObservableUpDownCounterMetric, NOOP_METER, NOOP_COUNTER_METRIC, NOOP_GAUGE_METRIC, NOOP_HISTOGRAM_METRIC, NOOP_UP_DOWN_COUNTER_METRIC, NOOP_OBSERVABLE_COUNTER_METRIC, NOOP_OBSERVABLE_GAUGE_METRIC, NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
-var init_NoopMeter = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js"() {
-    NoopMeter = class {
-      constructor() {
-      }
-      /**
-       * @see {@link Meter.createGauge}
-       */
-      createGauge(_name, _options) {
-        return NOOP_GAUGE_METRIC;
-      }
-      /**
-       * @see {@link Meter.createHistogram}
-       */
-      createHistogram(_name, _options) {
-        return NOOP_HISTOGRAM_METRIC;
-      }
-      /**
-       * @see {@link Meter.createCounter}
-       */
-      createCounter(_name, _options) {
-        return NOOP_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createUpDownCounter}
-       */
-      createUpDownCounter(_name, _options) {
-        return NOOP_UP_DOWN_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableGauge}
-       */
-      createObservableGauge(_name, _options) {
-        return NOOP_OBSERVABLE_GAUGE_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableCounter}
-       */
-      createObservableCounter(_name, _options) {
-        return NOOP_OBSERVABLE_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableUpDownCounter}
-       */
-      createObservableUpDownCounter(_name, _options) {
-        return NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.addBatchObservableCallback}
-       */
-      addBatchObservableCallback(_callback, _observables) {
-      }
-      /**
-       * @see {@link Meter.removeBatchObservableCallback}
-       */
-      removeBatchObservableCallback(_callback) {
-      }
-    };
-    NoopMetric = class {
-    };
-    NoopCounterMetric = class extends NoopMetric {
-      add(_value, _attributes) {
-      }
-    };
-    NoopUpDownCounterMetric = class extends NoopMetric {
-      add(_value, _attributes) {
-      }
-    };
-    NoopGaugeMetric = class extends NoopMetric {
-      record(_value, _attributes) {
-      }
-    };
-    NoopHistogramMetric = class extends NoopMetric {
-      record(_value, _attributes) {
-      }
-    };
-    NoopObservableMetric = class {
-      addCallback(_callback) {
-      }
-      removeCallback(_callback) {
-      }
-    };
-    NoopObservableCounterMetric = class extends NoopObservableMetric {
-    };
-    NoopObservableGaugeMetric = class extends NoopObservableMetric {
-    };
-    NoopObservableUpDownCounterMetric = class extends NoopObservableMetric {
-    };
-    NOOP_METER = new NoopMeter();
-    NOOP_COUNTER_METRIC = new NoopCounterMetric();
-    NOOP_GAUGE_METRIC = new NoopGaugeMetric();
-    NOOP_HISTOGRAM_METRIC = new NoopHistogramMetric();
-    NOOP_UP_DOWN_COUNTER_METRIC = new NoopUpDownCounterMetric();
-    NOOP_OBSERVABLE_COUNTER_METRIC = new NoopObservableCounterMetric();
-    NOOP_OBSERVABLE_GAUGE_METRIC = new NoopObservableGaugeMetric();
-    NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC = new NoopObservableUpDownCounterMetric();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/Metric.js
-var ValueType;
-var init_Metric = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/Metric.js"() {
-    (function(ValueType2) {
-      ValueType2[ValueType2["INT"] = 0] = "INT";
-      ValueType2[ValueType2["DOUBLE"] = 1] = "DOUBLE";
-    })(ValueType || (ValueType = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js
-var defaultTextMapGetter, defaultTextMapSetter;
-var init_TextMapPropagator = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js"() {
-    defaultTextMapGetter = {
-      get(carrier, key) {
-        if (carrier == null) {
-          return void 0;
-        }
-        return carrier[key];
-      },
-      keys(carrier) {
-        if (carrier == null) {
-          return [];
-        }
-        return Object.keys(carrier);
-      }
-    };
-    defaultTextMapSetter = {
-      set(carrier, key, value) {
-        if (carrier == null) {
-          return;
-        }
-        carrier[key] = value;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js
-var NoopContextManager;
-var init_NoopContextManager = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js"() {
-    init_context();
-    NoopContextManager = class {
-      active() {
-        return ROOT_CONTEXT;
-      }
-      with(_context, fn, thisArg, ...args) {
-        return fn.call(thisArg, ...args);
-      }
-      bind(_context, target) {
-        return target;
-      }
-      enable() {
-        return this;
-      }
-      disable() {
-        return this;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/context.js
-var API_NAME2, NOOP_CONTEXT_MANAGER, ContextAPI;
-var init_context2 = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/context.js"() {
-    init_NoopContextManager();
-    init_global_utils();
-    init_diag();
-    API_NAME2 = "context";
-    NOOP_CONTEXT_MANAGER = new NoopContextManager();
-    ContextAPI = class _ContextAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-      }
-      /** Get the singleton instance of the Context API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _ContextAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current context manager.
-       *
-       * @returns true if the context manager was successfully registered, else false
-       */
-      setGlobalContextManager(contextManager) {
-        return registerGlobal(API_NAME2, contextManager, DiagAPI.instance());
-      }
-      /**
-       * Get the currently active context
-       */
-      active() {
-        return this._getContextManager().active();
-      }
-      /**
-       * Execute a function with an active context
-       *
-       * @param context context to be active during function execution
-       * @param fn function to execute in a context
-       * @param thisArg optional receiver to be used for calling fn
-       * @param args optional arguments forwarded to fn
-       */
-      with(context2, fn, thisArg, ...args) {
-        return this._getContextManager().with(context2, fn, thisArg, ...args);
-      }
-      /**
-       * Bind a context to a target function or event emitter
-       *
-       * @param context context to bind to the event emitter or function. Defaults to the currently active context
-       * @param target function or event emitter to bind
-       */
-      bind(context2, target) {
-        return this._getContextManager().bind(context2, target);
-      }
-      _getContextManager() {
-        return getGlobal(API_NAME2) || NOOP_CONTEXT_MANAGER;
-      }
-      /** Disable and remove the global context manager */
-      disable() {
-        this._getContextManager().disable();
-        unregisterGlobal(API_NAME2, DiagAPI.instance());
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js
-var TraceFlags;
-var init_trace_flags = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js"() {
-    (function(TraceFlags2) {
-      TraceFlags2[TraceFlags2["NONE"] = 0] = "NONE";
-      TraceFlags2[TraceFlags2["SAMPLED"] = 1] = "SAMPLED";
-    })(TraceFlags || (TraceFlags = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js
-var INVALID_SPANID, INVALID_TRACEID, INVALID_SPAN_CONTEXT;
-var init_invalid_span_constants = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js"() {
-    init_trace_flags();
-    INVALID_SPANID = "0000000000000000";
-    INVALID_TRACEID = "00000000000000000000000000000000";
-    INVALID_SPAN_CONTEXT = {
-      traceId: INVALID_TRACEID,
-      spanId: INVALID_SPANID,
-      traceFlags: TraceFlags.NONE
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js
-var NonRecordingSpan;
-var init_NonRecordingSpan = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js"() {
-    init_invalid_span_constants();
-    NonRecordingSpan = class {
-      constructor(spanContext = INVALID_SPAN_CONTEXT) {
-        this._spanContext = spanContext;
-      }
-      // Returns a SpanContext.
-      spanContext() {
-        return this._spanContext;
-      }
-      // By default does nothing
-      setAttribute(_key, _value) {
-        return this;
-      }
-      // By default does nothing
-      setAttributes(_attributes) {
-        return this;
-      }
-      // By default does nothing
-      addEvent(_name, _attributes) {
-        return this;
-      }
-      addLink(_link) {
-        return this;
-      }
-      addLinks(_links) {
-        return this;
-      }
-      // By default does nothing
-      setStatus(_status) {
-        return this;
-      }
-      // By default does nothing
-      updateName(_name) {
-        return this;
-      }
-      // By default does nothing
-      end(_endTime) {
-      }
-      // isRecording always returns false for NonRecordingSpan.
-      isRecording() {
-        return false;
-      }
-      // By default does nothing
-      recordException(_exception, _time) {
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/context-utils.js
-function getSpan(context2) {
-  return context2.getValue(SPAN_KEY) || void 0;
-}
-function getActiveSpan() {
-  return getSpan(ContextAPI.getInstance().active());
-}
-function setSpan(context2, span) {
-  return context2.setValue(SPAN_KEY, span);
-}
-function deleteSpan(context2) {
-  return context2.deleteValue(SPAN_KEY);
-}
-function setSpanContext(context2, spanContext) {
-  return setSpan(context2, new NonRecordingSpan(spanContext));
-}
-function getSpanContext(context2) {
-  var _a2;
-  return (_a2 = getSpan(context2)) === null || _a2 === void 0 ? void 0 : _a2.spanContext();
-}
-var SPAN_KEY;
-var init_context_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/context-utils.js"() {
-    init_context();
-    init_NonRecordingSpan();
-    init_context2();
-    SPAN_KEY = createContextKey("OpenTelemetry Context Key SPAN");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js
-function isValidHex(id, length) {
-  if (typeof id !== "string" || id.length !== length)
-    return false;
-  let r6 = 0;
-  for (let i6 = 0; i6 < id.length; i6 += 4) {
-    r6 += (isHex[id.charCodeAt(i6)] | 0) + (isHex[id.charCodeAt(i6 + 1)] | 0) + (isHex[id.charCodeAt(i6 + 2)] | 0) + (isHex[id.charCodeAt(i6 + 3)] | 0);
-  }
-  return r6 === length;
-}
-function isValidTraceId(traceId) {
-  return isValidHex(traceId, 32) && traceId !== INVALID_TRACEID;
-}
-function isValidSpanId(spanId) {
-  return isValidHex(spanId, 16) && spanId !== INVALID_SPANID;
-}
-function isSpanContextValid(spanContext) {
-  return isValidTraceId(spanContext.traceId) && isValidSpanId(spanContext.spanId);
-}
-function wrapSpanContext(spanContext) {
-  return new NonRecordingSpan(spanContext);
-}
-var isHex;
-var init_spancontext_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js"() {
-    init_invalid_span_constants();
-    init_NonRecordingSpan();
-    isHex = new Uint8Array([
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1
-    ]);
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js
-function isSpanContext(spanContext) {
-  return spanContext !== null && typeof spanContext === "object" && "spanId" in spanContext && typeof spanContext["spanId"] === "string" && "traceId" in spanContext && typeof spanContext["traceId"] === "string" && "traceFlags" in spanContext && typeof spanContext["traceFlags"] === "number";
-}
-var contextApi, NoopTracer;
-var init_NoopTracer = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js"() {
-    init_context2();
-    init_context_utils();
-    init_NonRecordingSpan();
-    init_spancontext_utils();
-    contextApi = ContextAPI.getInstance();
-    NoopTracer = class {
-      // startSpan starts a noop span.
-      startSpan(name, options, context2 = contextApi.active()) {
-        const root5 = Boolean(options === null || options === void 0 ? void 0 : options.root);
-        if (root5) {
-          return new NonRecordingSpan();
-        }
-        const parentFromContext = context2 && getSpanContext(context2);
-        if (isSpanContext(parentFromContext) && isSpanContextValid(parentFromContext)) {
-          return new NonRecordingSpan(parentFromContext);
-        } else {
-          return new NonRecordingSpan();
-        }
-      }
-      startActiveSpan(name, arg2, arg3, arg4) {
-        let opts;
-        let ctx;
-        let fn;
-        if (arguments.length < 2) {
-          return;
-        } else if (arguments.length === 2) {
-          fn = arg2;
-        } else if (arguments.length === 3) {
-          opts = arg2;
-          fn = arg3;
-        } else {
-          opts = arg2;
-          ctx = arg3;
-          fn = arg4;
-        }
-        const parentContext = ctx !== null && ctx !== void 0 ? ctx : contextApi.active();
-        const span = this.startSpan(name, opts, parentContext);
-        const contextWithSpanSet = setSpan(parentContext, span);
-        return contextApi.with(contextWithSpanSet, fn, void 0, span);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js
-var NOOP_TRACER, ProxyTracer;
-var init_ProxyTracer = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js"() {
-    init_NoopTracer();
-    NOOP_TRACER = new NoopTracer();
-    ProxyTracer = class {
-      constructor(provider, name, version, options) {
-        this._provider = provider;
-        this.name = name;
-        this.version = version;
-        this.options = options;
-      }
-      startSpan(name, options, context2) {
-        return this._getTracer().startSpan(name, options, context2);
-      }
-      startActiveSpan(_name, _options, _context, _fn) {
-        const tracer = this._getTracer();
-        return Reflect.apply(tracer.startActiveSpan, tracer, arguments);
-      }
-      /**
-       * Try to get a tracer from the proxy tracer provider.
-       * If the proxy tracer provider has no delegate, return a noop tracer.
-       */
-      _getTracer() {
-        if (this._delegate) {
-          return this._delegate;
-        }
-        const tracer = this._provider.getDelegateTracer(this.name, this.version, this.options);
-        if (!tracer) {
-          return NOOP_TRACER;
-        }
-        this._delegate = tracer;
-        return this._delegate;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js
-var NoopTracerProvider;
-var init_NoopTracerProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js"() {
-    init_NoopTracer();
-    NoopTracerProvider = class {
-      getTracer(_name, _version, _options) {
-        return new NoopTracer();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js
-var NOOP_TRACER_PROVIDER, ProxyTracerProvider;
-var init_ProxyTracerProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js"() {
-    init_ProxyTracer();
-    init_NoopTracerProvider();
-    NOOP_TRACER_PROVIDER = new NoopTracerProvider();
-    ProxyTracerProvider = class {
-      /**
-       * Get a {@link ProxyTracer}
-       */
-      getTracer(name, version, options) {
-        var _a2;
-        return (_a2 = this.getDelegateTracer(name, version, options)) !== null && _a2 !== void 0 ? _a2 : new ProxyTracer(this, name, version, options);
-      }
-      getDelegate() {
-        var _a2;
-        return (_a2 = this._delegate) !== null && _a2 !== void 0 ? _a2 : NOOP_TRACER_PROVIDER;
-      }
-      /**
-       * Set the delegate tracer provider
-       */
-      setDelegate(delegate) {
-        this._delegate = delegate;
-      }
-      getDelegateTracer(name, version, options) {
-        var _a2;
-        return (_a2 = this._delegate) === null || _a2 === void 0 ? void 0 : _a2.getTracer(name, version, options);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js
-var SamplingDecision;
-var init_SamplingResult = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js"() {
-    (function(SamplingDecision2) {
-      SamplingDecision2[SamplingDecision2["NOT_RECORD"] = 0] = "NOT_RECORD";
-      SamplingDecision2[SamplingDecision2["RECORD"] = 1] = "RECORD";
-      SamplingDecision2[SamplingDecision2["RECORD_AND_SAMPLED"] = 2] = "RECORD_AND_SAMPLED";
-    })(SamplingDecision || (SamplingDecision = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/span_kind.js
-var SpanKind;
-var init_span_kind = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/span_kind.js"() {
-    (function(SpanKind2) {
-      SpanKind2[SpanKind2["INTERNAL"] = 0] = "INTERNAL";
-      SpanKind2[SpanKind2["SERVER"] = 1] = "SERVER";
-      SpanKind2[SpanKind2["CLIENT"] = 2] = "CLIENT";
-      SpanKind2[SpanKind2["PRODUCER"] = 3] = "PRODUCER";
-      SpanKind2[SpanKind2["CONSUMER"] = 4] = "CONSUMER";
-    })(SpanKind || (SpanKind = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/status.js
-var SpanStatusCode;
-var init_status = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/status.js"() {
-    (function(SpanStatusCode2) {
-      SpanStatusCode2[SpanStatusCode2["UNSET"] = 0] = "UNSET";
-      SpanStatusCode2[SpanStatusCode2["OK"] = 1] = "OK";
-      SpanStatusCode2[SpanStatusCode2["ERROR"] = 2] = "ERROR";
-    })(SpanStatusCode || (SpanStatusCode = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js
-function validateKey(key) {
-  return VALID_KEY_REGEX.test(key);
-}
-function validateValue(value) {
-  return VALID_VALUE_BASE_REGEX.test(value) && !INVALID_VALUE_COMMA_EQUAL_REGEX.test(value);
-}
-var VALID_KEY_CHAR_RANGE, VALID_KEY, VALID_VENDOR_KEY, VALID_KEY_REGEX, VALID_VALUE_BASE_REGEX, INVALID_VALUE_COMMA_EQUAL_REGEX;
-var init_tracestate_validators = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js"() {
-    VALID_KEY_CHAR_RANGE = "[_0-9a-z-*/]";
-    VALID_KEY = `[a-z]${VALID_KEY_CHAR_RANGE}{0,255}`;
-    VALID_VENDOR_KEY = `[a-z0-9]${VALID_KEY_CHAR_RANGE}{0,240}@[a-z]${VALID_KEY_CHAR_RANGE}{0,13}`;
-    VALID_KEY_REGEX = new RegExp(`^(?:${VALID_KEY}|${VALID_VENDOR_KEY})$`);
-    VALID_VALUE_BASE_REGEX = /^[ -~]{0,255}[!-~]$/;
-    INVALID_VALUE_COMMA_EQUAL_REGEX = /,|=/;
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js
-var MAX_TRACE_STATE_ITEMS, MAX_TRACE_STATE_LEN, LIST_MEMBERS_SEPARATOR, LIST_MEMBER_KEY_VALUE_SPLITTER, TraceStateImpl;
-var init_tracestate_impl = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js"() {
-    init_tracestate_validators();
-    MAX_TRACE_STATE_ITEMS = 32;
-    MAX_TRACE_STATE_LEN = 512;
-    LIST_MEMBERS_SEPARATOR = ",";
-    LIST_MEMBER_KEY_VALUE_SPLITTER = "=";
-    TraceStateImpl = class _TraceStateImpl {
-      constructor(rawTraceState) {
-        this._internalState = /* @__PURE__ */ new Map();
-        if (rawTraceState)
-          this._parse(rawTraceState);
-      }
-      set(key, value) {
-        const traceState = this._clone();
-        if (traceState._internalState.has(key)) {
-          traceState._internalState.delete(key);
-        }
-        traceState._internalState.set(key, value);
-        return traceState;
-      }
-      unset(key) {
-        const traceState = this._clone();
-        traceState._internalState.delete(key);
-        return traceState;
-      }
-      get(key) {
-        return this._internalState.get(key);
-      }
-      serialize() {
-        return Array.from(this._internalState.keys()).reduceRight((agg, key) => {
-          agg.push(key + LIST_MEMBER_KEY_VALUE_SPLITTER + this.get(key));
-          return agg;
-        }, []).join(LIST_MEMBERS_SEPARATOR);
-      }
-      _parse(rawTraceState) {
-        if (rawTraceState.length > MAX_TRACE_STATE_LEN)
-          return;
-        this._internalState = rawTraceState.split(LIST_MEMBERS_SEPARATOR).reduceRight((agg, part) => {
-          const listMember = part.trim();
-          const i6 = listMember.indexOf(LIST_MEMBER_KEY_VALUE_SPLITTER);
-          if (i6 !== -1) {
-            const key = listMember.slice(0, i6);
-            const value = listMember.slice(i6 + 1, part.length);
-            if (validateKey(key) && validateValue(value)) {
-              agg.set(key, value);
-            } else {
-            }
-          }
-          return agg;
-        }, /* @__PURE__ */ new Map());
-        if (this._internalState.size > MAX_TRACE_STATE_ITEMS) {
-          this._internalState = new Map(Array.from(this._internalState.entries()).reverse().slice(0, MAX_TRACE_STATE_ITEMS));
-        }
-      }
-      // @ts-expect-error TS6133 Accessed in tests only.
-      _keys() {
-        return Array.from(this._internalState.keys()).reverse();
-      }
-      _clone() {
-        const traceState = new _TraceStateImpl();
-        traceState._internalState = new Map(this._internalState);
-        return traceState;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js
-function createTraceState(rawTraceState) {
-  return new TraceStateImpl(rawTraceState);
-}
-var init_utils2 = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js"() {
-    init_tracestate_impl();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context-api.js
-var context;
-var init_context_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context-api.js"() {
-    init_context2();
-    context = ContextAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag-api.js
-var diag2;
-var init_diag_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag-api.js"() {
-    init_diag();
-    diag2 = DiagAPI.instance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js
-var NoopMeterProvider, NOOP_METER_PROVIDER;
-var init_NoopMeterProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js"() {
-    init_NoopMeter();
-    NoopMeterProvider = class {
-      getMeter(_name, _version, _options) {
-        return NOOP_METER;
-      }
-    };
-    NOOP_METER_PROVIDER = new NoopMeterProvider();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/metrics.js
-var API_NAME3, MetricsAPI;
-var init_metrics = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/metrics.js"() {
-    init_NoopMeterProvider();
-    init_global_utils();
-    init_diag();
-    API_NAME3 = "metrics";
-    MetricsAPI = class _MetricsAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-      }
-      /** Get the singleton instance of the Metrics API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _MetricsAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current global meter provider.
-       * Returns true if the meter provider was successfully registered, else false.
-       */
-      setGlobalMeterProvider(provider) {
-        return registerGlobal(API_NAME3, provider, DiagAPI.instance());
-      }
-      /**
-       * Returns the global meter provider.
-       */
-      getMeterProvider() {
-        return getGlobal(API_NAME3) || NOOP_METER_PROVIDER;
-      }
-      /**
-       * Returns a meter from the global meter provider.
-       */
-      getMeter(name, version, options) {
-        return this.getMeterProvider().getMeter(name, version, options);
-      }
-      /** Remove the global meter provider */
-      disable() {
-        unregisterGlobal(API_NAME3, DiagAPI.instance());
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics-api.js
-var metrics;
-var init_metrics_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics-api.js"() {
-    init_metrics();
-    metrics = MetricsAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js
-var NoopTextMapPropagator;
-var init_NoopTextMapPropagator = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js"() {
-    NoopTextMapPropagator = class {
-      /** Noop inject function does nothing */
-      inject(_context, _carrier) {
-      }
-      /** Noop extract function does nothing and returns the input context */
-      extract(context2, _carrier) {
-        return context2;
-      }
-      fields() {
-        return [];
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js
-function getBaggage(context2) {
-  return context2.getValue(BAGGAGE_KEY) || void 0;
-}
-function getActiveBaggage() {
-  return getBaggage(ContextAPI.getInstance().active());
-}
-function setBaggage(context2, baggage) {
-  return context2.setValue(BAGGAGE_KEY, baggage);
-}
-function deleteBaggage(context2) {
-  return context2.deleteValue(BAGGAGE_KEY);
-}
-var BAGGAGE_KEY;
-var init_context_helpers = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js"() {
-    init_context2();
-    init_context();
-    BAGGAGE_KEY = createContextKey("OpenTelemetry Baggage Key");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/propagation.js
-var API_NAME4, NOOP_TEXT_MAP_PROPAGATOR, PropagationAPI;
-var init_propagation = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/propagation.js"() {
-    init_global_utils();
-    init_NoopTextMapPropagator();
-    init_TextMapPropagator();
-    init_context_helpers();
-    init_utils();
-    init_diag();
-    API_NAME4 = "propagation";
-    NOOP_TEXT_MAP_PROPAGATOR = new NoopTextMapPropagator();
-    PropagationAPI = class _PropagationAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-        this.createBaggage = createBaggage;
-        this.getBaggage = getBaggage;
-        this.getActiveBaggage = getActiveBaggage;
-        this.setBaggage = setBaggage;
-        this.deleteBaggage = deleteBaggage;
-      }
-      /** Get the singleton instance of the Propagator API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _PropagationAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current propagator.
-       *
-       * @returns true if the propagator was successfully registered, else false
-       */
-      setGlobalPropagator(propagator) {
-        return registerGlobal(API_NAME4, propagator, DiagAPI.instance());
-      }
-      /**
-       * Inject context into a carrier to be propagated inter-process
-       *
-       * @param context Context carrying tracing data to inject
-       * @param carrier carrier to inject context into
-       * @param setter Function used to set values on the carrier
-       */
-      inject(context2, carrier, setter = defaultTextMapSetter) {
-        return this._getGlobalPropagator().inject(context2, carrier, setter);
-      }
-      /**
-       * Extract context from a carrier
-       *
-       * @param context Context which the newly created context will inherit from
-       * @param carrier Carrier to extract context from
-       * @param getter Function used to extract keys from a carrier
-       */
-      extract(context2, carrier, getter2 = defaultTextMapGetter) {
-        return this._getGlobalPropagator().extract(context2, carrier, getter2);
-      }
-      /**
-       * Return a list of all fields which may be used by the propagator.
-       */
-      fields() {
-        return this._getGlobalPropagator().fields();
-      }
-      /** Remove the global propagator */
-      disable() {
-        unregisterGlobal(API_NAME4, DiagAPI.instance());
-      }
-      _getGlobalPropagator() {
-        return getGlobal(API_NAME4) || NOOP_TEXT_MAP_PROPAGATOR;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation-api.js
-var propagation;
-var init_propagation_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation-api.js"() {
-    init_propagation();
-    propagation = PropagationAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/trace.js
-var API_NAME5, TraceAPI;
-var init_trace = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/trace.js"() {
-    init_global_utils();
-    init_ProxyTracerProvider();
-    init_spancontext_utils();
-    init_context_utils();
-    init_diag();
-    API_NAME5 = "trace";
-    TraceAPI = class _TraceAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-        this._proxyTracerProvider = new ProxyTracerProvider();
-        this.wrapSpanContext = wrapSpanContext;
-        this.isSpanContextValid = isSpanContextValid;
-        this.deleteSpan = deleteSpan;
-        this.getSpan = getSpan;
-        this.getActiveSpan = getActiveSpan;
-        this.getSpanContext = getSpanContext;
-        this.setSpan = setSpan;
-        this.setSpanContext = setSpanContext;
-      }
-      /** Get the singleton instance of the Trace API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _TraceAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current global tracer.
-       *
-       * @returns true if the tracer provider was successfully registered, else false
-       */
-      setGlobalTracerProvider(provider) {
-        const success = registerGlobal(API_NAME5, this._proxyTracerProvider, DiagAPI.instance());
-        if (success) {
-          this._proxyTracerProvider.setDelegate(provider);
-        }
-        return success;
-      }
-      /**
-       * Returns the global tracer provider.
-       */
-      getTracerProvider() {
-        return getGlobal(API_NAME5) || this._proxyTracerProvider;
-      }
-      /**
-       * Returns a tracer from the global tracer provider.
-       */
-      getTracer(name, version) {
-        return this.getTracerProvider().getTracer(name, version);
-      }
-      /** Remove the global tracer provider */
-      disable() {
-        unregisterGlobal(API_NAME5, DiagAPI.instance());
-        this._proxyTracerProvider = new ProxyTracerProvider();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace-api.js
-var trace;
-var init_trace_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace-api.js"() {
-    init_trace();
-    trace = TraceAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/index.js
-var esm_exports = {};
-__export(esm_exports, {
-  DiagConsoleLogger: () => DiagConsoleLogger,
-  DiagLogLevel: () => DiagLogLevel,
-  INVALID_SPANID: () => INVALID_SPANID,
-  INVALID_SPAN_CONTEXT: () => INVALID_SPAN_CONTEXT,
-  INVALID_TRACEID: () => INVALID_TRACEID,
-  ProxyTracer: () => ProxyTracer,
-  ProxyTracerProvider: () => ProxyTracerProvider,
-  ROOT_CONTEXT: () => ROOT_CONTEXT,
-  SamplingDecision: () => SamplingDecision,
-  SpanKind: () => SpanKind,
-  SpanStatusCode: () => SpanStatusCode,
-  TraceFlags: () => TraceFlags,
-  ValueType: () => ValueType,
-  baggageEntryMetadataFromString: () => baggageEntryMetadataFromString,
-  context: () => context,
-  createContextKey: () => createContextKey,
-  createNoopMeter: () => createNoopMeter,
-  createTraceState: () => createTraceState,
-  default: () => esm_default,
-  defaultTextMapGetter: () => defaultTextMapGetter,
-  defaultTextMapSetter: () => defaultTextMapSetter,
-  diag: () => diag2,
-  isSpanContextValid: () => isSpanContextValid,
-  isValidSpanId: () => isValidSpanId,
-  isValidTraceId: () => isValidTraceId,
-  metrics: () => metrics,
-  propagation: () => propagation,
-  trace: () => trace
-});
-var esm_default;
-var init_esm = __esm({
-  "node_modules/@opentelemetry/api/build/esm/index.js"() {
-    init_utils();
-    init_context();
-    init_consoleLogger();
-    init_types();
-    init_NoopMeter();
-    init_Metric();
-    init_TextMapPropagator();
-    init_ProxyTracer();
-    init_ProxyTracerProvider();
-    init_SamplingResult();
-    init_span_kind();
-    init_status();
-    init_trace_flags();
-    init_utils2();
-    init_spancontext_utils();
-    init_invalid_span_constants();
-    init_context_api();
-    init_diag_api();
-    init_metrics_api();
-    init_propagation_api();
-    init_trace_api();
-    esm_default = {
-      context,
-      diag: diag2,
-      metrics,
-      propagation,
-      trace
-    };
-  }
-});
-
-// node_modules/google-gax/build/src/observability/TracerHelper.js
-var require_TracerHelper = __commonJS({
-  "node_modules/google-gax/build/src/observability/TracerHelper.js"(exports2) {
+// node_modules/google-gax/build/src/observability/LoggerHelper.js
+var require_LoggerHelper = __commonJS({
+  "node_modules/google-gax/build/src/observability/LoggerHelper.js"(exports2) {
     "use strict";
+    var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o3, m4, k5, k22) {
+      if (k22 === void 0) k22 = k5;
+      var desc = Object.getOwnPropertyDescriptor(m4, k5);
+      if (!desc || ("get" in desc ? !m4.__esModule : desc.writable || desc.configurable)) {
+        desc = { enumerable: true, get: function() {
+          return m4[k5];
+        } };
+      }
+      Object.defineProperty(o3, k22, desc);
+    }) : (function(o3, m4, k5, k22) {
+      if (k22 === void 0) k22 = k5;
+      o3[k22] = m4[k5];
+    }));
+    var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? (function(o3, v) {
+      Object.defineProperty(o3, "default", { enumerable: true, value: v });
+    }) : function(o3, v) {
+      o3["default"] = v;
+    });
+    var __importStar = exports2 && exports2.__importStar || /* @__PURE__ */ (function() {
+      var ownKeys = function(o3) {
+        ownKeys = Object.getOwnPropertyNames || function(o4) {
+          var ar = [];
+          for (var k5 in o4) if (Object.prototype.hasOwnProperty.call(o4, k5)) ar[ar.length] = k5;
+          return ar;
+        };
+        return ownKeys(o3);
+      };
+      return function(mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) {
+          for (var k5 = ownKeys(mod), i6 = 0; i6 < k5.length; i6++) if (k5[i6] !== "default") __createBinding(result, mod, k5[i6]);
+        }
+        __setModuleDefault(result, mod);
+        return result;
+      };
+    })();
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.getGaxTracer = getGaxTracer;
-    exports2.resolveErrorInfoReason = resolveErrorInfoReason;
-    exports2.resolveServerErrorCode = resolveServerErrorCode;
-    exports2.resolveClientNetworkOrOperationalError = resolveClientNetworkOrOperationalError;
-    exports2.resolveLanguageSpecificErrorType = resolveLanguageSpecificErrorType;
-    exports2.resolveErrorType = resolveErrorType;
-    exports2.isPreConnectionFailure = isPreConnectionFailure;
-    exports2.isServerSideError = isServerSideError;
-    exports2.safeJsonStringify = safeJsonStringify;
-    exports2.resolveServerExceptionDetails = resolveServerExceptionDetails;
-    exports2.handlePromise = handlePromise;
-    exports2.handleStream = handleStream;
-    exports2.traceCall = traceCall;
+    exports2.getGaxLogger = getGaxLogger;
+    exports2.buildLogAttributes = buildLogAttributes;
+    exports2.logCall = logCall;
+    exports2.logNetworkAttempt = logNetworkAttempt;
     var events_1 = require("events");
     var api_1 = (init_esm(), __toCommonJS(esm_exports));
-    var googleError_1 = require_googleError();
+    var loggingUtils = __importStar(require_src3());
     var status_1 = require_status();
-    var util_1 = require_util13();
-    function getGaxTracer() {
-      return api_1.trace.getTracer("google-gax");
-    }
-    function resolveErrorInfoReason(e6) {
-      if (!e6 || typeof e6 !== "object") {
-        return void 0;
+    var contextUtil_1 = require_contextUtil();
+    var errorUtil_1 = require_errorUtil();
+    var TracerHelper_1 = require_TracerHelper();
+    var gaxLoggerCache = /* @__PURE__ */ new Map();
+    var fallbackNodeBackend;
+    var fallbackStructuredBackend;
+    var fallbackStructuredByUpstream = /* @__PURE__ */ new WeakMap();
+    var nodeBackendPrototype;
+    var structuredBackendPrototype;
+    function getFallbackNodeBackend() {
+      if (!fallbackNodeBackend) {
+        const backend = loggingUtils.getNodeBackend();
+        backend.setFilters(["*"]);
+        fallbackNodeBackend = backend;
       }
-      if (e6 instanceof googleError_1.GoogleError && e6.metadata && typeof e6.metadata.get === "function" && e6.metadata.get("grpc-status-details-bin")?.length > 0 && !e6.reason) {
+      return fallbackNodeBackend;
+    }
+    function getNodeBackendPrototype() {
+      if (nodeBackendPrototype === void 0) {
         try {
-          googleError_1.GoogleError.parseGRPCStatusDetails(e6);
+          const proto = Object.getPrototypeOf(loggingUtils.getNodeBackend());
+          nodeBackendPrototype = proto ?? null;
         } catch {
+          nodeBackendPrototype = null;
         }
       }
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err2 = current;
-        if (typeof err2.reason === "string" && err2.reason.length > 0) {
-          return err2.reason;
-        }
-        if (err2.errorInfo && typeof err2.errorInfo === "object") {
-          const infoReason = err2.errorInfo.reason;
-          if (typeof infoReason === "string" && infoReason.length > 0) {
-            return infoReason;
-          }
-        }
-        if (Array.isArray(err2.statusDetails)) {
-          for (const detail of err2.statusDetails) {
-            if (detail && typeof detail === "object") {
-              if ("reason" in detail && typeof detail.reason === "string" && detail.reason.length > 0) {
-                return detail.reason;
-              }
-              if ("errorInfo" in detail && detail.errorInfo && typeof detail.errorInfo.reason === "string") {
-                return detail.errorInfo.reason;
-              }
-            }
-          }
-        }
-        current = err2.cause;
-      }
-      return void 0;
+      return nodeBackendPrototype;
     }
-    function resolveServerErrorCode(e6, rpcType) {
-      if (!isServerSideError(e6, rpcType)) {
-        return void 0;
+    function getStructuredBackendPrototype() {
+      if (structuredBackendPrototype === void 0) {
+        try {
+          const proto = Object.getPrototypeOf(loggingUtils.getStructuredBackend());
+          structuredBackendPrototype = proto ?? null;
+        } catch {
+          structuredBackendPrototype = null;
+        }
       }
-      if (rpcType === "http") {
-        const httpStatus2 = resolveHttpStatusCode(e6);
-        return httpStatus2 !== void 0 ? httpStatus2.toString() : void 0;
-      }
-      if (rpcType === "grpc") {
-        return resolveRpcStatusName(e6);
-      }
-      return void 0;
+      return structuredBackendPrototype;
     }
-    function resolveClientNetworkOrOperationalError(e6) {
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
+    function getFallbackStructuredBackend(rawUpstream) {
+      if (!rawUpstream || typeof rawUpstream !== "object") {
+        if (!fallbackStructuredBackend) {
+          const backend = loggingUtils.getStructuredBackend();
+          backend.setFilters(["*"]);
+          fallbackStructuredBackend = backend;
         }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err2 = current;
-        const name = typeof err2.name === "string" ? err2.name : void 0;
-        const constructorName = err2.constructor?.name;
-        const code = typeof err2.code === "string" ? err2.code : void 0;
-        const message = typeof err2.message === "string" ? err2.message : "";
-        if (name === "TimeoutError" || code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || /timeout.*exceeded|deadline.*exceeded|total timeout/i.test(message)) {
-          return "CLIENT_TIMEOUT";
-        }
-        if (code && util_1.connectionCodes.includes(code) || code && code.startsWith("ERR_SSL") || name === "TLSError") {
-          return "CLIENT_CONNECTION_ERROR";
-        }
-        if (code && util_1.requestCodes.includes(code) || name === "URIError" || constructorName === "URIError") {
-          return "CLIENT_REQUEST_ERROR";
-        }
-        if (code && util_1.requestBodyCodes.includes(code)) {
-          return "CLIENT_REQUEST_BODY_ERROR";
-        }
-        if (code && util_1.decodeCodes.includes(code) || name === "DecodeError" || constructorName === "DecodeError" || name === "SyntaxError" || constructorName === "SyntaxError") {
-          return "CLIENT_RESPONSE_DECODE_ERROR";
-        }
-        if (code && util_1.redirectCodes.includes(code)) {
-          return "CLIENT_REDIRECT_ERROR";
-        }
-        if (name === "GoogleAuthError" || constructorName === "GoogleAuthError" || code === "ERR_NO_CREDENTIALS" || code === "MISSING_CREDENTIALS") {
-          return "CLIENT_AUTHENTICATION_ERROR";
-        }
-        current = err2.cause;
+        return fallbackStructuredBackend;
       }
-      return void 0;
+      const nodeProto = getNodeBackendPrototype();
+      const structuredProto = getStructuredBackendPrototype();
+      const rawProto = Object.getPrototypeOf(rawUpstream);
+      const resolvedUpstream = nodeProto && rawProto === nodeProto ? getFallbackNodeBackend() : structuredProto && rawProto === structuredProto ? getFallbackStructuredBackend(rawUpstream.upstream) : rawUpstream;
+      let cached = fallbackStructuredByUpstream.get(resolvedUpstream);
+      if (!cached) {
+        const backend = loggingUtils.getStructuredBackend();
+        backend.setFilters(["*"]);
+        backend.upstream = resolvedUpstream;
+        cached = backend;
+        fallbackStructuredByUpstream.set(resolvedUpstream, backend);
+      }
+      return cached;
     }
-    function resolveLanguageSpecificErrorType(e6) {
-      if (!e6 || typeof e6 !== "object") {
-        return void 0;
+    function didBuiltinUpstreamDrop(upstream, namespace, nodeProto, structuredProto) {
+      if (!upstream || typeof upstream !== "object") {
+        return false;
       }
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err2 = current;
-        if (err2.name === "AbortError") {
-          return "AbortError";
-        }
-        const className = err2.constructor?.name;
-        if (className && !util_1.genericClasses.includes(className)) {
-          return className;
-        }
-        if (typeof err2.name === "string" && err2.name.length > 0 && !util_1.genericClasses.includes(err2.name)) {
-          return err2.name;
-        }
-        current = err2.cause;
+      const proto = Object.getPrototypeOf(upstream);
+      const internal = upstream;
+      if (nodeProto !== null && proto === nodeProto) {
+        return typeof internal.isEnabled === "function" && !internal.isEnabled(namespace);
       }
-      return void 0;
-    }
-    function resolveErrorType(e6, rpcType) {
-      const errorInfoReason = resolveErrorInfoReason(e6);
-      if (errorInfoReason) {
-        return errorInfoReason;
-      }
-      const serverErrorCode = resolveServerErrorCode(e6, rpcType);
-      if (serverErrorCode) {
-        return serverErrorCode;
-      }
-      const clientError = resolveClientNetworkOrOperationalError(e6);
-      if (clientError) {
-        return clientError;
-      }
-      const languageError = resolveLanguageSpecificErrorType(e6);
-      if (languageError) {
-        return languageError;
-      }
-      return "INTERNAL";
-    }
-    function resolveExceptionType(e6) {
-      if (e6.name && (e6.name === "AbortError" || e6.name === "TimeoutError")) {
-        return e6.name;
-      }
-      const className = e6.constructor?.name;
-      if (className && className !== "Error" && className !== "Object" && className !== "DOMException") {
-        return className;
-      }
-      return e6.name || "Error";
-    }
-    function resolveSystemErrorCode(e6) {
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.code;
-        if (typeof code === "string" && code.length > 0) {
-          return code;
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function resolveRpcStatusName(e6) {
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.code;
-        if (typeof code === "number" && code !== status_1.Status.OK && status_1.Status[code] !== void 0) {
-          return status_1.Status[code];
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function resolveHttpStatusCode(e6) {
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.httpStatusCode;
-        if (typeof code === "number") {
-          return code;
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function isPreConnectionFailure(e6) {
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (resolveHttpStatusCode(current) !== void 0 || resolveRpcStatusName(current) !== void 0) {
-          return false;
-        }
-        if (!current || !(current instanceof Error || typeof current === "object" && "stack" in current)) {
-          return true;
-        }
-        if (seen.has(current)) {
-          return false;
-        }
-        seen.add(current);
-        const err2 = current;
-        if (current instanceof TypeError || current instanceof RangeError || current instanceof URIError || err2.name === "TypeError" || err2.name === "RangeError" || err2.name === "URIError") {
-          return true;
-        }
-        const systemCode = resolveSystemErrorCode(current);
-        if (systemCode && util_1.preConnectionCodes.includes(systemCode)) {
-          return true;
-        }
-        if ((current instanceof googleError_1.GoogleError || current.constructor?.name === "GoogleError") && err2.cause) {
-          current = err2.cause;
-        } else {
-          return false;
-        }
+      if (structuredProto !== null && structuredProto !== nodeProto && proto === structuredProto) {
+        return typeof internal.isEnabled === "function" && !internal.isEnabled(namespace) || didBuiltinUpstreamDrop(internal.upstream, namespace, nodeProto, structuredProto);
       }
       return false;
     }
-    function resolveErrorMessage(e6) {
-      const message = e6?.message;
-      return typeof message === "string" ? message : String(e6);
-    }
-    function isServerSideError(e6, rpcType) {
-      if (rpcType === "http") {
-        return resolveHttpStatusCode(e6) !== void 0;
-      }
-      if (!e6 || typeof e6 !== "object") {
-        return false;
-      }
-      if (isPreConnectionFailure(e6)) {
-        return false;
-      }
-      if (resolveClientNetworkOrOperationalError(e6) !== void 0) {
-        return false;
-      }
-      let current = e6;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
+    function rescueIfDroppedByBuiltinBackend(activeBackend, namespace, fields, args) {
+      const nodeProto = getNodeBackendPrototype();
+      const structuredProto = getStructuredBackendPrototype();
+      const backendProto = Object.getPrototypeOf(activeBackend);
+      const internalBackend = activeBackend;
+      if (structuredProto !== null && structuredProto !== nodeProto && backendProto === structuredProto) {
+        const upstreamDropped = didBuiltinUpstreamDrop(internalBackend.upstream, namespace, nodeProto, structuredProto);
+        const dropped = typeof internalBackend.isEnabled === "function" && !internalBackend.isEnabled(namespace) || upstreamDropped;
+        if (dropped) {
+          getFallbackStructuredBackend(internalBackend.upstream).log(namespace, fields, ...args);
         }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err2 = current;
-        if (err2.name === "AbortError" || err2.name === "TimeoutError") {
-          return false;
-        }
-        current = err2.cause;
+        return;
       }
-      if (rpcType === "grpc") {
-        return resolveRpcStatusName(e6) !== void 0;
-      }
-      return false;
-    }
-    function isBuffer2(val) {
-      return typeof Buffer !== "undefined" && Buffer.isBuffer(val);
-    }
-    function safeJsonStringify(value) {
-      if (value === void 0) {
-        return void 0;
-      }
-      try {
-        const ancestors = [];
-        return JSON.stringify(value, function(_key, val) {
-          if (typeof val === "bigint") {
-            return val.toString();
-          }
-          if (typeof val !== "object" || val === null) {
-            return val;
-          }
-          if (ancestors.includes(this)) {
-            while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
-              ancestors.pop();
-            }
-          }
-          if (ancestors.includes(val)) {
-            return "[Circular]";
-          }
-          ancestors.push(val);
-          return val;
-        });
-      } catch {
-        try {
-          return String(value);
-        } catch {
-          return void 0;
+      if (nodeProto !== null && backendProto === nodeProto) {
+        if (typeof internalBackend.isEnabled === "function" && !internalBackend.isEnabled(namespace)) {
+          getFallbackNodeBackend().log(namespace, fields, ...args);
         }
       }
     }
-    function resolveServerExceptionDetails(e6) {
-      const errObj = e6;
-      const causeObj = errObj.cause && typeof errObj.cause === "object" ? errObj.cause : void 0;
-      if (!errObj.statusDetails && e6 instanceof googleError_1.GoogleError && e6.metadata && typeof e6.metadata.get === "function" && e6.metadata.get("grpc-status-details-bin")?.length > 0) {
-        try {
-          googleError_1.GoogleError.parseGRPCStatusDetails(e6);
-        } catch {
+    function emitGaxLog(namespace, fields, ...args) {
+      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envKey = loggingUtils.env?.nodeEnables ?? "GOOGLE_SDK_NODE_LOGGING";
+      const envValue = env2[envKey];
+      const target = loggingUtils.log(namespace);
+      if (target === loggingUtils.placeholder) {
+        if (loggingUtils.getBackend() !== null && !envValue) {
+          getFallbackNodeBackend().log(namespace, fields, ...args);
         }
+        return;
       }
-      const serverDetails = errObj.details ?? causeObj?.details;
-      const message = typeof serverDetails === "string" && serverDetails.length > 0 ? serverDetails : e6.message;
-      const rawStatusDetails = errObj.statusDetails ?? causeObj?.statusDetails;
-      let statusDetailsStr;
-      if (rawStatusDetails !== void 0 && rawStatusDetails !== null) {
-        statusDetailsStr = typeof rawStatusDetails === "string" ? rawStatusDetails : safeJsonStringify(rawStatusDetails);
+      target(fields, ...args);
+      const activeBackend = loggingUtils.getBackend();
+      if (activeBackend && typeof activeBackend === "object") {
+        rescueIfDroppedByBuiltinBackend(activeBackend, namespace, fields, args);
       }
-      const rawMetadata = errObj.metadata ?? causeObj?.metadata;
-      let metadataStr;
-      if (rawMetadata && typeof rawMetadata === "object") {
-        try {
-          let map3;
-          if (typeof rawMetadata.getMap === "function") {
-            map3 = rawMetadata.getMap();
-          } else {
-            map3 = rawMetadata;
-          }
-          const cleanMap = {};
-          for (const [key, val] of Object.entries(map3)) {
-            if (isBuffer2(val)) {
-              cleanMap[key] = val.toString("base64");
-            } else if (Array.isArray(val)) {
-              cleanMap[key] = val.map((item) => isBuffer2(item) ? item.toString("base64") : item);
-            } else {
-              cleanMap[key] = val;
-            }
-          }
-          metadataStr = safeJsonStringify(cleanMap);
-        } catch {
-          metadataStr = safeJsonStringify(rawMetadata);
-        }
-      }
-      const stacktraceParts = [];
-      if (statusDetailsStr) {
-        stacktraceParts.push(`status_details: ${statusDetailsStr}`);
-      }
-      if (metadataStr) {
-        stacktraceParts.push(`metadata: ${metadataStr}`);
-      }
-      const stacktrace = stacktraceParts.length > 0 ? stacktraceParts.join("\n") : void 0;
-      return {
-        message,
-        stacktrace
-      };
     }
-    function recordExceptionEvent(span, e6, rpcType) {
-      const exceptionType = resolveExceptionType(e6);
-      if (isServerSideError(e6, rpcType)) {
-        const { message, stacktrace } = resolveServerExceptionDetails(e6);
-        const attributes = {
-          "exception.type": exceptionType,
-          "exception.message": message
-        };
-        if (stacktrace) {
+    function getGaxLogger(serviceName) {
+      const namespace = serviceName || "google-gax";
+      const existing = gaxLoggerCache.get(namespace);
+      if (existing) {
+        return existing;
+      }
+      const wrapper = new loggingUtils.AdhocDebugLogger(namespace, (fields, ...args) => {
+        emitGaxLog(namespace, fields, ...args);
+      }).func;
+      wrapper.sublog = (sub) => getGaxLogger(`${namespace}:${sub}`);
+      gaxLoggerCache.set(namespace, wrapper);
+      return wrapper;
+    }
+    function buildLogAttributes(err2, dynamicArgs, staticArgs = {}, includeExceptionAttributes = true) {
+      const { rawAddress, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs);
+      const initialAttributes = (0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain);
+      const attributes = {};
+      for (const [key, value] of Object.entries(initialAttributes)) {
+        if (value !== void 0) {
+          attributes[key] = value;
+        }
+      }
+      if (rawAddress !== void 0 && !(0, errorUtil_1.isPreConnectionFailure)(err2)) {
+        attributes["server.address"] = rawAddress;
+      }
+      const rpcMethod = (0, contextUtil_1.resolveRpcMethod)(dynamicArgs);
+      if (rpcMethod) {
+        attributes["rpc.method"] = rpcMethod;
+      }
+      const { rpcStatusName, httpStatusCode } = (0, errorUtil_1.resolveResponseStatusCode)(dynamicArgs.rpcType, true, err2);
+      const normalizedRpcStatusName = dynamicArgs.rpcType === "http" ? httpStatusCode !== void 0 ? (0, errorUtil_1.resolveRpcStatusName)(err2) ?? status_1.Status[(0, status_1.rpcCodeFromHttpStatusCode)(httpStatusCode)] : void 0 : rpcStatusName;
+      if (normalizedRpcStatusName !== void 0) {
+        attributes["rpc.response.status_code"] = normalizedRpcStatusName;
+      }
+      if (httpStatusCode !== void 0) {
+        attributes["http.response.status_code"] = httpStatusCode;
+      }
+      attributes["error.type"] = (0, errorUtil_1.resolveErrorType)(err2, dynamicArgs.rpcType);
+      const errorDomain = (0, errorUtil_1.resolveErrorInfoDomain)(err2);
+      if (errorDomain !== void 0) {
+        attributes["gcp.errors.domain"] = errorDomain;
+      }
+      Object.assign(attributes, (0, errorUtil_1.resolveErrorInfoMetadataAttributes)(err2));
+      if (includeExceptionAttributes) {
+        attributes["exception.type"] = (0, errorUtil_1.resolveExceptionType)(err2);
+        attributes["exception.message"] = (0, errorUtil_1.resolveExceptionMessage)(err2, dynamicArgs.rpcType);
+        const stacktrace = (0, errorUtil_1.resolveExceptionStacktrace)(err2);
+        if (stacktrace !== void 0) {
           attributes["exception.stacktrace"] = stacktrace;
         }
-        span.addEvent("exception", attributes);
-      } else {
-        const attributes = {
-          "exception.type": exceptionType,
-          "exception.message": e6.message
-        };
-        if (e6.stack) {
-          attributes["exception.stacktrace"] = e6.stack;
-        }
-        span.addEvent("exception", attributes);
       }
+      return attributes;
     }
-    function isPromiseLike(value) {
-      return value instanceof Promise || value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
-    }
-    function getPromiseTarget(value) {
-      if (isPromiseLike(value)) {
-        return value;
-      }
-      if (value !== null && (typeof value === "object" || typeof value === "function") && "promise" in value && isPromiseLike(value.promise)) {
-        return value.promise;
-      }
-      return null;
-    }
-    function handlePromise(promise, recordError, endSpan) {
-      let spanEnded = false;
-      const endSpanOnce = () => {
-        if (!spanEnded) {
-          spanEnded = true;
-          endSpan();
+    function executeLoggedOperation(fn, onError, isStreamCall, userCallback) {
+      let hasLogged = false;
+      const logOnce = (err2) => {
+        if (hasLogged) {
+          return;
         }
-      };
-      const target = getPromiseTarget(promise) ?? promise;
-      Promise.resolve(target).then(() => {
-        endSpanOnce();
-        return null;
-      }).catch((err2) => {
-        if (!spanEnded) {
-          recordError(err2);
-          endSpanOnce();
-        }
-      });
-    }
-    function handleStream(stream, recordError, endSpan, hasCallback = false) {
-      let spanEnded = false;
-      const isWriteOnly = "writable" in stream && stream.writable === true && (!("readable" in stream) || stream.readable !== true);
-      const useFinish = isWriteOnly && !hasCallback;
-      const cleanup = () => {
-        stream.removeListener("error", onError);
-        stream.removeListener("end", onEnd);
-        stream.removeListener("close", onClose);
-        stream.removeListener("finish", onFinish);
-      };
-      const endSpanOnce = () => {
-        if (!spanEnded) {
-          spanEnded = true;
-          cleanup();
-          endSpan();
-        }
-      };
-      const onError = (err2) => {
-        if (!spanEnded) {
-          recordError(err2);
-          endSpanOnce();
-        }
-      };
-      const onEnd = () => {
-        endSpanOnce();
-      };
-      const onClose = () => {
-        endSpanOnce();
-      };
-      const onFinish = () => {
-        endSpanOnce();
-      };
-      stream.on("error", onError);
-      stream.on("end", onEnd);
-      stream.on("close", onClose);
-      if (useFinish) {
-        stream.on("finish", onFinish);
-      }
-    }
-    function traceCall(dynamicArgs, staticArgs, fn, isStreamCall = false, callback) {
-      const spanName = `${dynamicArgs.clientName}.${dynamicArgs.methodName}`;
-      return getGaxTracer().startActiveSpan(spanName, {}, (span) => {
-        span.setAttributes({
-          "gcp.client.service": staticArgs.gcpClientService,
-          "gcp.client.version": staticArgs.gcpVersion,
-          "gcp.repo": staticArgs.gcpRepo,
-          "gcp.artifact": staticArgs.gcpArtifact,
-          "gcp.method.name": dynamicArgs.methodName,
-          "gcp.method.type": dynamicArgs.rpcType
-        });
-        let rawAddress = dynamicArgs.serverAddress ?? staticArgs.serverAddress;
-        let rawPort = dynamicArgs.serverPort ?? staticArgs.serverPort;
-        if (rawAddress) {
-          const match = rawAddress.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
-          if (match) {
-            rawAddress = match[1];
-            rawPort = rawPort ?? Number(match[2]);
-          }
-        }
-        let spanEnded = false;
-        let errorRecorded = false;
-        let recordedError;
-        let rpcStatusName;
-        let httpStatusCode;
-        let resendCount = 0;
-        const recordResend = () => {
-          resendCount++;
-        };
-        const resendCountAttribute = dynamicArgs.rpcType === "grpc" ? "gcp.grpc.resend_count" : "http.request.resend_count";
-        const setErrorStatus = (message) => {
-          errorRecorded = true;
-          span.setStatus({ code: api_1.SpanStatusCode.ERROR, message });
-        };
-        const setStatusAttributes = () => {
-          const attributes = {};
-          if (rpcStatusName !== void 0) {
-            attributes["rpc.response.status_code"] = rpcStatusName;
-            if (dynamicArgs.rpcType === "grpc") {
-              attributes["grpc.response.status_code"] = rpcStatusName;
-            }
-          }
-          if (dynamicArgs.rpcType === "http" && httpStatusCode !== void 0) {
-            attributes["http.response.status_code"] = httpStatusCode;
-          }
-          if (rawAddress !== void 0 && (!errorRecorded || !isPreConnectionFailure(recordedError))) {
-            attributes["server.address"] = rawAddress;
-            if (rawPort !== void 0) {
-              attributes["server.port"] = rawPort;
-            }
-          }
-          span.setAttributes(attributes);
-        };
-        const endSpan = () => {
-          if (!spanEnded) {
-            spanEnded = true;
-            if (!errorRecorded) {
-              rpcStatusName = status_1.Status[status_1.Status.OK];
-              httpStatusCode = 200;
-            }
-            setStatusAttributes();
-            if (resendCount > 0) {
-              span.setAttribute(resendCountAttribute, resendCount);
-            }
-            span.end();
-          }
-        };
-        const recordError = (e6) => {
-          recordedError = e6;
-          rpcStatusName = resolveRpcStatusName(e6);
-          httpStatusCode = resolveHttpStatusCode(e6);
-          span.setAttributes({
-            "error.type": resolveErrorType(e6, dynamicArgs.rpcType)
-          });
-          if (e6 instanceof Error) {
-            recordExceptionEvent(span, e6, dynamicArgs.rpcType);
-            setErrorStatus(e6.message);
-          } else {
-            setErrorStatus(resolveErrorMessage(e6));
-          }
-        };
-        const tracedCallback = callback ? function(...args) {
-          const err2 = args[0];
-          if (err2) {
-            recordError(err2);
-          }
-          endSpan();
-          callback.apply(this, args);
-        } : void 0;
+        hasLogged = true;
         try {
-          const result = api_1.context.with(api_1.trace.setSpan(api_1.context.active(), span), () => fn(tracedCallback, recordResend));
-          const promiseTarget = !isStreamCall ? getPromiseTarget(result) : null;
-          if (isStreamCall && result instanceof events_1.EventEmitter) {
-            handleStream(result, recordError, endSpan, !!callback);
-          } else if (promiseTarget) {
-            handlePromise(promiseTarget, recordError, endSpan);
-          } else if (tracedCallback) {
-          } else {
-            endSpan();
-          }
-          return result;
-        } catch (e6) {
-          recordError(e6);
-          endSpan();
-          throw e6;
+          onError(err2);
+        } catch {
         }
-      });
-    }
-  }
-});
-
-// node_modules/google-gax/build/src/observability/metadataResolver.js
-var require_metadataResolver = __commonJS({
-  "node_modules/google-gax/build/src/observability/metadataResolver.js"(exports2) {
-    "use strict";
-    Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.DEFAULT_GCP_REPO = void 0;
-    exports2.extractClientServiceFromPackageName = extractClientServiceFromPackageName;
-    exports2.extractServiceFromApiName = extractServiceFromApiName;
-    exports2.extractFromSettings = extractFromSettings;
-    exports2.extractFromEnvironment = extractFromEnvironment;
-    exports2.clearMetadataCache = clearMetadataCache;
-    exports2.resolveStaticTraceContext = resolveStaticTraceContext;
-    var util_1 = require_util13();
-    exports2.DEFAULT_GCP_REPO = "googleapis/google-cloud-node";
-    function extractClientServiceFromPackageName(name) {
-      const scopedMatch = name.match(/^@[^/]+\/(?:google-cloud-)?(.*)$/);
-      if (scopedMatch && scopedMatch[1]) {
-        return scopedMatch[1];
-      }
-      const unscopedMatch = name.match(/^google-cloud-(.*)$/);
-      if (unscopedMatch && unscopedMatch[1]) {
-        return unscopedMatch[1];
-      }
-      return name;
-    }
-    function extractServiceFromApiName(apiName) {
-      if (!apiName) {
-        return void 0;
-      }
-      const parts = apiName.split(".");
-      const versionIndex = parts.findIndex((p3) => /^v\d+(?:[a-z\d_]+)?$/i.test(p3));
-      if (versionIndex > 0) {
-        return parts[versionIndex - 1];
-      }
-      if (parts.length >= 2) {
-        const candidate = parts[parts.length - 2];
-        if (candidate && candidate !== "google" && candidate !== "cloud") {
-          return candidate;
+      };
+      let callbackInvoked = false;
+      const loggedCallback = userCallback ? function(...args) {
+        callbackInvoked = true;
+        const err2 = args[0];
+        if (err2) {
+          logOnce(err2);
         }
-        const last = parts[parts.length - 1];
-        if (last) {
-          return last[0].toLowerCase() + last.slice(1);
-        }
-      }
-      return void 0;
-    }
-    var fallbackVersion;
-    try {
-      fallbackVersion = require("../../package.json").version;
-    } catch {
+        userCallback.apply(this, args);
+      } : void 0;
       try {
-        fallbackVersion = require_package4().version;
+        const result = fn(loggedCallback);
+        const promiseTarget = !isStreamCall ? (0, TracerHelper_1.getPromiseTarget)(result) : null;
+        if (isStreamCall && result instanceof events_1.EventEmitter) {
+          (0, TracerHelper_1.handleStream)(result, logOnce, () => {
+          }, Boolean(loggedCallback));
+        } else if (promiseTarget) {
+          (0, TracerHelper_1.handlePromise)(promiseTarget, logOnce, () => {
+          });
+        }
+        return result;
+      } catch (syncErr) {
+        if (!callbackInvoked) {
+          logOnce(syncErr);
+        }
+        throw syncErr;
+      }
+    }
+    function logCall(dynamicArgs, staticArgs, fn, isStreamCall = false, userCallback) {
+      let initialContext;
+      try {
+        initialContext = api_1.context.active();
       } catch {
       }
-    }
-    function extractFromSettings(settings) {
-      const result = {};
-      if (!settings) {
-        return result;
-      }
-      const headers = settings.otherArgs?.headers;
-      const clientHeader = headers?.["x-goog-api-client"];
-      if (typeof clientHeader === "string") {
-        const tokens = clientHeader.trim().split(/\s+/);
-        for (const token of tokens) {
-          const match = token.match(/^([^/]+(?:\/[^/]+)?)\/([^\s]+)$/);
-          if (match) {
-            const [, name, ver] = match;
-            if (name === "gapic") {
-              result.gcpVersion = ver;
-            } else if (name === "gccl") {
-              if (!result.gcpVersion) {
-                result.gcpVersion = ver;
-              }
-            } else if (!util_1.ignoredClientHeaderTokens.includes(name)) {
-              result.gcpArtifact = name;
-              if (!result.gcpVersion) {
-                result.gcpVersion = ver;
-              }
-            }
-          }
-        }
-      }
-      if (typeof settings.apiName === "string" && settings.apiName) {
-        const serviceFromApi = extractServiceFromApiName(settings.apiName);
-        if (serviceFromApi) {
-          result.gcpClientService = serviceFromApi;
-          if (!result.gcpArtifact) {
-            result.gcpArtifact = serviceFromApi === "gax" ? "google-gax" : `@google-cloud/${serviceFromApi}`;
-          }
-        }
-      }
-      if (!result.gcpVersion && fallbackVersion) {
-        result.gcpVersion = fallbackVersion;
-      }
-      const otherArgs = settings.otherArgs;
-      const endpoint = settings.servicePath || settings.apiEndpoint || otherArgs?.servicePath || otherArgs?.apiEndpoint;
-      if (endpoint && typeof endpoint === "string") {
-        const match = endpoint.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
-        if (match) {
-          result.serverAddress = match[1];
-          result.serverPort = Number(match[2]);
-        } else {
-          result.serverAddress = endpoint;
-        }
-      }
-      const port = settings.port || settings.servicePort || otherArgs?.port || otherArgs?.servicePort;
-      if (port && typeof port === "number" && !result.serverPort) {
-        result.serverPort = port;
-      }
-      return result;
-    }
-    function extractFromEnvironment() {
-      const env2 = typeof process === "object" && typeof process.env === "object" ? process.env : {};
-      const result = {};
-      const service = env2.GOOGLE_SDK_NODE_CLIENT_SERVICE || env2.GCP_CLIENT_SERVICE;
-      if (service?.trim()) {
-        result.gcpClientService = service.trim();
-      }
-      const version = env2.GOOGLE_SDK_NODE_CLIENT_VERSION || env2.GCP_CLIENT_VERSION;
-      if (version?.trim()) {
-        result.gcpVersion = version.trim();
-      }
-      const artifact = env2.GOOGLE_SDK_NODE_ARTIFACT || env2.GCP_ARTIFACT;
-      if (artifact?.trim()) {
-        result.gcpArtifact = artifact.trim();
-      }
-      const serverAddress = env2.GOOGLE_SDK_NODE_SERVER_ADDRESS || env2.SERVER_ADDRESS;
-      if (serverAddress?.trim()) {
-        result.serverAddress = serverAddress.trim();
-      }
-      const serverPort = env2.GOOGLE_SDK_NODE_SERVER_PORT || env2.SERVER_PORT;
-      if (serverPort && !isNaN(Number(serverPort))) {
-        result.serverPort = Number(serverPort);
-      }
-      return result;
-    }
-    var metadataCache = /* @__PURE__ */ new Map();
-    function clearMetadataCache() {
-      metadataCache.clear();
-    }
-    function resolveStaticTraceContext(settings, _callerFilePath) {
-      const envMeta = extractFromEnvironment();
-      const explicit = settings?.otherArgs?.internalTelemetryInfo;
-      let dynamic;
-      if (settings?.apiName) {
-        let cached = metadataCache.get(settings.apiName);
-        if (!cached) {
-          cached = extractFromSettings(settings);
-          metadataCache.set(settings.apiName, cached);
-        }
-        dynamic = cached;
-      } else {
-        dynamic = extractFromSettings(settings);
-      }
-      const context2 = {
-        gcpClientService: envMeta.gcpClientService ?? explicit?.gcpClientService ?? dynamic.gcpClientService,
-        gcpVersion: envMeta.gcpVersion ?? explicit?.gcpVersion ?? dynamic.gcpVersion,
-        gcpRepo: exports2.DEFAULT_GCP_REPO,
-        gcpArtifact: envMeta.gcpArtifact ?? explicit?.gcpArtifact ?? dynamic.gcpArtifact
+      const emitL3WarnLog = (err2) => {
+        const logger2 = getGaxLogger(staticArgs?.gcpClientService);
+        const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+        const initialTrace = initialContext ? (0, contextUtil_1.getActiveTraceContext)(initialContext) : void 0;
+        const activeSpan = activeTrace?.clientRequestSpan ?? initialTrace?.clientRequestSpan ?? activeTrace?.span ?? initialTrace?.span;
+        const spanContext = activeSpan?.spanContext();
+        const traceId = spanContext?.traceId;
+        const spanId = spanContext?.spanId;
+        const traceSampled = spanContext ? (spanContext.traceFlags & api_1.TraceFlags.SAMPLED) === api_1.TraceFlags.SAMPLED : void 0;
+        const attributes = buildLogAttributes(err2, dynamicArgs, staticArgs);
+        const logFields = {
+          severity: loggingUtils.LogSeverity.WARNING,
+          ...traceId ? { trace_id: traceId } : {},
+          ...spanId ? { span_id: spanId } : {},
+          ...traceId && traceSampled !== void 0 ? { trace_sampled: traceSampled } : {},
+          ...attributes
+        };
+        logger2(logFields, "Client API call failed: %s", attributes["exception.message"] || err2);
       };
-      const serverAddress = envMeta.serverAddress ?? explicit?.serverAddress ?? dynamic.serverAddress;
-      if (serverAddress !== void 0) {
-        context2.serverAddress = serverAddress;
+      return executeLoggedOperation(fn, emitL3WarnLog, isStreamCall, userCallback);
+    }
+    function logNetworkAttempt(attemptDynamicArgs, staticArgs, fn, isStreamCall = false, userCallback) {
+      let initialContext;
+      try {
+        initialContext = api_1.context.active();
+      } catch {
       }
-      const serverPort = envMeta.serverPort ?? explicit?.serverPort ?? dynamic.serverPort;
-      if (serverPort !== void 0) {
-        context2.serverPort = serverPort;
-      }
-      return context2;
+      const emitL4DebugLog = (err2) => {
+        const logger2 = getGaxLogger(staticArgs?.gcpClientService);
+        const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+        const initialTrace = initialContext ? (0, contextUtil_1.getActiveTraceContext)(initialContext) : void 0;
+        const attemptSpan = activeTrace?.attemptSpan ?? initialTrace?.attemptSpan ?? activeTrace?.span ?? initialTrace?.span;
+        const spanContext = attemptSpan?.spanContext();
+        const traceId = spanContext?.traceId;
+        const spanId = spanContext?.spanId;
+        const traceSampled = spanContext ? (spanContext.traceFlags & api_1.TraceFlags.SAMPLED) === api_1.TraceFlags.SAMPLED : void 0;
+        const attributes = buildLogAttributes(err2, attemptDynamicArgs, staticArgs, false);
+        const responsePayload = (0, errorUtil_1.resolveErrorResponsePayload)(err2);
+        if (responsePayload !== void 0) {
+          attributes["response.payload"] = responsePayload;
+        }
+        const message = (0, errorUtil_1.resolveExceptionMessage)(err2, attemptDynamicArgs.rpcType);
+        const logFields = {
+          severity: loggingUtils.LogSeverity.DEBUG,
+          ...traceId ? { trace_id: traceId } : {},
+          ...spanId ? { span_id: spanId } : {},
+          ...traceId && traceSampled !== void 0 ? { trace_sampled: traceSampled } : {},
+          ...attributes
+        };
+        logger2(logFields, "RPC attempt failed: %s", message || err2);
+      };
+      return executeLoggedOperation(fn, emitL4DebugLog, isStreamCall, userCallback);
     }
   }
 });
@@ -104977,6 +106268,7 @@ var require_createApiCall = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.createApiCall = createApiCall;
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
     var apiCaller_1 = require_apiCaller();
     var gax_1 = require_gax();
     var retries_1 = require_retries();
@@ -104985,13 +106277,25 @@ var require_createApiCall = __commonJS({
     var streaming_1 = require_streaming();
     var warnings_1 = require_warnings();
     var TracerHelper_1 = require_TracerHelper();
-    var metadataResolver_1 = require_metadataResolver();
-    var util_1 = require_util13();
+    var LoggerHelper_1 = require_LoggerHelper();
+    var util_1 = require_util14();
+    var contextUtil_1 = require_contextUtil();
     function createApiCall(func, settings, descriptor, _fallback) {
       const funcPromise = typeof func === "function" ? Promise.resolve(func) : func;
       const apiCaller = (0, apiCaller_1.createAPICaller)(settings, descriptor);
-      const tracingEnabled = (0, util_1.checkTelemetryEnabled)(settings);
-      const invokeCall = (request, callOptions, callback, recordResend) => {
+      const tracingEnabled = (0, util_1.checkTracingEnabled)(settings);
+      const loggingEnabled = (0, util_1.checkLoggingEnabled)(settings);
+      const staticArgs = tracingEnabled || loggingEnabled ? (0, contextUtil_1.resolveStaticTraceContext)(settings) : void 0;
+      const serviceName = settings.apiName?.split(".").pop() ?? "";
+      const isFallback = Boolean(_fallback);
+      const dynamicArgs = tracingEnabled || loggingEnabled ? {
+        clientName: serviceName ? `${serviceName}Client` : "",
+        methodName: settings.otherArgs?.internalMethodName ?? "",
+        rpcType: isFallback ? "http" : "grpc",
+        apiName: settings.apiName ?? ""
+      } : void 0;
+      const invokeCall = (request, callOptions, callback) => {
+        const parentContext = tracingEnabled || loggingEnabled ? api_1.context.active() : void 0;
         let currentApiCaller = apiCaller;
         let thisSettings;
         if (currentApiCaller instanceof streamingApiCaller_1.StreamingApiCaller) {
@@ -105005,12 +106309,64 @@ var require_createApiCall = __commonJS({
           currentApiCaller = (0, apiCaller_1.createAPICaller)(settings, void 0);
         }
         const ongoingCall = currentApiCaller.init(callback);
+        const signal = thisSettings.signal;
+        if (signal && !(ongoingCall instanceof streaming_1.StreamProxy)) {
+          if (signal.aborted) {
+            process.nextTick(() => {
+              ongoingCall.cancel();
+            });
+            return currentApiCaller.result(ongoingCall);
+          }
+          const abortListener = () => {
+            ongoingCall.cancel();
+          };
+          signal.addEventListener("abort", abortListener, { once: true });
+          const originalCallback = ongoingCall.callback;
+          ongoingCall.callback = (...args) => {
+            signal.removeEventListener("abort", abortListener);
+            originalCallback?.(...args);
+          };
+        }
+        let attemptResendCount = 0;
+        let isRetryAttempt = false;
+        const recordResend = tracingEnabled ? () => {
+          attemptResendCount++;
+          isRetryAttempt = true;
+        } : void 0;
         if (recordResend && ongoingCall instanceof streaming_1.StreamProxy) {
           ongoingCall.recordResend = recordResend;
         }
         funcPromise.then((func2) => {
-          func2 = currentApiCaller.wrap(func2);
+          let wrappedFunc = currentApiCaller.wrap(func2);
           const streaming = currentApiCaller.descriptor?.streaming;
+          if ((tracingEnabled || loggingEnabled) && dynamicArgs && staticArgs) {
+            const callerWrappedFunc = wrappedFunc;
+            wrappedFunc = (argument, metadata, options, attemptCallback) => {
+              let attemptExecution = (cb) => Reflect.apply(callerWrappedFunc, void 0, [
+                argument,
+                metadata,
+                options,
+                cb
+              ]);
+              if (loggingEnabled) {
+                const originalAttemptExecution = attemptExecution;
+                attemptExecution = (cb) => {
+                  const runLoggedAttempt = () => (0, LoggerHelper_1.logNetworkAttempt)(dynamicArgs, staticArgs, (loggedCallback) => originalAttemptExecution(loggedCallback ?? cb), Boolean(streaming), cb);
+                  return !tracingEnabled && parentContext ? api_1.context.with(parentContext, runLoggedAttempt) : runLoggedAttempt();
+                };
+              }
+              if (tracingEnabled) {
+                if (!isRetryAttempt) {
+                  attemptResendCount = 0;
+                }
+                isRetryAttempt = false;
+                const resendCount = attemptResendCount;
+                const originalAttemptExecution = attemptExecution;
+                attemptExecution = (cb) => (0, TracerHelper_1.traceAttempt)({ ...dynamicArgs, resendCount }, staticArgs, (tracedAttemptCallback) => originalAttemptExecution(tracedAttemptCallback ?? cb), Boolean(streaming), cb, parentContext);
+              }
+              return attemptExecution(attemptCallback);
+            };
+          }
           const retry = thisSettings.retry;
           if (streaming && retry) {
             if (retry.retryCodes.length > 0 && retry.shouldRetryFn) {
@@ -105030,10 +106386,10 @@ var require_createApiCall = __commonJS({
             }
             if (retry.retryCodes && retry.retryCodes.length > 0) {
               retry.backoffSettings.initialRpcTimeoutMillis ??= thisSettings.timeout;
-              return (0, retries_1.retryable)(func2, thisSettings.retry, thisSettings.otherArgs, thisSettings.apiName, recordResend);
+              return (0, retries_1.retryable)(wrappedFunc, thisSettings.retry, thisSettings.otherArgs, thisSettings.apiName, recordResend);
             }
           }
-          return (0, timeout_1.addTimeoutArg)(func2, thisSettings.timeout, thisSettings.otherArgs);
+          return (0, timeout_1.addTimeoutArg)(wrappedFunc, thisSettings.timeout, thisSettings.otherArgs);
         }).then((apiCall) => {
           return currentApiCaller.call(apiCall, request, thisSettings, ongoingCall);
         }).catch((err2) => {
@@ -105041,20 +106397,21 @@ var require_createApiCall = __commonJS({
         });
         return currentApiCaller.result(ongoingCall);
       };
-      if (tracingEnabled) {
-        const staticArgs = (0, metadataResolver_1.resolveStaticTraceContext)(settings);
-        const serviceName = settings.apiName?.split(".").pop() ?? "";
-        const isFallback = Boolean(_fallback);
-        const dynamicArgs = {
-          clientName: serviceName ? `${serviceName}Client` : "",
-          methodName: settings.otherArgs?.internalMethodName ?? "",
-          rpcType: isFallback ? "http" : "grpc"
-        };
+      if ((tracingEnabled || loggingEnabled) && dynamicArgs && staticArgs) {
         const isStreamingCall = apiCaller instanceof streamingApiCaller_1.StreamingApiCaller;
         return (request, callOptions, callback) => {
-          return (0, TracerHelper_1.traceCall)(dynamicArgs, staticArgs, (tracedCallback, recordResend) => {
-            return invokeCall(request, callOptions, tracedCallback ?? callback, recordResend);
-          }, isStreamingCall, callback);
+          let callExecution = (cb) => invokeCall(request, callOptions, cb);
+          if (loggingEnabled) {
+            const originalCallExecution = callExecution;
+            callExecution = (cb) => (0, LoggerHelper_1.logCall)(dynamicArgs, staticArgs, (loggedCallback) => originalCallExecution(loggedCallback ?? cb), isStreamingCall, cb);
+          }
+          if (tracingEnabled) {
+            const originalCallExecution = callExecution;
+            callExecution = (cb) => (0, TracerHelper_1.traceCall)(dynamicArgs, staticArgs, (tracedCallback) => {
+              return originalCallExecution(tracedCallback ?? cb);
+            }, isStreamingCall, cb);
+          }
+          return callExecution(callback);
         };
       } else {
         return invokeCall;
@@ -106456,12 +107813,14 @@ var require_operationsClient = __commonJS({
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperationsClientBuilder = exports2.OperationsClient = exports2.ALL_SCOPES = exports2.SERVICE_ADDRESS = void 0;
+    var google_auth_library_1 = require_src5();
     var createApiCall_1 = require_createApiCall();
     var descriptor_1 = require_descriptor3();
     var gax = __importStar(require_gax());
     var configData = require_operations_client_config();
     var operationProtoJson = require_operations2();
     var transcoding_1 = require_transcoding();
+    var util_1 = require_util13();
     exports2.SERVICE_ADDRESS = "longrunning.googleapis.com";
     var version = require_package4().version;
     var DEFAULT_SERVICE_PORT = 443;
@@ -106473,11 +107832,24 @@ var require_operationsClient = __commonJS({
       descriptor;
       operationsStub;
       constructor(gaxGrpc, operationsProtos, options) {
+        const gaxGrpcEndpoint = gaxGrpc;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(options?.universeDomain, options?.universe_domain);
+        const explicitServicePath = options?.servicePath || options?.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        const servicePath = explicitServicePath || (universeDomain === google_auth_library_1.DEFAULT_UNIVERSE ? exports2.SERVICE_ADDRESS : void 0);
+        if (!servicePath) {
+          throw new Error("Cannot determine service API path for service Operations. Provide servicePath or apiEndpoint when using a non-default universe domain.");
+        }
+        const port = options?.port ?? gaxGrpcEndpoint._port ?? DEFAULT_SERVICE_PORT;
         const opts = Object.assign({
-          servicePath: exports2.SERVICE_ADDRESS,
-          port: DEFAULT_SERVICE_PORT,
           clientConfig: {}
-        }, options);
+        }, options, {
+          servicePath,
+          port,
+          universeDomain
+        });
+        if (!opts.fallback && gaxGrpc.fallback) {
+          opts.fallback = gaxGrpc.fallback;
+        }
         const googleApiClient = ["gl-node/" + process.versions.node];
         if (opts.libName && opts.libVersion) {
           googleApiClient.push(opts.libName + "/" + opts.libVersion);
@@ -106488,7 +107860,19 @@ var require_operationsClient = __commonJS({
         } else {
           googleApiClient.push("grpc/" + gaxGrpc.grpcVersion);
         }
-        const defaults = gaxGrpc.constructSettings("google.longrunning.Operations", configData, opts.clientConfig || {}, { "x-goog-api-client": googleApiClient.join(" ") });
+        const defaults = gaxGrpc.constructSettings("google.longrunning.Operations", configData, opts.clientConfig || {}, { "x-goog-api-client": googleApiClient.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(defaults)) {
+          const otherArgs = defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (opts.servicePath) {
+              otherArgs.servicePath = opts.servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.auth = gaxGrpc.auth;
         this.innerApiCalls = {};
         this.descriptor = {
@@ -106508,7 +107892,7 @@ var require_operationsClient = __commonJS({
           }, (err2) => () => {
             throw err2;
           });
-          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, defaults[methodName], this.descriptor[methodName]);
+          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, defaults[methodName], this.descriptor[methodName], opts.fallback);
         }
       }
       /** Closes this operations client. */
@@ -106831,7 +108215,8 @@ var require_operationsClient = __commonJS({
         }
         const operationsProtos = protoJson ?? gaxGrpc.loadProtoJSON(operationProtoJson);
         this.operationsClient = (opts) => {
-          if (gaxGrpc.fallback) {
+          opts = opts || {};
+          if (gaxGrpc.fallback && !opts.fallback) {
             opts.fallback = gaxGrpc.fallback;
           }
           return new OperationsClient(gaxGrpc, operationsProtos, opts);
@@ -106885,8 +108270,8 @@ var require_src10 = __commonJS({
       };
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.traceCall = exports2.checkTelemetryEnabled = exports2.decodeProtobufAny = exports2.decodeAnyProtosInArray = exports2.makeUUID = exports2.protobufFromJSON = exports2.fallback = exports2.protobufMinimal = exports2.protobuf = exports2.version = exports2.createByteLengthFunction = exports2.LocationsClient = exports2.IamClient = exports2.OperationsClient = exports2.LocationProtos = exports2.IamProtos = exports2.operationsProtos = exports2.routingHeader = exports2.StreamType = exports2.Status = exports2.PathTemplate = exports2.operation = exports2.Operation = exports2.GrpcClient = exports2.GoogleProtoFilesRoot = exports2.ClientStub = exports2.GoogleError = exports2.createMaxRetriesBackoffSettings = exports2.createDefaultBackoffSettings = exports2.createBackoffSettings = exports2.createBundleOptions = exports2.createRetryOptions = exports2.RetryOptions = exports2.constructSettings = exports2.CallSettings = exports2.resumableSourceFromFile = exports2.ResumableUploadState = exports2.resumableUploadStub = exports2.ResumableUploadSession = exports2.ResumableUploadDescriptor = exports2.StreamDescriptor = exports2.PageDescriptor = exports2.LongrunningDescriptor = exports2.BundleDescriptor = exports2.createApiCall = exports2.OngoingCall = exports2.grpc = exports2.loggingUtils = exports2.googleAuthLibrary = exports2.GoogleAuth = void 0;
-    exports2.serializer = exports2.warn = exports2.ChannelCredentials = exports2.clearMetadataCache = exports2.resolveStaticTraceContext = void 0;
+    exports2.resolveStaticTraceContext = exports2.checkTracingEnabled = exports2.decodeProtobufAny = exports2.decodeAnyProtosInArray = exports2.makeUUID = exports2.protobufFromJSON = exports2.fallback = exports2.protobufMinimal = exports2.protobuf = exports2.version = exports2.createByteLengthFunction = exports2.LocationsClient = exports2.IamClient = exports2.OperationsClient = exports2.LocationProtos = exports2.IamProtos = exports2.operationsProtos = exports2.routingHeader = exports2.StreamType = exports2.Status = exports2.PathTemplate = exports2.operation = exports2.Operation = exports2.GrpcClient = exports2.GoogleProtoFilesRoot = exports2.ClientStub = exports2.GoogleError = exports2.createMaxRetriesBackoffSettings = exports2.createDefaultBackoffSettings = exports2.createBackoffSettings = exports2.createBundleOptions = exports2.createRetryOptions = exports2.RetryOptions = exports2.constructSettings = exports2.CallSettings = exports2.resumableSourceFromFile = exports2.ResumableUploadState = exports2.resumableUploadStub = exports2.ResumableUploadSession = exports2.ResumableUploadDescriptor = exports2.StreamDescriptor = exports2.PageDescriptor = exports2.LongrunningDescriptor = exports2.BundleDescriptor = exports2.createApiCall = exports2.OngoingCall = exports2.grpc = exports2.loggingUtils = exports2.googleAuthLibrary = exports2.GoogleAuth = void 0;
+    exports2.serializer = exports2.warn = exports2.ChannelCredentials = exports2.traceCall = exports2.clearMetadataCache = void 0;
     exports2.lro = lro;
     var grpc = __importStar(require_src8());
     exports2.grpc = grpc;
@@ -107040,19 +108425,20 @@ var require_src10 = __commonJS({
     Object.defineProperty(exports2, "decodeProtobufAny", { enumerable: true, get: function() {
       return util_1.decodeProtobufAny;
     } });
-    Object.defineProperty(exports2, "checkTelemetryEnabled", { enumerable: true, get: function() {
-      return util_1.checkTelemetryEnabled;
+    var util_2 = require_util14();
+    Object.defineProperty(exports2, "checkTracingEnabled", { enumerable: true, get: function() {
+      return util_2.checkTracingEnabled;
+    } });
+    var contextUtil_1 = require_contextUtil();
+    Object.defineProperty(exports2, "resolveStaticTraceContext", { enumerable: true, get: function() {
+      return contextUtil_1.resolveStaticTraceContext;
+    } });
+    Object.defineProperty(exports2, "clearMetadataCache", { enumerable: true, get: function() {
+      return contextUtil_1.clearMetadataCache;
     } });
     var TracerHelper_1 = require_TracerHelper();
     Object.defineProperty(exports2, "traceCall", { enumerable: true, get: function() {
       return TracerHelper_1.traceCall;
-    } });
-    var metadataResolver_1 = require_metadataResolver();
-    Object.defineProperty(exports2, "resolveStaticTraceContext", { enumerable: true, get: function() {
-      return metadataResolver_1.resolveStaticTraceContext;
-    } });
-    Object.defineProperty(exports2, "clearMetadataCache", { enumerable: true, get: function() {
-      return metadataResolver_1.clearMetadataCache;
     } });
     var grpc_js_1 = require_src8();
     Object.defineProperty(exports2, "ChannelCredentials", { enumerable: true, get: function() {
@@ -107202,7 +108588,7 @@ var require_package5 = __commonJS({
   "node_modules/@google-cloud/secret-manager/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/secret-manager",
-      version: "8.1.0",
+      version: "8.1.1",
       description: "Secrets client for Node.js",
       repository: {
         type: "git",
@@ -107227,7 +108613,7 @@ var require_package5 = __commonJS({
       ],
       main: "build/src/index.js",
       dependencies: {
-        "google-gax": "^6.5.0"
+        "google-gax": "^6.18.1"
       },
       devDependencies: {
         "@types/mocha": "^10.0.10",
@@ -142422,7 +143808,7 @@ var require_package6 = __commonJS({
   "node_modules/@google-cloud/run/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/run",
-      version: "4.4.0",
+      version: "4.4.1",
       description: "Cloud Run Admin API",
       repository: {
         type: "git",
@@ -142447,7 +143833,7 @@ var require_package6 = __commonJS({
       ],
       main: "build/src/index.js",
       dependencies: {
-        "google-gax": "^6.0.0"
+        "google-gax": "^6.18.1"
       },
       devDependencies: {
         "@types/mocha": "^10.0.10",
@@ -185753,269 +187139,291 @@ var require_src12 = __commonJS({
   }
 });
 
-// node_modules/@aws-sdk/core/dist-es/submodules/client/emitWarningIfUnsupportedVersion.js
-var state, emitWarningIfUnsupportedVersion;
-var init_emitWarningIfUnsupportedVersion = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/emitWarningIfUnsupportedVersion.js"() {
-    state = {
-      warningEmitted: false
+// node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/lazyLog.js
+var lazyLog;
+var init_lazyLog = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/lazyLog.js"() {
+    lazyLog = (value) => {
+      const materialize = () => ({ ...value });
+      return Object.defineProperties(value, {
+        toJSON: { value: materialize },
+        [/* @__PURE__ */ Symbol.for("nodejs.util.inspect.custom")]: { value: materialize }
+      });
     };
-    emitWarningIfUnsupportedVersion = (version) => {
-      if (version && !state.warningEmitted) {
-        if (process.env.AWS_SDK_JS_NODE_VERSION_SUPPORT_WARNING_DISABLED === "true") {
-          state.warningEmitted = true;
-          return;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/middleware-stack/MiddlewareStack.js
+var getAllAliases, getMiddlewareNameWithAliases, constructStack, stepWeights, priorityWeights;
+var init_MiddlewareStack = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/middleware-stack/MiddlewareStack.js"() {
+    getAllAliases = (name, aliases) => {
+      const _aliases = [];
+      if (name) {
+        _aliases.push(name);
+      }
+      if (aliases) {
+        for (const alias of aliases) {
+          _aliases.push(alias);
         }
-        const userMajorVersion = parseInt(version.substring(1, version.indexOf(".")));
-        const vv = 22;
-        if (userMajorVersion < vv) {
-          state.warningEmitted = true;
-          process.emitWarning(`NodeVersionSupportWarning: The AWS SDK for JavaScript (v3)
-versions published after the first week of January 2027
-will require node >=${vv}. You are running node ${version}.
-
-To continue receiving updates to AWS services, bug fixes,
-and security updates please upgrade to node >=${vv}.
-
-More information can be found at: https://a.co/c895JFp`);
+      }
+      return _aliases;
+    };
+    getMiddlewareNameWithAliases = (name, aliases) => {
+      return `${name || "anonymous"}${aliases && aliases.length > 0 ? ` (a.k.a. ${aliases.join(",")})` : ""}`;
+    };
+    constructStack = () => {
+      let absoluteEntries = [];
+      let relativeEntries = [];
+      let identifyOnResolve = false;
+      const entriesNameSet = /* @__PURE__ */ new Set();
+      const sort = (entries) => entries.sort((a5, b5) => stepWeights[b5.step] - stepWeights[a5.step] || priorityWeights[b5.priority || "normal"] - priorityWeights[a5.priority || "normal"]);
+      const removeByName = (toRemove) => {
+        let isRemoved = false;
+        const filterCb = (entry) => {
+          const aliases = getAllAliases(entry.name, entry.aliases);
+          if (aliases.includes(toRemove)) {
+            isRemoved = true;
+            for (const alias of aliases) {
+              entriesNameSet.delete(alias);
+            }
+            return false;
+          }
+          return true;
+        };
+        absoluteEntries = absoluteEntries.filter(filterCb);
+        relativeEntries = relativeEntries.filter(filterCb);
+        return isRemoved;
+      };
+      const removeByReference = (toRemove) => {
+        let isRemoved = false;
+        const filterCb = (entry) => {
+          if (entry.middleware === toRemove) {
+            isRemoved = true;
+            for (const alias of getAllAliases(entry.name, entry.aliases)) {
+              entriesNameSet.delete(alias);
+            }
+            return false;
+          }
+          return true;
+        };
+        absoluteEntries = absoluteEntries.filter(filterCb);
+        relativeEntries = relativeEntries.filter(filterCb);
+        return isRemoved;
+      };
+      const cloneTo = (toStack) => {
+        absoluteEntries.forEach((entry) => {
+          toStack.add(entry.middleware, { ...entry });
+        });
+        relativeEntries.forEach((entry) => {
+          toStack.addRelativeTo(entry.middleware, { ...entry });
+        });
+        toStack.identifyOnResolve?.(stack.identifyOnResolve());
+        return toStack;
+      };
+      const expandRelativeMiddlewareList = (from) => {
+        const expandedMiddlewareList = [];
+        from.before.forEach((entry) => {
+          if (entry.before.length === 0 && entry.after.length === 0) {
+            expandedMiddlewareList.push(entry);
+          } else {
+            expandedMiddlewareList.push(...expandRelativeMiddlewareList(entry));
+          }
+        });
+        expandedMiddlewareList.push(from);
+        from.after.reverse().forEach((entry) => {
+          if (entry.before.length === 0 && entry.after.length === 0) {
+            expandedMiddlewareList.push(entry);
+          } else {
+            expandedMiddlewareList.push(...expandRelativeMiddlewareList(entry));
+          }
+        });
+        return expandedMiddlewareList;
+      };
+      const getMiddlewareList = (debug2 = false) => {
+        const normalizedAbsoluteEntries = [];
+        const normalizedRelativeEntries = [];
+        const normalizedEntriesNameMap = {};
+        absoluteEntries.forEach((entry) => {
+          const normalizedEntry = {
+            ...entry,
+            before: [],
+            after: []
+          };
+          for (const alias of getAllAliases(normalizedEntry.name, normalizedEntry.aliases)) {
+            normalizedEntriesNameMap[alias] = normalizedEntry;
+          }
+          normalizedAbsoluteEntries.push(normalizedEntry);
+        });
+        relativeEntries.forEach((entry) => {
+          const normalizedEntry = {
+            ...entry,
+            before: [],
+            after: []
+          };
+          for (const alias of getAllAliases(normalizedEntry.name, normalizedEntry.aliases)) {
+            normalizedEntriesNameMap[alias] = normalizedEntry;
+          }
+          normalizedRelativeEntries.push(normalizedEntry);
+        });
+        normalizedRelativeEntries.forEach((entry) => {
+          if (entry.toMiddleware) {
+            const toMiddleware = normalizedEntriesNameMap[entry.toMiddleware];
+            if (toMiddleware === void 0) {
+              if (debug2) {
+                return;
+              }
+              throw new Error(`${entry.toMiddleware} is not found when adding ${getMiddlewareNameWithAliases(entry.name, entry.aliases)} middleware ${entry.relation} ${entry.toMiddleware}`);
+            }
+            if (entry.relation === "after") {
+              toMiddleware.after.push(entry);
+            }
+            if (entry.relation === "before") {
+              toMiddleware.before.push(entry);
+            }
+          }
+        });
+        const mainChain = sort(normalizedAbsoluteEntries).map(expandRelativeMiddlewareList).reduce((wholeList, expandedMiddlewareList) => {
+          wholeList.push(...expandedMiddlewareList);
+          return wholeList;
+        }, []);
+        return mainChain;
+      };
+      const stack = {
+        add: (middleware, options = {}) => {
+          const { name, override, aliases: _aliases } = options;
+          const entry = {
+            step: "initialize",
+            priority: "normal",
+            middleware,
+            ...options
+          };
+          const aliases = getAllAliases(name, _aliases);
+          if (aliases.length > 0) {
+            if (aliases.some((alias) => entriesNameSet.has(alias))) {
+              if (!override) {
+                throw new Error(`Duplicate middleware name '${getMiddlewareNameWithAliases(name, _aliases)}'`);
+              }
+              for (const alias of aliases) {
+                const toOverrideIndex = absoluteEntries.findIndex((entry2) => entry2.name === alias || entry2.aliases?.some((a5) => a5 === alias));
+                if (toOverrideIndex === -1) {
+                  continue;
+                }
+                const toOverride = absoluteEntries[toOverrideIndex];
+                if (toOverride.step !== entry.step || entry.priority !== toOverride.priority) {
+                  throw new Error(`"${getMiddlewareNameWithAliases(toOverride.name, toOverride.aliases)}" middleware with ${toOverride.priority} priority in ${toOverride.step} step cannot be overridden by "${getMiddlewareNameWithAliases(name, _aliases)}" middleware with ${entry.priority} priority in ${entry.step} step.`);
+                }
+                absoluteEntries.splice(toOverrideIndex, 1);
+              }
+            }
+            for (const alias of aliases) {
+              entriesNameSet.add(alias);
+            }
+          }
+          absoluteEntries.push(entry);
+        },
+        addRelativeTo: (middleware, options) => {
+          const { name, override, aliases: _aliases } = options;
+          const entry = {
+            middleware,
+            ...options
+          };
+          const aliases = getAllAliases(name, _aliases);
+          if (aliases.length > 0) {
+            if (aliases.some((alias) => entriesNameSet.has(alias))) {
+              if (!override) {
+                throw new Error(`Duplicate middleware name '${getMiddlewareNameWithAliases(name, _aliases)}'`);
+              }
+              for (const alias of aliases) {
+                const toOverrideIndex = relativeEntries.findIndex((entry2) => entry2.name === alias || entry2.aliases?.some((a5) => a5 === alias));
+                if (toOverrideIndex === -1) {
+                  continue;
+                }
+                const toOverride = relativeEntries[toOverrideIndex];
+                if (toOverride.toMiddleware !== entry.toMiddleware || toOverride.relation !== entry.relation) {
+                  throw new Error(`"${getMiddlewareNameWithAliases(toOverride.name, toOverride.aliases)}" middleware ${toOverride.relation} "${toOverride.toMiddleware}" middleware cannot be overridden by "${getMiddlewareNameWithAliases(name, _aliases)}" middleware ${entry.relation} "${entry.toMiddleware}" middleware.`);
+                }
+                relativeEntries.splice(toOverrideIndex, 1);
+              }
+            }
+            for (const alias of aliases) {
+              entriesNameSet.add(alias);
+            }
+          }
+          relativeEntries.push(entry);
+        },
+        clone: () => cloneTo(constructStack()),
+        use: (plugin) => {
+          plugin.applyToStack(stack);
+        },
+        remove: (toRemove) => {
+          if (typeof toRemove === "string") {
+            return removeByName(toRemove);
+          } else {
+            return removeByReference(toRemove);
+          }
+        },
+        removeByTag: (toRemove) => {
+          let isRemoved = false;
+          const filterCb = (entry) => {
+            const { tags, name, aliases: _aliases } = entry;
+            if (tags && tags.includes(toRemove)) {
+              const aliases = getAllAliases(name, _aliases);
+              for (const alias of aliases) {
+                entriesNameSet.delete(alias);
+              }
+              isRemoved = true;
+              return false;
+            }
+            return true;
+          };
+          absoluteEntries = absoluteEntries.filter(filterCb);
+          relativeEntries = relativeEntries.filter(filterCb);
+          return isRemoved;
+        },
+        concat: (from) => {
+          const cloned = cloneTo(constructStack());
+          cloned.use(from);
+          cloned.identifyOnResolve(identifyOnResolve || cloned.identifyOnResolve() || (from.identifyOnResolve?.() ?? false));
+          return cloned;
+        },
+        applyToStack: cloneTo,
+        identify: () => {
+          return getMiddlewareList(true).map((mw) => {
+            const step = mw.step ?? mw.relation + " " + mw.toMiddleware;
+            return getMiddlewareNameWithAliases(mw.name, mw.aliases) + " - " + step;
+          });
+        },
+        identifyOnResolve(toggle) {
+          if (typeof toggle === "boolean") {
+            identifyOnResolve = toggle;
+          }
+          return identifyOnResolve;
+        },
+        resolve: (handler, context2) => {
+          for (const middleware of getMiddlewareList().map((entry) => entry.middleware).reverse()) {
+            handler = middleware(handler, context2);
+          }
+          if (identifyOnResolve) {
+            console.log(stack.identify());
+          }
+          return handler;
         }
-      }
+      };
+      return stack;
     };
-  }
-});
-
-// node_modules/@aws-sdk/core/dist-es/submodules/client/longPollMiddleware.js
-var longPollMiddleware, longPollMiddlewareOptions, getLongPollPlugin;
-var init_longPollMiddleware = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/longPollMiddleware.js"() {
-    longPollMiddleware = () => (next, context2) => async (args) => {
-      context2.__retryLongPoll = true;
-      return next(args);
+    stepWeights = {
+      initialize: 5,
+      serialize: 4,
+      build: 3,
+      finalizeRequest: 2,
+      deserialize: 1
     };
-    longPollMiddlewareOptions = {
-      name: "longPollMiddleware",
-      tags: ["RETRY"],
-      step: "initialize",
-      override: true
+    priorityWeights = {
+      high: 3,
+      normal: 2,
+      low: 1
     };
-    getLongPollPlugin = (options) => ({
-      applyToStack: (clientStack) => {
-        clientStack.add(longPollMiddleware(), longPollMiddlewareOptions);
-      }
-    });
-  }
-});
-
-// node_modules/@aws-sdk/core/dist-es/submodules/client/setCredentialFeature.js
-function setCredentialFeature(credentials, feature, value) {
-  if (!credentials.$source) {
-    credentials.$source = {};
-  }
-  credentials.$source[feature] = value;
-  return credentials;
-}
-var init_setCredentialFeature = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/setCredentialFeature.js"() {
-  }
-});
-
-// node_modules/@aws-sdk/core/dist-es/submodules/client/setFeature.js
-function setFeature(context2, feature, value) {
-  if (!context2.__aws_sdk_context) {
-    context2.__aws_sdk_context = {
-      features: {}
-    };
-  } else if (!context2.__aws_sdk_context.features) {
-    context2.__aws_sdk_context.features = {};
-  }
-  context2.__aws_sdk_context.features[feature] = value;
-}
-var init_setFeature = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/setFeature.js"() {
-  }
-});
-
-// node_modules/@aws-sdk/core/dist-es/submodules/client/setTokenFeature.js
-function setTokenFeature(token, feature, value) {
-  if (!token.$source) {
-    token.$source = {};
-  }
-  token.$source[feature] = value;
-  return token;
-}
-var init_setTokenFeature = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/setTokenFeature.js"() {
-  }
-});
-
-// node_modules/@aws-sdk/core/dist-es/submodules/client/getDefaultSocketTimeout.js
-var isDefaultSocketTimeoutEnabled, getDefaultSocketTimeout;
-var init_getDefaultSocketTimeout = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/getDefaultSocketTimeout.js"() {
-    isDefaultSocketTimeoutEnabled = () => typeof process === "object" && process?.env?.AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026 === "true";
-    getDefaultSocketTimeout = (requestHandler, timeoutMs) => {
-      if (!isDefaultSocketTimeoutEnabled()) {
-        return void 0;
-      }
-      if (typeof requestHandler?.handle === "function") {
-        return void 0;
-      }
-      return timeoutMs;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/is-array-buffer/is-array-buffer.js
-var isArrayBuffer;
-var init_is_array_buffer = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/is-array-buffer/is-array-buffer.js"() {
-    isArrayBuffer = (arg) => typeof ArrayBuffer === "function" && arg instanceof ArrayBuffer || Object.prototype.toString.call(arg) === "[object ArrayBuffer]";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-buffer-from/buffer-from.js
-var fromArrayBuffer, fromString;
-var init_buffer_from = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-buffer-from/buffer-from.js"() {
-    init_is_array_buffer();
-    fromArrayBuffer = (input, offset = 0, length = input.byteLength - offset) => {
-      if (!isArrayBuffer(input)) {
-        throw new TypeError(`The "input" argument must be ArrayBuffer. Received type ${typeof input} (${input})`);
-      }
-      return Buffer.from(input, offset, length);
-    };
-    fromString = (input, encoding) => {
-      if (typeof input !== "string") {
-        throw new TypeError(`The "input" argument must be of type string. Received type ${typeof input} (${input})`);
-      }
-      return encoding ? Buffer.from(input, encoding) : Buffer.from(input);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-base64/fromBase64.js
-var BASE64_REGEX, fromBase64;
-var init_fromBase64 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-base64/fromBase64.js"() {
-    init_buffer_from();
-    BASE64_REGEX = /^[A-Za-z0-9+/]*={0,2}$/;
-    fromBase64 = (input) => {
-      if (input.length * 3 % 4 !== 0) {
-        throw new TypeError(`Incorrect padding on base64 string.`);
-      }
-      if (!BASE64_REGEX.exec(input)) {
-        throw new TypeError(`Invalid base64 string.`);
-      }
-      const buffer = fromString(input, "base64");
-      return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/fromUtf8.js
-var fromUtf8;
-var init_fromUtf8 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/fromUtf8.js"() {
-    init_buffer_from();
-    fromUtf8 = (input) => {
-      const buf2 = fromString(input, "utf8");
-      return new Uint8Array(buf2.buffer, buf2.byteOffset, buf2.byteLength / Uint8Array.BYTES_PER_ELEMENT);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-base64/toBase64.js
-var toBase64;
-var init_toBase64 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-base64/toBase64.js"() {
-    init_buffer_from();
-    init_fromUtf8();
-    toBase64 = (_input) => {
-      let input;
-      if (typeof _input === "string") {
-        input = fromUtf8(_input);
-      } else {
-        input = _input;
-      }
-      if (typeof input !== "object" || typeof input.byteOffset !== "number" || typeof input.byteLength !== "number") {
-        throw new Error("@smithy/util-base64: toBase64 encoder function only accepts string | Uint8Array.");
-      }
-      return fromArrayBuffer(input.buffer, input.byteOffset, input.byteLength).toString("base64");
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-stream/blob/Uint8ArrayBlobAdapter.js
-function bindUint8ArrayBlobAdapter(toUtf83, fromUtf83, toBase643, fromBase642) {
-  return class Uint8ArrayBlobAdapter2 extends Uint8Array {
-    static fromString(source, encoding = "utf-8") {
-      if (typeof source === "string") {
-        if (encoding === "base64") {
-          return Uint8ArrayBlobAdapter2.mutate(fromBase642(source));
-        }
-        return Uint8ArrayBlobAdapter2.mutate(fromUtf83(source));
-      }
-      throw new Error(`Unsupported conversion from ${typeof source} to Uint8ArrayBlobAdapter.`);
-    }
-    static mutate(source) {
-      Object.setPrototypeOf(source, Uint8ArrayBlobAdapter2.prototype);
-      return source;
-    }
-    transformToString(encoding = "utf-8") {
-      if (encoding === "base64") {
-        return toBase643(this);
-      }
-      return toUtf83(this);
-    }
-  };
-}
-var init_Uint8ArrayBlobAdapter = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-stream/blob/Uint8ArrayBlobAdapter.js"() {
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/toUtf8.js
-var toUtf8;
-var init_toUtf8 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/toUtf8.js"() {
-    init_buffer_from();
-    toUtf8 = (input) => {
-      if (typeof input === "string") {
-        return input;
-      }
-      if (typeof input !== "object" || typeof input.byteOffset !== "number" || typeof input.byteLength !== "number") {
-        throw new Error("@smithy/util-utf8: toUtf8 encoder function only accepts string | Uint8Array.");
-      }
-      return fromArrayBuffer(input.buffer, input.byteOffset, input.byteLength).toString("utf8");
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/uuid/v4.js
-function bindV4(getRandomValues2) {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return () => crypto.randomUUID();
-  }
-  return () => {
-    const rnds = new Uint8Array(16);
-    getRandomValues2(rnds);
-    rnds[6] = rnds[6] & 15 | 64;
-    rnds[8] = rnds[8] & 63 | 128;
-    return decimalToHex[rnds[0]] + decimalToHex[rnds[1]] + decimalToHex[rnds[2]] + decimalToHex[rnds[3]] + "-" + decimalToHex[rnds[4]] + decimalToHex[rnds[5]] + "-" + decimalToHex[rnds[6]] + decimalToHex[rnds[7]] + "-" + decimalToHex[rnds[8]] + decimalToHex[rnds[9]] + "-" + decimalToHex[rnds[10]] + decimalToHex[rnds[11]] + decimalToHex[rnds[12]] + decimalToHex[rnds[13]] + decimalToHex[rnds[14]] + decimalToHex[rnds[15]];
-  };
-}
-var decimalToHex;
-var init_v4 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/uuid/v4.js"() {
-    decimalToHex = Array.from({ length: 256 }, (_, i6) => i6.toString(16).padStart(2, "0"));
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/serde/copyDocumentWithTransform.js
-var copyDocumentWithTransform;
-var init_copyDocumentWithTransform = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/serde/copyDocumentWithTransform.js"() {
-    copyDocumentWithTransform = (source, _schemaRef, _transform = (_) => _) => source;
   }
 });
 
@@ -186357,6 +187765,3839 @@ var init_transport = __esm({
     init_parseQueryString();
     init_parseUrl();
     init_toEndpointV1();
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidFunction.js
+var invalidFunction;
+var init_invalidFunction = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidFunction.js"() {
+    invalidFunction = (message) => () => {
+      throw new Error(message);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidProvider.js
+var invalidProvider;
+var init_invalidProvider = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidProvider.js"() {
+    invalidProvider = (message) => () => Promise.reject(message);
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/circularReplacer.js
+var getCircularReplacer;
+var init_circularReplacer = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/circularReplacer.js"() {
+    getCircularReplacer = () => {
+      const seen = /* @__PURE__ */ new WeakSet();
+      return (key, value) => {
+        if (typeof value === "object" && value !== null) {
+          if (seen.has(value)) {
+            return "[Circular]";
+          }
+          seen.add(value);
+        }
+        return value;
+      };
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/sleep.js
+var sleep;
+var init_sleep = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/sleep.js"() {
+    sleep = (seconds) => {
+      return new Promise((resolve) => setTimeout(resolve, seconds * 1e3));
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/waiter.js
+var waiterServiceDefaults, WaiterState, checkExceptions;
+var init_waiter = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/waiter.js"() {
+    init_circularReplacer();
+    waiterServiceDefaults = {
+      minDelay: 2,
+      maxDelay: 120
+    };
+    (function(WaiterState2) {
+      WaiterState2["ABORTED"] = "ABORTED";
+      WaiterState2["FAILURE"] = "FAILURE";
+      WaiterState2["SUCCESS"] = "SUCCESS";
+      WaiterState2["RETRY"] = "RETRY";
+      WaiterState2["TIMEOUT"] = "TIMEOUT";
+    })(WaiterState || (WaiterState = {}));
+    checkExceptions = (result) => {
+      if (result.state === WaiterState.ABORTED) {
+        const abortError = new Error(`${JSON.stringify({
+          ...result,
+          reason: "Request was aborted"
+        }, getCircularReplacer())}`);
+        abortError.name = "AbortError";
+        throw abortError;
+      } else if (result.state === WaiterState.TIMEOUT) {
+        const timeoutError = new Error(`${JSON.stringify({
+          ...result,
+          reason: "Waiter has timed out"
+        }, getCircularReplacer())}`);
+        timeoutError.name = "TimeoutError";
+        throw timeoutError;
+      } else if (result.state !== WaiterState.SUCCESS) {
+        throw new Error(`${JSON.stringify(result, getCircularReplacer())}`);
+      }
+      return result;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/poller.js
+var runPolling, checkWarn403, createMessageFromResponse, exponentialBackoffWithJitter, randomInRange;
+var init_poller = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/poller.js"() {
+    init_circularReplacer();
+    init_sleep();
+    init_waiter();
+    runPolling = async ({ minDelay, maxDelay, maxWaitTime, abortController, client, abortSignal }, input, acceptorChecks) => {
+      const observedResponses = {};
+      const [minDelayMs, maxDelayMs] = [minDelay * 1e3, maxDelay * 1e3];
+      let currentAttempt = 0;
+      const waitUntil = Date.now() + maxWaitTime * 1e3;
+      const warn403Time = Date.now() + 6e4;
+      let didWarn403 = false;
+      while (true) {
+        if (currentAttempt > 0) {
+          const delayMs = exponentialBackoffWithJitter(minDelayMs, maxDelayMs, currentAttempt, waitUntil);
+          if (abortController?.signal?.aborted || abortSignal?.aborted) {
+            const message = "AbortController signal aborted.";
+            observedResponses[message] |= 0;
+            observedResponses[message] += 1;
+            return { state: WaiterState.ABORTED, observedResponses };
+          }
+          if (Date.now() + delayMs > waitUntil) {
+            return { state: WaiterState.TIMEOUT, observedResponses };
+          }
+          await sleep(delayMs / 1e3);
+        }
+        const { state: state2, reason } = await acceptorChecks(client, input);
+        if (reason) {
+          const message = createMessageFromResponse(reason);
+          observedResponses[message] |= 0;
+          observedResponses[message] += 1;
+        }
+        if (state2 !== WaiterState.RETRY) {
+          return { state: state2, reason, final: reason, observedResponses };
+        }
+        currentAttempt += 1;
+        if (!didWarn403 && Date.now() >= warn403Time) {
+          checkWarn403(observedResponses, client);
+          didWarn403 = true;
+        }
+      }
+    };
+    checkWarn403 = (observedResponses = {}, client) => {
+      const orderedErrors = Object.keys(observedResponses);
+      let maxCount = 0;
+      let count403 = 0;
+      for (const response of orderedErrors) {
+        const n3 = observedResponses[response] | 0;
+        maxCount = Math.max(n3, maxCount);
+        if (response.startsWith("403:")) {
+          count403 += n3;
+        }
+      }
+      const clientLogger = client?.config?.logger;
+      const warningLogger = typeof clientLogger?.warn === "function" && !clientLogger.constructor?.name?.includes?.("NoOpLogger") ? clientLogger : console;
+      if (count403 >= 3 || orderedErrors[orderedErrors.length - 1]?.startsWith("403:")) {
+        warningLogger.warn(`@smithy/util-waiter WARN - 403 status code encountered during waiter polling.`);
+      }
+    };
+    createMessageFromResponse = (reason) => {
+      const status = reason?.$response?.statusCode ?? reason?.$metadata?.httpStatusCode;
+      if (reason?.$responseBodyText) {
+        return `${status ? status + ": " : ""}Deserialization error for body: ${reason.$responseBodyText}`;
+      }
+      if (status) {
+        if (reason?.$response || reason?.message) {
+          return `${status ?? "Unknown"}: ${reason?.message}`;
+        }
+        return `${status}: OK`;
+      }
+      return String(reason?.message ?? JSON.stringify(reason, getCircularReplacer()) ?? "Unknown");
+    };
+    exponentialBackoffWithJitter = (minDelayMs, maxDelayMs, attempt, waitUntil) => {
+      const attemptCountCeiling = Math.log(maxDelayMs / minDelayMs) / Math.log(2) + 1;
+      if (attempt > attemptCountCeiling) {
+        return maxDelayMs;
+      }
+      const delay = minDelayMs * 2 ** (attempt - 1);
+      const capped = Math.min(delay, maxDelayMs);
+      const waitFor = randomInRange(minDelayMs, capped);
+      if (Date.now() + waitFor > waitUntil) {
+        const timeRemaining = waitUntil - Date.now();
+        return Math.max(0, timeRemaining - 500);
+      }
+      return waitFor;
+    };
+    randomInRange = (min, max) => min + Math.random() * (max - min);
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/validate.js
+var validateWaiterOptions;
+var init_validate = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/validate.js"() {
+    validateWaiterOptions = (options) => {
+      if (options.maxWaitTime <= 0) {
+        throw new Error(`WaiterConfiguration.maxWaitTime must be greater than 0`);
+      } else if (options.minDelay <= 0) {
+        throw new Error(`WaiterConfiguration.minDelay must be greater than 0`);
+      } else if (options.maxDelay <= 0) {
+        throw new Error(`WaiterConfiguration.maxDelay must be greater than 0`);
+      } else if (options.maxWaitTime <= options.minDelay) {
+        throw new Error(`WaiterConfiguration.maxWaitTime [${options.maxWaitTime}] must be greater than WaiterConfiguration.minDelay [${options.minDelay}] for this waiter`);
+      } else if (options.maxDelay < options.minDelay) {
+        throw new Error(`WaiterConfiguration.maxDelay [${options.maxDelay}] must be greater than WaiterConfiguration.minDelay [${options.minDelay}] for this waiter`);
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/createWaiter.js
+var abortTimeout, createWaiter;
+var init_createWaiter = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/createWaiter.js"() {
+    init_poller();
+    init_validate();
+    init_waiter();
+    abortTimeout = (abortSignal) => {
+      let onAbort;
+      const promise = new Promise((resolve) => {
+        onAbort = () => resolve({ state: WaiterState.ABORTED });
+        if (typeof abortSignal.addEventListener === "function") {
+          abortSignal.addEventListener("abort", onAbort);
+        } else {
+          abortSignal.onabort = onAbort;
+        }
+      });
+      return {
+        clearListener() {
+          if (typeof abortSignal.removeEventListener === "function") {
+            abortSignal.removeEventListener("abort", onAbort);
+          }
+        },
+        aborted: promise
+      };
+    };
+    createWaiter = async (options, input, acceptorChecks) => {
+      const params = {
+        ...waiterServiceDefaults,
+        ...options
+      };
+      validateWaiterOptions(params);
+      const exitConditions = [runPolling(params, input, acceptorChecks)];
+      const finalize = [];
+      if (options.abortSignal) {
+        const { aborted, clearListener } = abortTimeout(options.abortSignal);
+        finalize.push(clearListener);
+        exitConditions.push(aborted);
+      }
+      if (options.abortController?.signal) {
+        const { aborted, clearListener } = abortTimeout(options.abortController.signal);
+        finalize.push(clearListener);
+        exitConditions.push(aborted);
+      }
+      return Promise.race(exitConditions).then((result) => {
+        for (const fn of finalize) {
+          fn();
+        }
+        return result;
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client.js
+var Client;
+var init_client = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client.js"() {
+    init_MiddlewareStack();
+    Client = class {
+      config;
+      middlewareStack = constructStack();
+      initConfig;
+      handlers;
+      constructor(config) {
+        this.config = config;
+        const { protocol, protocolSettings } = config;
+        if (protocolSettings) {
+          if (typeof protocol === "function") {
+            config.protocol = new protocol(protocolSettings);
+          }
+        }
+      }
+      send(command5, optionsOrCb, cb) {
+        const options = typeof optionsOrCb !== "function" ? optionsOrCb : void 0;
+        const callback = typeof optionsOrCb === "function" ? optionsOrCb : cb;
+        const useHandlerCache = options === void 0 && this.config.cacheMiddleware === true;
+        let handler;
+        if (useHandlerCache) {
+          if (!this.handlers) {
+            this.handlers = /* @__PURE__ */ new WeakMap();
+          }
+          const handlers = this.handlers;
+          if (handlers.has(command5.constructor)) {
+            handler = handlers.get(command5.constructor);
+          } else {
+            handler = command5.resolveMiddleware(this.middlewareStack, this.config, options);
+            handlers.set(command5.constructor, handler);
+          }
+        } else {
+          delete this.handlers;
+          handler = command5.resolveMiddleware(this.middlewareStack, this.config, options);
+        }
+        if (callback) {
+          handler(command5).then((result) => callback(null, result.output), (err2) => callback(err2)).catch(() => {
+          });
+        } else {
+          return handler(command5).then((result) => result.output);
+        }
+      }
+      destroy() {
+        this.config?.requestHandler?.destroy?.();
+        delete this.handlers;
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/deref.js
+var deref;
+var init_deref = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/deref.js"() {
+    deref = (schemaRef) => {
+      if (typeof schemaRef === "function") {
+        return schemaRef();
+      }
+      return schemaRef;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/operation.js
+var operation;
+var init_operation = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/operation.js"() {
+    operation = (namespace, name, traits, input, output) => ({
+      name,
+      namespace,
+      traits,
+      input,
+      output
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaDeserializationMiddleware.js
+var schemaDeserializationMiddleware, findHeader;
+var init_schemaDeserializationMiddleware = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaDeserializationMiddleware.js"() {
+    init_transport();
+    init_operation();
+    schemaDeserializationMiddleware = (config) => (next, context2) => async (args) => {
+      const { response } = await next(args);
+      const { operationSchema } = getSmithyContext(context2);
+      const [, ns, n3, t8, i6, o3] = operationSchema ?? [];
+      try {
+        const parsed = await config.protocol.deserializeResponse(operation(ns, n3, t8, i6, o3), {
+          ...config,
+          ...context2
+        }, response);
+        return {
+          response,
+          output: parsed
+        };
+      } catch (error3) {
+        Object.defineProperty(error3, "$response", {
+          value: response,
+          enumerable: false,
+          writable: false,
+          configurable: false
+        });
+        if (!("$metadata" in error3)) {
+          const hint = `Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.`;
+          try {
+            error3.message += "\n  " + hint;
+          } catch (ignored) {
+            if (!context2.logger || context2.logger?.constructor?.name === "NoOpLogger") {
+              console.warn(hint);
+            } else {
+              context2.logger?.warn?.(hint);
+            }
+          }
+          if (typeof error3.$responseBodyText !== "undefined") {
+            if (error3.$response) {
+              error3.$response.body = error3.$responseBodyText;
+            }
+          }
+          try {
+            if (HttpResponse.isInstance(response)) {
+              const { headers = {}, statusCode } = response;
+              const headerEntries = Object.entries(headers);
+              error3.$metadata = {
+                httpStatusCode: statusCode,
+                requestId: findHeader(/^x-[\w-]+-request-?id$/, headerEntries),
+                extendedRequestId: findHeader(/^x-[\w-]+-id-2$/, headerEntries),
+                cfId: findHeader(/^x-[\w-]+-cf-id$/, headerEntries)
+              };
+            }
+          } catch (ignored) {
+          }
+        }
+        throw error3;
+      }
+    };
+    findHeader = (pattern, headers) => {
+      return (headers.find(([k5]) => {
+        return k5.match(pattern);
+      }) || [void 0, void 0])[1];
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaSerializationMiddleware.js
+var schemaSerializationMiddleware;
+var init_schemaSerializationMiddleware = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaSerializationMiddleware.js"() {
+    init_transport();
+    init_operation();
+    schemaSerializationMiddleware = (config) => (next, context2) => async (args) => {
+      const { operationSchema } = getSmithyContext(context2);
+      const [, ns, n3, t8, i6, o3] = operationSchema ?? [];
+      const endpoint = context2.endpointV2 ? async () => toEndpointV1(context2.endpointV2) : config.endpoint;
+      const request = await config.protocol.serializeRequest(operation(ns, n3, t8, i6, o3), args.input, {
+        ...config,
+        ...context2,
+        endpoint
+      });
+      return next({
+        ...args,
+        request
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/middleware/getSchemaSerdePlugin.js
+function getSchemaSerdePlugin(config) {
+  return {
+    applyToStack: (commandStack) => {
+      commandStack.add(schemaSerializationMiddleware(config), serializerMiddlewareOption);
+      commandStack.add(schemaDeserializationMiddleware(config), deserializerMiddlewareOption);
+      config.protocol.setSerdeContext(config);
+    }
+  };
+}
+var deserializerMiddlewareOption, serializerMiddlewareOption;
+var init_getSchemaSerdePlugin = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/getSchemaSerdePlugin.js"() {
+    init_schemaDeserializationMiddleware();
+    init_schemaSerializationMiddleware();
+    deserializerMiddlewareOption = {
+      name: "deserializerMiddleware",
+      step: "deserialize",
+      tags: ["DESERIALIZER"],
+      override: true
+    };
+    serializerMiddlewareOption = {
+      name: "serializerMiddleware",
+      step: "serialize",
+      tags: ["SERIALIZER"],
+      override: true
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/Schema.js
+var Schema;
+var init_Schema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/Schema.js"() {
+    Schema = class {
+      name;
+      namespace;
+      traits;
+      static assign(instance, values) {
+        const schema = Object.assign(instance, values);
+        return schema;
+      }
+      static [Symbol.hasInstance](lhs) {
+        const isPrototype = this.prototype.isPrototypeOf(lhs);
+        if (!isPrototype && typeof lhs === "object" && lhs !== null) {
+          const list2 = lhs;
+          return list2.symbol === this.symbol;
+        }
+        return isPrototype;
+      }
+      getName() {
+        return this.namespace + "#" + this.name;
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/ListSchema.js
+var ListSchema, list;
+var init_ListSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/ListSchema.js"() {
+    init_Schema();
+    ListSchema = class _ListSchema extends Schema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/lis");
+      valueSchema;
+      symbol = _ListSchema.symbol;
+    };
+    list = (namespace, name, traits, valueSchema) => Schema.assign(new ListSchema(), {
+      name,
+      namespace,
+      traits,
+      valueSchema
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/MapSchema.js
+var MapSchema, map;
+var init_MapSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/MapSchema.js"() {
+    init_Schema();
+    MapSchema = class _MapSchema extends Schema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/map");
+      keySchema;
+      valueSchema;
+      symbol = _MapSchema.symbol;
+    };
+    map = (namespace, name, traits, keySchema, valueSchema) => Schema.assign(new MapSchema(), {
+      name,
+      namespace,
+      traits,
+      keySchema,
+      valueSchema
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/OperationSchema.js
+var OperationSchema, op;
+var init_OperationSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/OperationSchema.js"() {
+    init_Schema();
+    OperationSchema = class _OperationSchema extends Schema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/ope");
+      input;
+      output;
+      symbol = _OperationSchema.symbol;
+    };
+    op = (namespace, name, traits, input, output) => Schema.assign(new OperationSchema(), {
+      name,
+      namespace,
+      traits,
+      input,
+      output
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/StructureSchema.js
+var StructureSchema, struct;
+var init_StructureSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/StructureSchema.js"() {
+    init_Schema();
+    StructureSchema = class _StructureSchema extends Schema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/str");
+      memberNames;
+      memberList;
+      symbol = _StructureSchema.symbol;
+    };
+    struct = (namespace, name, traits, memberNames, memberList) => Schema.assign(new StructureSchema(), {
+      name,
+      namespace,
+      traits,
+      memberNames,
+      memberList
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/ErrorSchema.js
+var ErrorSchema, error2;
+var init_ErrorSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/ErrorSchema.js"() {
+    init_Schema();
+    init_StructureSchema();
+    ErrorSchema = class _ErrorSchema extends StructureSchema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/err");
+      ctor;
+      symbol = _ErrorSchema.symbol;
+    };
+    error2 = (namespace, name, traits, memberNames, memberList, _ctor) => Schema.assign(new ErrorSchema(), {
+      name,
+      namespace,
+      traits,
+      memberNames,
+      memberList,
+      ctor: null
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/translateTraits.js
+function translateTraits(indicator) {
+  if (typeof indicator === "object") {
+    return indicator;
+  }
+  indicator = indicator | 0;
+  if (traitsCache[indicator]) {
+    return traitsCache[indicator];
+  }
+  const traits = {};
+  let i6 = 0;
+  for (const trait of [
+    "httpLabel",
+    "idempotent",
+    "idempotencyToken",
+    "sensitive",
+    "httpPayload",
+    "httpResponseCode",
+    "httpQueryParams"
+  ]) {
+    if ((indicator >> i6++ & 1) === 1) {
+      traits[trait] = 1;
+    }
+  }
+  return traitsCache[indicator] = traits;
+}
+var traitsCache;
+var init_translateTraits = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/translateTraits.js"() {
+    traitsCache = [];
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/NormalizedSchema.js
+function member(memberSchema, memberName) {
+  if (memberSchema instanceof NormalizedSchema) {
+    return Object.assign(memberSchema, {
+      memberName,
+      _isMemberSchema: true
+    });
+  }
+  const internalCtorAccess = NormalizedSchema;
+  return new internalCtorAccess(memberSchema, memberName);
+}
+var anno, simpleSchemaCacheN, simpleSchemaCacheS, NormalizedSchema, isMemberSchema, isStaticSchema;
+var init_NormalizedSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/NormalizedSchema.js"() {
+    init_deref();
+    init_translateTraits();
+    anno = {
+      it: /* @__PURE__ */ Symbol.for("@smithy/nor-struct-it"),
+      ns: /* @__PURE__ */ Symbol.for("@smithy/ns")
+    };
+    simpleSchemaCacheN = [];
+    simpleSchemaCacheS = {};
+    NormalizedSchema = class _NormalizedSchema {
+      ref;
+      memberName;
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/nor");
+      symbol = _NormalizedSchema.symbol;
+      name;
+      schema;
+      _isMemberSchema;
+      traits;
+      memberTraits;
+      normalizedTraits;
+      constructor(ref, memberName) {
+        this.ref = ref;
+        this.memberName = memberName;
+        const traitStack = [];
+        let _ref = ref;
+        let schema = ref;
+        this._isMemberSchema = false;
+        while (isMemberSchema(_ref)) {
+          traitStack.push(_ref[1]);
+          _ref = _ref[0];
+          schema = deref(_ref);
+          this._isMemberSchema = true;
+        }
+        if (traitStack.length > 0) {
+          this.memberTraits = {};
+          for (let i6 = traitStack.length - 1; i6 >= 0; --i6) {
+            const traitSet = traitStack[i6];
+            Object.assign(this.memberTraits, translateTraits(traitSet));
+          }
+        } else {
+          this.memberTraits = 0;
+        }
+        if (schema instanceof _NormalizedSchema) {
+          const computedMemberTraits = this.memberTraits;
+          Object.assign(this, schema);
+          this.memberTraits = Object.assign({}, computedMemberTraits, schema.getMemberTraits(), this.getMemberTraits());
+          this.normalizedTraits = void 0;
+          this.memberName = memberName ?? schema.memberName;
+          return;
+        }
+        this.schema = deref(schema);
+        if (isStaticSchema(this.schema)) {
+          this.name = `${this.schema[1]}#${this.schema[2]}`;
+          this.traits = this.schema[3];
+        } else {
+          this.name = this.memberName ?? String(schema);
+          this.traits = 0;
+        }
+        if (this._isMemberSchema && !memberName) {
+          throw new Error(`@smithy/core/schema - NormalizedSchema member init ${this.getName(true)} missing member name.`);
+        }
+      }
+      static [Symbol.hasInstance](lhs) {
+        const isPrototype = this.prototype.isPrototypeOf(lhs);
+        if (!isPrototype && typeof lhs === "object" && lhs !== null) {
+          const ns = lhs;
+          return ns.symbol === this.symbol;
+        }
+        return isPrototype;
+      }
+      static of(ref) {
+        const keyAble = typeof ref === "function" || typeof ref === "object" && ref !== null;
+        if (typeof ref === "number") {
+          if (simpleSchemaCacheN[ref]) {
+            return simpleSchemaCacheN[ref];
+          }
+        } else if (typeof ref === "string") {
+          if (simpleSchemaCacheS[ref]) {
+            return simpleSchemaCacheS[ref];
+          }
+        } else if (keyAble) {
+          if (ref[anno.ns]) {
+            return ref[anno.ns];
+          }
+        }
+        const sc = deref(ref);
+        if (sc instanceof _NormalizedSchema) {
+          return sc;
+        }
+        if (isMemberSchema(sc)) {
+          const [ns2, traits] = sc;
+          if (ns2 instanceof _NormalizedSchema) {
+            Object.assign(ns2.getMergedTraits(), translateTraits(traits));
+            return ns2;
+          }
+          throw new Error(`@smithy/core/schema - may not init unwrapped member schema=${JSON.stringify(ref, null, 2)}.`);
+        }
+        const ns = new _NormalizedSchema(sc);
+        if (keyAble) {
+          return ref[anno.ns] = ns;
+        }
+        if (typeof sc === "string") {
+          return simpleSchemaCacheS[sc] = ns;
+        }
+        if (typeof sc === "number") {
+          return simpleSchemaCacheN[sc] = ns;
+        }
+        return ns;
+      }
+      getSchema() {
+        const sc = this.schema;
+        if (Array.isArray(sc) && sc[0] === 0) {
+          return sc[4];
+        }
+        return sc;
+      }
+      getName(withNamespace = false) {
+        const { name } = this;
+        const short = !withNamespace && name && name.includes("#");
+        return short ? name.split("#")[1] : name || void 0;
+      }
+      getMemberName() {
+        return this.memberName;
+      }
+      isMemberSchema() {
+        return this._isMemberSchema;
+      }
+      isListSchema() {
+        const sc = this.getSchema();
+        return typeof sc === "number" ? sc >= 64 && sc < 128 : sc[0] === 1;
+      }
+      isMapSchema() {
+        const sc = this.getSchema();
+        return typeof sc === "number" ? sc >= 128 && sc <= 255 : sc[0] === 2;
+      }
+      isStructSchema() {
+        const sc = this.getSchema();
+        if (typeof sc !== "object") {
+          return false;
+        }
+        const id = sc[0];
+        return id === 3 || id === -3 || id === 4;
+      }
+      isUnionSchema() {
+        const sc = this.getSchema();
+        if (typeof sc !== "object") {
+          return false;
+        }
+        return sc[0] === 4;
+      }
+      isBlobSchema() {
+        const sc = this.getSchema();
+        return sc === 21 || sc === 42;
+      }
+      isTimestampSchema() {
+        const sc = this.getSchema();
+        return typeof sc === "number" && sc >= 4 && sc <= 7;
+      }
+      isUnitSchema() {
+        return this.getSchema() === "unit";
+      }
+      isDocumentSchema() {
+        return this.getSchema() === 15;
+      }
+      isStringSchema() {
+        return this.getSchema() === 0;
+      }
+      isBooleanSchema() {
+        return this.getSchema() === 2;
+      }
+      isNumericSchema() {
+        return this.getSchema() === 1;
+      }
+      isBigIntegerSchema() {
+        return this.getSchema() === 17;
+      }
+      isBigDecimalSchema() {
+        return this.getSchema() === 19;
+      }
+      isStreaming() {
+        const { streaming } = this.getMergedTraits();
+        return !!streaming || this.getSchema() === 42;
+      }
+      isIdempotencyToken() {
+        return !!this.getMergedTraits().idempotencyToken;
+      }
+      getMergedTraits() {
+        return this.normalizedTraits ?? (this.normalizedTraits = {
+          ...this.getOwnTraits(),
+          ...this.getMemberTraits()
+        });
+      }
+      getMemberTraits() {
+        return translateTraits(this.memberTraits);
+      }
+      getOwnTraits() {
+        return translateTraits(this.traits);
+      }
+      getKeySchema() {
+        const [isDoc, isMap] = [this.isDocumentSchema(), this.isMapSchema()];
+        if (!isDoc && !isMap) {
+          throw new Error(`@smithy/core/schema - cannot get key for non-map: ${this.getName(true)}`);
+        }
+        const schema = this.getSchema();
+        const memberSchema = isDoc ? 15 : schema[4] ?? 0;
+        return member([memberSchema, 0], "key");
+      }
+      getValueSchema() {
+        const sc = this.getSchema();
+        const [isDoc, isMap, isList] = [this.isDocumentSchema(), this.isMapSchema(), this.isListSchema()];
+        const memberSchema = typeof sc === "number" ? 63 & sc : sc && typeof sc === "object" && (isMap || isList) ? sc[3 + sc[0]] : isDoc ? 15 : void 0;
+        if (memberSchema != null) {
+          return member([memberSchema, 0], isMap ? "value" : "member");
+        }
+        throw new Error(`@smithy/core/schema - ${this.getName(true)} has no value member.`);
+      }
+      getMemberSchema(memberName) {
+        const struct2 = this.getSchema();
+        if (this.isStructSchema() && struct2[4].includes(memberName)) {
+          const i6 = struct2[4].indexOf(memberName);
+          const memberSchema = struct2[5][i6];
+          return member(isMemberSchema(memberSchema) ? memberSchema : [memberSchema, 0], memberName);
+        }
+        if (this.isDocumentSchema()) {
+          return member([15, 0], memberName);
+        }
+        throw new Error(`@smithy/core/schema - ${this.getName(true)} has no member=${memberName}.`);
+      }
+      getMemberSchemas() {
+        const buffer = {};
+        try {
+          for (const [k5, v] of this.structIterator()) {
+            buffer[k5] = v;
+          }
+        } catch (ignored) {
+        }
+        return buffer;
+      }
+      getEventStreamMember() {
+        if (this.isStructSchema()) {
+          for (const [memberName, memberSchema] of this.structIterator()) {
+            if (memberSchema.isStreaming() && memberSchema.isStructSchema()) {
+              return memberName;
+            }
+          }
+        }
+        return "";
+      }
+      *structIterator() {
+        if (this.isUnitSchema()) {
+          return;
+        }
+        if (!this.isStructSchema()) {
+          throw new Error("@smithy/core/schema - cannot iterate non-struct schema.");
+        }
+        const struct2 = this.getSchema();
+        const z = struct2[4].length;
+        let it = struct2[anno.it];
+        if (it && z === it.length) {
+          yield* it;
+          return;
+        }
+        it = Array(z);
+        for (let i6 = 0; i6 < z; ++i6) {
+          const k5 = struct2[4][i6];
+          const v = member([struct2[5][i6], 0], k5);
+          yield it[i6] = [k5, v];
+        }
+        struct2[anno.it] = it;
+      }
+    };
+    isMemberSchema = (sc) => Array.isArray(sc) && sc.length === 2;
+    isStaticSchema = (sc) => Array.isArray(sc) && sc.length >= 5;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/SimpleSchema.js
+var SimpleSchema, sim, simAdapter;
+var init_SimpleSchema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/SimpleSchema.js"() {
+    init_Schema();
+    SimpleSchema = class _SimpleSchema extends Schema {
+      static symbol = /* @__PURE__ */ Symbol.for("@smithy/sim");
+      schemaRef;
+      symbol = _SimpleSchema.symbol;
+    };
+    sim = (namespace, name, schemaRef, traits) => Schema.assign(new SimpleSchema(), {
+      name,
+      namespace,
+      traits,
+      schemaRef
+    });
+    simAdapter = (namespace, name, traits, schemaRef) => Schema.assign(new SimpleSchema(), {
+      name,
+      namespace,
+      traits,
+      schemaRef
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/schemas/sentinels.js
+var SCHEMA;
+var init_sentinels = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/sentinels.js"() {
+    SCHEMA = {
+      BLOB: 21,
+      STREAMING_BLOB: 42,
+      BOOLEAN: 2,
+      STRING: 0,
+      NUMERIC: 1,
+      BIG_INTEGER: 17,
+      BIG_DECIMAL: 19,
+      DOCUMENT: 15,
+      TIMESTAMP_DEFAULT: 4,
+      TIMESTAMP_DATE_TIME: 5,
+      TIMESTAMP_HTTP_DATE: 6,
+      TIMESTAMP_EPOCH_SECONDS: 7,
+      LIST_MODIFIER: 64,
+      MAP_MODIFIER: 128
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/TypeRegistry.js
+var TypeRegistry;
+var init_TypeRegistry = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/TypeRegistry.js"() {
+    TypeRegistry = class _TypeRegistry {
+      namespace;
+      schemas;
+      exceptions;
+      static registries = /* @__PURE__ */ new Map();
+      constructor(namespace, schemas = /* @__PURE__ */ new Map(), exceptions = /* @__PURE__ */ new Map()) {
+        this.namespace = namespace;
+        this.schemas = schemas;
+        this.exceptions = exceptions;
+        if (!_TypeRegistry.registries.has(namespace)) {
+          _TypeRegistry.registries.set(namespace, this);
+        }
+      }
+      static for(namespace) {
+        return _TypeRegistry.registries.get(namespace) ?? new _TypeRegistry(namespace);
+      }
+      copyFrom(other) {
+        const { schemas, exceptions } = this;
+        for (const [k5, v] of other.schemas) {
+          if (!schemas.has(k5)) {
+            schemas.set(k5, v);
+          }
+        }
+        for (const [k5, v] of other.exceptions) {
+          if (!exceptions.has(k5)) {
+            exceptions.set(k5, v);
+          }
+        }
+      }
+      register(shapeId, schema) {
+        const qualifiedName = this.normalizeShapeId(shapeId);
+        for (const r6 of [this, _TypeRegistry.for(qualifiedName.split("#")[0])]) {
+          if (!r6.schemas.has(qualifiedName)) {
+            r6.schemas.set(qualifiedName, schema);
+          }
+        }
+      }
+      getSchema(shapeId) {
+        const id = this.normalizeShapeId(shapeId);
+        if (!this.schemas.has(id)) {
+          if (!shapeId.includes("#")) {
+            const suffix = "#" + shapeId;
+            const candidates = [];
+            for (const [shapeId2, schema] of this.schemas.entries()) {
+              if (shapeId2.endsWith(suffix)) {
+                candidates.push(schema);
+              }
+            }
+            if (candidates.length === 1) {
+              return candidates[0];
+            }
+          }
+          throw new Error(`@smithy/core/schema - schema not found for ${id}`);
+        }
+        return this.schemas.get(id);
+      }
+      registerError(es, ctor) {
+        const $error = es;
+        const ns = $error[1];
+        const qualifiedName = ns + "#" + $error[2];
+        if (!ctor.hasOwnProperty?.("shapeId")) {
+          ctor.shapeId = qualifiedName;
+        }
+        for (const r6 of [this, _TypeRegistry.for(ns)]) {
+          if (!r6.schemas.has(qualifiedName) && !r6.exceptions.has($error)) {
+            r6.schemas.set(qualifiedName, $error);
+            r6.exceptions.set($error, ctor);
+          }
+        }
+      }
+      getErrorCtor(es) {
+        const $error = es;
+        if (this.exceptions.has($error)) {
+          return this.exceptions.get($error);
+        }
+        const registry = _TypeRegistry.for($error[1]);
+        return registry.exceptions.get($error);
+      }
+      getBaseException() {
+        for (const exceptionKey of this.exceptions.keys()) {
+          if (Array.isArray(exceptionKey)) {
+            const [, ns, name] = exceptionKey;
+            const id = ns + "#" + name;
+            if (id.startsWith("smithy.ts.sdk.synthetic.") && id.endsWith("ServiceException")) {
+              return exceptionKey;
+            }
+          }
+        }
+        return void 0;
+      }
+      find(predicate) {
+        for (const schema of this.schemas.values()) {
+          if (predicate(schema)) {
+            return schema;
+          }
+        }
+        return void 0;
+      }
+      clear() {
+        this.schemas.clear();
+        this.exceptions.clear();
+      }
+      normalizeShapeId(shapeId) {
+        if (shapeId.includes("#")) {
+          return shapeId;
+        }
+        return this.namespace + "#" + shapeId;
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/schema/index.js
+var schema_exports = {};
+__export(schema_exports, {
+  ErrorSchema: () => ErrorSchema,
+  ListSchema: () => ListSchema,
+  MapSchema: () => MapSchema,
+  NormalizedSchema: () => NormalizedSchema,
+  OperationSchema: () => OperationSchema,
+  SCHEMA: () => SCHEMA,
+  Schema: () => Schema,
+  SimpleSchema: () => SimpleSchema,
+  StructureSchema: () => StructureSchema,
+  TypeRegistry: () => TypeRegistry,
+  deref: () => deref,
+  deserializerMiddlewareOption: () => deserializerMiddlewareOption,
+  error: () => error2,
+  getSchemaSerdePlugin: () => getSchemaSerdePlugin,
+  isStaticSchema: () => isStaticSchema,
+  list: () => list,
+  map: () => map,
+  op: () => op,
+  operation: () => operation,
+  serializerMiddlewareOption: () => serializerMiddlewareOption,
+  sim: () => sim,
+  simAdapter: () => simAdapter,
+  simpleSchemaCacheN: () => simpleSchemaCacheN,
+  simpleSchemaCacheS: () => simpleSchemaCacheS,
+  struct: () => struct,
+  traitsCache: () => traitsCache,
+  translateTraits: () => translateTraits
+});
+var init_schema = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/schema/index.js"() {
+    init_deref();
+    init_getSchemaSerdePlugin();
+    init_ListSchema();
+    init_MapSchema();
+    init_OperationSchema();
+    init_operation();
+    init_ErrorSchema();
+    init_NormalizedSchema();
+    init_Schema();
+    init_SimpleSchema();
+    init_StructureSchema();
+    init_sentinels();
+    init_translateTraits();
+    init_TypeRegistry();
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/schemaLogFilter.js
+function schemaLogFilter(schema, data) {
+  if (data == null) {
+    return data;
+  }
+  const ns = NormalizedSchema.of(schema);
+  if (ns.getMergedTraits().sensitive) {
+    return SENSITIVE_STRING;
+  }
+  if (ns.isListSchema()) {
+    const valueSchema = ns.getValueSchema();
+    if (valueSchema.getMergedTraits().sensitive) {
+      return SENSITIVE_STRING;
+    }
+    if (Array.isArray(data)) {
+      return data.map((value) => schemaLogFilter(valueSchema, value));
+    }
+  } else if (ns.isMapSchema()) {
+    const valueSchema = ns.getValueSchema();
+    if (ns.getKeySchema().getMergedTraits().sensitive || valueSchema.getMergedTraits().sensitive) {
+      return SENSITIVE_STRING;
+    }
+    if (typeof data === "object") {
+      return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, schemaLogFilter(valueSchema, value)]));
+    }
+  } else if (ns.isStructSchema() && typeof data === "object") {
+    const object = data;
+    const newObject = {};
+    for (const [member2, memberNs] of ns.structIterator()) {
+      if (object[member2] != null) {
+        newObject[member2] = schemaLogFilter(memberNs, object[member2]);
+      }
+    }
+    return newObject;
+  }
+  return data;
+}
+var SENSITIVE_STRING;
+var init_schemaLogFilter = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/schemaLogFilter.js"() {
+    init_schema();
+    SENSITIVE_STRING = "***SensitiveInformation***";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/command.js
+var import_types5, operationEventStreamMarker, Command2, ClassBuilder;
+var init_command = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/command.js"() {
+    import_types5 = __toESM(require_dist_cjs());
+    init_MiddlewareStack();
+    init_schemaLogFilter();
+    init_schema();
+    operationEventStreamMarker = /* @__PURE__ */ Symbol.for("@smithy/op-event-stream");
+    Command2 = class {
+      middlewareStack = constructStack();
+      schema;
+      static classBuilder() {
+        return new ClassBuilder();
+      }
+      resolveMiddlewareWithContext(clientStack, configuration, options, { middlewareFn, clientName, commandName, inputFilterSensitiveLog, outputFilterSensitiveLog, smithyContext, additionalContext, CommandCtor }) {
+        for (const mw of middlewareFn.bind(this)(CommandCtor, clientStack, configuration, options)) {
+          this.middlewareStack.use(mw);
+        }
+        const stack = clientStack.concat(this.middlewareStack);
+        const { logger: logger2 } = configuration;
+        const additionalSmithyContext = additionalContext[import_types5.SMITHY_CONTEXT_KEY];
+        const handlerExecutionContext = {
+          logger: logger2,
+          clientName,
+          commandName,
+          inputFilterSensitiveLog,
+          outputFilterSensitiveLog,
+          ...additionalContext,
+          [import_types5.SMITHY_CONTEXT_KEY]: {
+            ...additionalSmithyContext,
+            commandInstance: this,
+            ...smithyContext,
+            ...options?.metricsRecorder === void 0 ? {} : { metricsRecorder: options.metricsRecorder },
+            ...options?.abortSignal === void 0 ? {} : { abortSignal: options.abortSignal }
+          }
+        };
+        const { requestHandler } = configuration;
+        let requestOptions = options ?? {};
+        if (requestOptions.metricsRecorder) {
+          requestOptions = { ...requestOptions };
+          delete requestOptions.metricsRecorder;
+        }
+        let isEventStream;
+        const schema = this.schema;
+        const marker = schema?.[operationEventStreamMarker];
+        if (marker !== void 0) {
+          isEventStream = marker;
+        } else if (schema) {
+          if (Array.isArray(schema) && schema[0] === 9) {
+            const [, , , , input$, output$] = schema;
+            isEventStream = schema[operationEventStreamMarker] = Boolean(NormalizedSchema.of(input$).getEventStreamMember() || NormalizedSchema.of(output$).getEventStreamMember());
+          }
+        }
+        if (isEventStream) {
+          requestOptions = {
+            isEventStream,
+            ...requestOptions
+          };
+        }
+        return stack.resolve((request) => requestHandler.handle(request.request, requestOptions), handlerExecutionContext);
+      }
+    };
+    ClassBuilder = class {
+      _init = () => {
+      };
+      _ep = {};
+      _middlewareFn = () => [];
+      _commandName = "";
+      _clientName = "";
+      _additionalContext = {};
+      _smithyContext = {};
+      _inputFilterSensitiveLog = void 0;
+      _outputFilterSensitiveLog = void 0;
+      _serializer = null;
+      _deserializer = null;
+      _operationSchema;
+      init(cb) {
+        this._init = cb;
+      }
+      ep(endpointParameterInstructions) {
+        this._ep = endpointParameterInstructions;
+        return this;
+      }
+      m(middlewareSupplier) {
+        this._middlewareFn = middlewareSupplier;
+        return this;
+      }
+      s(service, operation2, smithyContext = {}) {
+        this._smithyContext = {
+          service,
+          operation: operation2,
+          ...smithyContext
+        };
+        return this;
+      }
+      c(additionalContext = {}) {
+        this._additionalContext = additionalContext;
+        return this;
+      }
+      n(clientName, commandName) {
+        this._clientName = clientName;
+        this._commandName = commandName;
+        return this;
+      }
+      f(inputFilter = (_) => _, outputFilter = (_) => _) {
+        this._inputFilterSensitiveLog = inputFilter;
+        this._outputFilterSensitiveLog = outputFilter;
+        return this;
+      }
+      ser(serializer) {
+        this._serializer = serializer;
+        return this;
+      }
+      de(deserializer) {
+        this._deserializer = deserializer;
+        return this;
+      }
+      sc(operation2) {
+        this._operationSchema = operation2;
+        this._smithyContext.operationSchema = operation2;
+        return this;
+      }
+      build() {
+        const closure = this;
+        let CommandRef;
+        return CommandRef = class extends Command2 {
+          input;
+          static getEndpointParameterInstructions() {
+            return closure._ep;
+          }
+          constructor(...[input]) {
+            super();
+            this.input = input ?? {};
+            closure._init(this);
+            this.schema = closure._operationSchema;
+          }
+          resolveMiddleware(stack, configuration, options) {
+            const op2 = closure._operationSchema;
+            const input = op2?.[4] ?? op2?.input;
+            const output = op2?.[5] ?? op2?.output;
+            return this.resolveMiddlewareWithContext(stack, configuration, options, {
+              CommandCtor: CommandRef,
+              middlewareFn: closure._middlewareFn,
+              clientName: closure._clientName,
+              commandName: closure._commandName,
+              inputFilterSensitiveLog: closure._inputFilterSensitiveLog ?? (op2 ? schemaLogFilter.bind(null, input) : (_) => _),
+              outputFilterSensitiveLog: closure._outputFilterSensitiveLog ?? (op2 ? schemaLogFilter.bind(null, output) : (_) => _),
+              smithyContext: closure._smithyContext,
+              additionalContext: closure._additionalContext
+            });
+          }
+          serialize = closure._serializer;
+          deserialize = closure._deserializer;
+        };
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/constants.js
+var SENSITIVE_STRING2;
+var init_constants = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/constants.js"() {
+    SENSITIVE_STRING2 = "***SensitiveInformation***";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/create-aggregated-client.js
+var createAggregatedClient;
+var init_create_aggregated_client = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/create-aggregated-client.js"() {
+    createAggregatedClient = (commands5, Client2, options) => {
+      for (const [command5, CommandCtor] of Object.entries(commands5)) {
+        const methodImpl = async function(args, optionsOrCb, cb) {
+          const command6 = new CommandCtor(args);
+          if (typeof optionsOrCb === "function") {
+            this.send(command6, optionsOrCb);
+          } else if (typeof cb === "function") {
+            if (typeof optionsOrCb !== "object") {
+              throw new Error(`Expected http options but got ${typeof optionsOrCb}`);
+            }
+            this.send(command6, optionsOrCb || {}, cb);
+          } else {
+            return this.send(command6, optionsOrCb);
+          }
+        };
+        const methodName = (command5[0].toLowerCase() + command5.slice(1)).replace(/Command$/, "");
+        Client2.prototype[methodName] = methodImpl;
+      }
+      const { paginators = {}, waiters = {} } = options ?? {};
+      for (const [paginatorName, paginatorFn] of Object.entries(paginators)) {
+        if (Client2.prototype[paginatorName] === void 0) {
+          Client2.prototype[paginatorName] = function(commandInput = {}, paginationConfiguration, ...rest) {
+            return paginatorFn({
+              ...paginationConfiguration,
+              client: this
+            }, commandInput, ...rest);
+          };
+        }
+      }
+      for (const [waiterName, waiterFn] of Object.entries(waiters)) {
+        if (Client2.prototype[waiterName] === void 0) {
+          Client2.prototype[waiterName] = async function(commandInput = {}, waiterConfiguration, ...rest) {
+            let config = waiterConfiguration;
+            if (typeof waiterConfiguration === "number") {
+              config = {
+                maxWaitTime: waiterConfiguration
+              };
+            }
+            return waiterFn({
+              ...config,
+              client: this
+            }, commandInput, ...rest);
+          };
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/exceptions.js
+var ServiceException, decorateServiceException;
+var init_exceptions = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/exceptions.js"() {
+    ServiceException = class _ServiceException extends Error {
+      static shapeId = "smithy.ts.sdk.synthetic.nonamespace.client#ServiceException";
+      $fault;
+      $response;
+      $retryable;
+      $metadata;
+      constructor(options) {
+        super(options.message);
+        Object.setPrototypeOf(this, Object.getPrototypeOf(this).constructor.prototype);
+        this.name = options.name;
+        this.$fault = options.$fault;
+        this.$metadata = options.$metadata;
+      }
+      static isInstance(value) {
+        if (!value) {
+          return false;
+        }
+        const candidate = value;
+        return _ServiceException.prototype.isPrototypeOf(candidate) || Boolean(candidate.$fault) && Boolean(candidate.$metadata) && (candidate.$fault === "client" || candidate.$fault === "server");
+      }
+      static [Symbol.hasInstance](instance) {
+        if (!instance) {
+          return false;
+        }
+        const candidate = instance;
+        if (this === _ServiceException) {
+          return _ServiceException.isInstance(instance);
+        }
+        if (_ServiceException.isInstance(instance)) {
+          if (this.prototype.isPrototypeOf(instance)) {
+            return true;
+          }
+          const targetId = Object.prototype.hasOwnProperty.call(this, "shapeId") ? this.shapeId : void 0;
+          let candidateHasShapeId = false;
+          if (targetId) {
+            let proto = Object.getPrototypeOf(candidate);
+            while (proto && proto !== Object.prototype) {
+              const ctor = proto.constructor;
+              const candidateId = ctor !== _ServiceException && Object.prototype.hasOwnProperty.call(ctor, "shapeId") ? ctor?.shapeId : void 0;
+              if (candidateId) {
+                candidateHasShapeId = true;
+                if (candidateId === targetId) {
+                  return true;
+                }
+              }
+              proto = Object.getPrototypeOf(proto);
+            }
+          }
+          if (targetId && candidateHasShapeId) {
+            return false;
+          }
+          const targetName = this.name;
+          if (targetName && targetName.length >= 6) {
+            if (candidate.name === targetName) {
+              return true;
+            }
+            let proto = Object.getPrototypeOf(candidate);
+            while (proto && proto !== Object.prototype) {
+              const ctorName = proto.constructor?.name;
+              if (ctorName && ctorName !== "Error" && ctorName === targetName) {
+                return true;
+              }
+              proto = Object.getPrototypeOf(proto);
+            }
+          }
+        }
+        return false;
+      }
+    };
+    decorateServiceException = (exception, additions = {}) => {
+      Object.entries(additions).filter(([, v]) => v !== void 0).forEach(([k5, v]) => {
+        if (exception[k5] == void 0 || exception[k5] === "") {
+          exception[k5] = v;
+        }
+      });
+      const message = exception.message || exception.Message || "UnknownError";
+      exception.message = message;
+      delete exception.Message;
+      return exception;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/default-error-handler.js
+var throwDefaultError, withBaseException, deserializeMetadata;
+var init_default_error_handler = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/default-error-handler.js"() {
+    init_exceptions();
+    throwDefaultError = ({ output, parsedBody, exceptionCtor, errorCode }) => {
+      const $metadata = deserializeMetadata(output);
+      const statusCode = $metadata.httpStatusCode ? $metadata.httpStatusCode + "" : void 0;
+      const response = new exceptionCtor({
+        name: parsedBody?.code || parsedBody?.Code || errorCode || statusCode || "UnknownError",
+        $fault: "client",
+        $metadata
+      });
+      throw decorateServiceException(response, parsedBody);
+    };
+    withBaseException = (ExceptionCtor) => {
+      return ({ output, parsedBody, errorCode }) => {
+        throwDefaultError({ output, parsedBody, exceptionCtor: ExceptionCtor, errorCode });
+      };
+    };
+    deserializeMetadata = (output) => ({
+      httpStatusCode: output.statusCode,
+      requestId: output.headers["x-amzn-requestid"] ?? output.headers["x-amzn-request-id"] ?? output.headers["x-amz-request-id"],
+      extendedRequestId: output.headers["x-amz-id-2"],
+      cfId: output.headers["x-amz-cf-id"]
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/defaults-mode.js
+var loadConfigsForDefaultMode;
+var init_defaults_mode = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/defaults-mode.js"() {
+    loadConfigsForDefaultMode = (mode) => {
+      switch (mode) {
+        case "standard":
+          return {
+            retryMode: "standard",
+            connectionTimeout: 3100
+          };
+        case "in-region":
+          return {
+            retryMode: "standard",
+            connectionTimeout: 1100
+          };
+        case "cross-region":
+          return {
+            retryMode: "standard",
+            connectionTimeout: 3100
+          };
+        case "mobile":
+          return {
+            retryMode: "standard",
+            connectionTimeout: 3e4
+          };
+        default:
+          return {};
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/emitWarningIfUnsupportedVersion.js
+var warningEmitted, emitWarningIfUnsupportedVersion;
+var init_emitWarningIfUnsupportedVersion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/emitWarningIfUnsupportedVersion.js"() {
+    warningEmitted = false;
+    emitWarningIfUnsupportedVersion = (version) => {
+      if (version && !warningEmitted && parseInt(version.substring(1, version.indexOf("."))) < 16) {
+        warningEmitted = true;
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/checksum.js
+var import_types6, knownAlgorithms, getChecksumConfiguration, resolveChecksumRuntimeConfig;
+var init_checksum = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/checksum.js"() {
+    init_transport();
+    import_types6 = __toESM(require_dist_cjs());
+    knownAlgorithms = Object.values(import_types6.AlgorithmId);
+    getChecksumConfiguration = (runtimeConfig) => {
+      const checksumAlgorithms = [];
+      for (const id in import_types6.AlgorithmId) {
+        if (!hasOwn(import_types6.AlgorithmId, id)) {
+          continue;
+        }
+        const algorithmId = import_types6.AlgorithmId[id];
+        if (runtimeConfig[algorithmId] === void 0) {
+          continue;
+        }
+        checksumAlgorithms.push({
+          algorithmId: () => algorithmId,
+          checksumConstructor: () => runtimeConfig[algorithmId]
+        });
+      }
+      for (const [id, ChecksumCtor] of Object.entries(runtimeConfig.checksumAlgorithms ?? {})) {
+        checksumAlgorithms.push({
+          algorithmId: () => id,
+          checksumConstructor: () => ChecksumCtor
+        });
+      }
+      return {
+        addChecksumAlgorithm(algo) {
+          runtimeConfig.checksumAlgorithms = runtimeConfig.checksumAlgorithms ?? {};
+          const id = algo.algorithmId();
+          const ctor = algo.checksumConstructor();
+          if (knownAlgorithms.includes(id)) {
+            runtimeConfig.checksumAlgorithms[id.toUpperCase()] = ctor;
+          } else {
+            runtimeConfig.checksumAlgorithms[id] = ctor;
+          }
+          checksumAlgorithms.push(algo);
+        },
+        checksumAlgorithms() {
+          return checksumAlgorithms;
+        }
+      };
+    };
+    resolveChecksumRuntimeConfig = (clientConfig) => {
+      const runtimeConfig = {};
+      clientConfig.checksumAlgorithms().forEach((checksumAlgorithm) => {
+        const id = checksumAlgorithm.algorithmId();
+        if (knownAlgorithms.includes(id)) {
+          runtimeConfig[id] = checksumAlgorithm.checksumConstructor();
+        }
+      });
+      return runtimeConfig;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/retry.js
+var getRetryConfiguration, resolveRetryRuntimeConfig;
+var init_retry = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/retry.js"() {
+    getRetryConfiguration = (runtimeConfig) => {
+      return {
+        setRetryStrategy(retryStrategy) {
+          runtimeConfig.retryStrategy = retryStrategy;
+        },
+        retryStrategy() {
+          return runtimeConfig.retryStrategy;
+        }
+      };
+    };
+    resolveRetryRuntimeConfig = (retryStrategyConfiguration) => {
+      const runtimeConfig = {};
+      runtimeConfig.retryStrategy = retryStrategyConfiguration.retryStrategy();
+      return runtimeConfig;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/defaultExtensionConfiguration.js
+var getDefaultExtensionConfiguration, getDefaultClientConfiguration, resolveDefaultRuntimeConfig;
+var init_defaultExtensionConfiguration = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/defaultExtensionConfiguration.js"() {
+    init_checksum();
+    init_retry();
+    getDefaultExtensionConfiguration = (runtimeConfig) => {
+      return Object.assign(getChecksumConfiguration(runtimeConfig), getRetryConfiguration(runtimeConfig));
+    };
+    getDefaultClientConfiguration = getDefaultExtensionConfiguration;
+    resolveDefaultRuntimeConfig = (config) => {
+      return Object.assign(resolveChecksumRuntimeConfig(config), resolveRetryRuntimeConfig(config));
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-array-if-single-item.js
+var getArrayIfSingleItem;
+var init_get_array_if_single_item = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-array-if-single-item.js"() {
+    getArrayIfSingleItem = (mayBeArray) => Array.isArray(mayBeArray) ? mayBeArray : [mayBeArray];
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-value-from-text-node.js
+var getValueFromTextNode;
+var init_get_value_from_text_node = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-value-from-text-node.js"() {
+    init_transport();
+    getValueFromTextNode = (obj) => {
+      const textNodeName = "#text";
+      for (const key in obj) {
+        if (!hasOwn(obj, key)) {
+          continue;
+        }
+        if (obj[key][textNodeName] !== void 0) {
+          obj[key] = obj[key][textNodeName];
+        } else if (typeof obj[key] === "object" && obj[key] !== null) {
+          obj[key] = getValueFromTextNode(obj[key]);
+        }
+      }
+      return obj;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/is-serializable-header-value.js
+var isSerializableHeaderValue;
+var init_is_serializable_header_value = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/is-serializable-header-value.js"() {
+    isSerializableHeaderValue = (value) => {
+      return value != null;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/NoOpLogger.js
+var NoOpLogger;
+var init_NoOpLogger = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/NoOpLogger.js"() {
+    NoOpLogger = class {
+      trace() {
+      }
+      debug() {
+      }
+      info() {
+      }
+      warn() {
+      }
+      error() {
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/object-mapping.js
+function map2(arg0, arg1, arg2) {
+  let target;
+  let filter;
+  let instructions;
+  if (typeof arg1 === "undefined" && typeof arg2 === "undefined") {
+    target = {};
+    instructions = arg0;
+  } else {
+    target = arg0;
+    if (typeof arg1 === "function") {
+      filter = arg1;
+      instructions = arg2;
+      return mapWithFilter(target, filter, instructions);
+    } else {
+      instructions = arg1;
+    }
+  }
+  for (const key in instructions) {
+    if (!hasOwn(instructions, key)) {
+      continue;
+    }
+    if (!Array.isArray(instructions[key])) {
+      target[key] = instructions[key];
+      continue;
+    }
+    applyInstruction(target, null, instructions, key);
+  }
+  return target;
+}
+var convertMap, take, mapWithFilter, applyInstruction, nonNullish, pass;
+var init_object_mapping = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/object-mapping.js"() {
+    init_transport();
+    convertMap = (target) => {
+      const output = {};
+      for (const [k5, v] of Object.entries(target || {})) {
+        output[k5] = [, v];
+      }
+      return output;
+    };
+    take = (source, instructions) => {
+      const out = {};
+      for (const key in instructions) {
+        if (!hasOwn(instructions, key)) {
+          continue;
+        }
+        applyInstruction(out, source, instructions, key);
+      }
+      return out;
+    };
+    mapWithFilter = (target, filter, instructions) => {
+      return map2(target, Object.entries(instructions).reduce((_instructions, [key, value]) => {
+        if (Array.isArray(value)) {
+          _instructions[key] = value;
+        } else {
+          if (typeof value === "function") {
+            _instructions[key] = [filter, value()];
+          } else {
+            _instructions[key] = [filter, value];
+          }
+        }
+        return _instructions;
+      }, {}));
+    };
+    applyInstruction = (target, source, instructions, targetKey) => {
+      if (source !== null) {
+        let instruction = instructions[targetKey];
+        if (typeof instruction === "function") {
+          instruction = [, instruction];
+        }
+        const [filter2 = nonNullish, valueFn = pass, sourceKey = targetKey] = instruction;
+        if (typeof filter2 === "function" && filter2(source[sourceKey]) || typeof filter2 !== "function" && !!filter2) {
+          target[targetKey] = valueFn(source[sourceKey]);
+        }
+        return;
+      }
+      let [filter, value] = instructions[targetKey];
+      if (typeof value === "function") {
+        let _value;
+        const defaultFilterPassed = filter === void 0 && (_value = value()) != null;
+        const customFilterPassed = typeof filter === "function" && !!filter(void 0) || typeof filter !== "function" && !!filter;
+        if (defaultFilterPassed) {
+          target[targetKey] = _value;
+        } else if (customFilterPassed) {
+          target[targetKey] = value();
+        }
+      } else {
+        const defaultFilterPassed = filter === void 0 && value != null;
+        const customFilterPassed = typeof filter === "function" && !!filter(value) || typeof filter !== "function" && !!filter;
+        if (defaultFilterPassed || customFilterPassed) {
+          target[targetKey] = value;
+        }
+      }
+    };
+    nonNullish = (_) => _ != null;
+    pass = (_) => _;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/ser-utils.js
+var serializeFloat, serializeDateTime;
+var init_ser_utils = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/ser-utils.js"() {
+    serializeFloat = (value) => {
+      if (value !== value) {
+        return "NaN";
+      }
+      switch (value) {
+        case Infinity:
+          return "Infinity";
+        case -Infinity:
+          return "-Infinity";
+        default:
+          return value;
+      }
+    };
+    serializeDateTime = (date2) => date2.toISOString().replace(".000Z", "Z");
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/serde-json.js
+var _json;
+var init_serde_json = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/serde-json.js"() {
+    init_transport();
+    _json = (obj) => {
+      if (obj == null) {
+        return {};
+      }
+      if (Array.isArray(obj)) {
+        return obj.filter((_) => _ != null).map(_json);
+      }
+      if (typeof obj === "object") {
+        const target = {};
+        for (const key in obj) {
+          if (!hasOwn(obj, key)) {
+            continue;
+          }
+          if (obj[key] == null) {
+            continue;
+          }
+          target[key] = _json(obj[key]);
+        }
+        return target;
+      }
+      return obj;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client-command-builder.js
+function makeBuilder(common, service, name, ep) {
+  return function makeCommand(added, plugins, op2, $, smithyContext = {}) {
+    const epMerged = Object.assign({}, common, added);
+    return Command2.classBuilder().ep(epMerged).m(function(CommandCtor, clientStack, config, options) {
+      const list2 = plugins.call(this, CommandCtor, clientStack, config, options);
+      list2.unshift(ep(config, CommandCtor.getEndpointParameterInstructions()));
+      return list2;
+    }).s(service, op2, smithyContext).n(name, op2.charAt(0).toUpperCase() + op2.slice(1) + "Command").sc($).build();
+  };
+}
+var init_client_command_builder = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client-command-builder.js"() {
+    init_command();
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/client/index.js
+var client_exports = {};
+__export(client_exports, {
+  AlgorithmId: () => import_types6.AlgorithmId,
+  Client: () => Client,
+  Command: () => Command2,
+  NoOpLogger: () => NoOpLogger,
+  SENSITIVE_STRING: () => SENSITIVE_STRING2,
+  ServiceException: () => ServiceException,
+  WaiterState: () => WaiterState,
+  _json: () => _json,
+  checkExceptions: () => checkExceptions,
+  constructStack: () => constructStack,
+  convertMap: () => convertMap,
+  createAggregatedClient: () => createAggregatedClient,
+  createWaiter: () => createWaiter,
+  decorateServiceException: () => decorateServiceException,
+  emitWarningIfUnsupportedVersion: () => emitWarningIfUnsupportedVersion,
+  getArrayIfSingleItem: () => getArrayIfSingleItem,
+  getChecksumConfiguration: () => getChecksumConfiguration,
+  getDefaultClientConfiguration: () => getDefaultClientConfiguration,
+  getDefaultExtensionConfiguration: () => getDefaultExtensionConfiguration,
+  getRetryConfiguration: () => getRetryConfiguration,
+  getSmithyContext: () => getSmithyContext,
+  getValueFromTextNode: () => getValueFromTextNode,
+  invalidFunction: () => invalidFunction,
+  invalidProvider: () => invalidProvider,
+  isSerializableHeaderValue: () => isSerializableHeaderValue,
+  loadConfigsForDefaultMode: () => loadConfigsForDefaultMode,
+  makeBuilder: () => makeBuilder,
+  map: () => map2,
+  normalizeProvider: () => normalizeProvider,
+  resolveChecksumRuntimeConfig: () => resolveChecksumRuntimeConfig,
+  resolveDefaultRuntimeConfig: () => resolveDefaultRuntimeConfig,
+  resolveRetryRuntimeConfig: () => resolveRetryRuntimeConfig,
+  schemaLogFilter: () => schemaLogFilter,
+  serializeDateTime: () => serializeDateTime,
+  serializeFloat: () => serializeFloat,
+  take: () => take,
+  throwDefaultError: () => throwDefaultError,
+  waiterServiceDefaults: () => waiterServiceDefaults,
+  withBaseException: () => withBaseException
+});
+var init_client2 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/client/index.js"() {
+    init_MiddlewareStack();
+    init_transport();
+    init_transport();
+    init_invalidFunction();
+    init_invalidProvider();
+    init_createWaiter();
+    init_waiter();
+    init_client();
+    init_command();
+    init_constants();
+    init_create_aggregated_client();
+    init_default_error_handler();
+    init_defaults_mode();
+    init_emitWarningIfUnsupportedVersion();
+    init_exceptions();
+    init_defaultExtensionConfiguration();
+    init_checksum();
+    init_retry();
+    init_get_array_if_single_item();
+    init_get_value_from_text_node();
+    init_is_serializable_header_value();
+    init_NoOpLogger();
+    init_object_mapping();
+    init_schemaLogFilter();
+    init_ser_utils();
+    init_serde_json();
+    init_client_command_builder();
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js
+var bindLoggerMiddleware, loggerMiddlewareOptions, bindGetLoggerPlugin;
+var init_loggerMiddleware = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js"() {
+    init_client2();
+    bindLoggerMiddleware = (lazyLog2) => () => (next, context2) => async (args) => {
+      const { clientName, commandName, logger: logger2 } = context2;
+      const callLogger = logger2 && !(logger2 instanceof NoOpLogger);
+      try {
+        const response = await next(args);
+        if (callLogger) {
+          logger2.info?.(lazyLog2({
+            clientName,
+            commandName,
+            get input() {
+              const input = (context2.dynamoDbDocumentClientOptions?.overrideInputFilterSensitiveLog ?? context2.inputFilterSensitiveLog)(args.input);
+              Object.defineProperty(this, "input", { enumerable: true, value: input });
+              return input;
+            },
+            get output() {
+              const { $metadata, ...output } = response.output;
+              const filtered = (context2.dynamoDbDocumentClientOptions?.overrideOutputFilterSensitiveLog ?? context2.outputFilterSensitiveLog)(output);
+              Object.defineProperty(this, "output", { enumerable: true, value: filtered });
+              return filtered;
+            },
+            metadata: response.output.$metadata
+          }));
+        }
+        return response;
+      } catch (error3) {
+        if (callLogger) {
+          const { dynamoDbDocumentClientOptions = {} } = context2;
+          const inputFilterSensitiveLog = dynamoDbDocumentClientOptions.overrideInputFilterSensitiveLog ?? context2.inputFilterSensitiveLog;
+          logger2.error?.({
+            clientName,
+            commandName,
+            input: inputFilterSensitiveLog(args.input),
+            error: error3,
+            metadata: error3.$metadata
+          });
+        }
+        throw error3;
+      }
+    };
+    loggerMiddlewareOptions = {
+      name: "loggerMiddleware",
+      tags: ["LOGGER"],
+      step: "initialize",
+      override: true
+    };
+    bindGetLoggerPlugin = (loggerMiddleware2) => (options) => ({
+      applyToStack: (clientStack) => {
+        clientStack.add(loggerMiddleware2(), loggerMiddlewareOptions);
+      }
+    });
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/emitWarningIfUnsupportedVersion.js
+var state, emitWarningIfUnsupportedVersion2;
+var init_emitWarningIfUnsupportedVersion2 = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/emitWarningIfUnsupportedVersion.js"() {
+    state = {
+      warningEmitted: false
+    };
+    emitWarningIfUnsupportedVersion2 = (version) => {
+      if (version && !state.warningEmitted) {
+        if (process.env.AWS_SDK_JS_NODE_VERSION_SUPPORT_WARNING_DISABLED === "true") {
+          state.warningEmitted = true;
+          return;
+        }
+        const userMajorVersion = parseInt(version.substring(1, version.indexOf(".")));
+        const vv = 22;
+        if (userMajorVersion < vv) {
+          state.warningEmitted = true;
+          process.emitWarning(`NodeVersionSupportWarning: The AWS SDK for JavaScript (v3)
+versions published after the first week of January 2027
+will require node >=${vv}. You are running node ${version}.
+
+To continue receiving updates to AWS services, bug fixes,
+and security updates please upgrade to node >=${vv}.
+
+More information can be found at: https://a.co/c895JFp`);
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/longPollMiddleware.js
+var longPollMiddleware, longPollMiddlewareOptions, getLongPollPlugin;
+var init_longPollMiddleware = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/longPollMiddleware.js"() {
+    longPollMiddleware = () => (next, context2) => async (args) => {
+      context2.__retryLongPoll = true;
+      return next(args);
+    };
+    longPollMiddlewareOptions = {
+      name: "longPollMiddleware",
+      tags: ["RETRY"],
+      step: "initialize",
+      override: true
+    };
+    getLongPollPlugin = (options) => ({
+      applyToStack: (clientStack) => {
+        clientStack.add(longPollMiddleware(), longPollMiddlewareOptions);
+      }
+    });
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/setCredentialFeature.js
+function setCredentialFeature(credentials, feature, value) {
+  if (!credentials.$source) {
+    credentials.$source = {};
+  }
+  credentials.$source[feature] = value;
+  return credentials;
+}
+var init_setCredentialFeature = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/setCredentialFeature.js"() {
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/setFeature.js
+function setFeature(context2, feature, value) {
+  if (!context2.__aws_sdk_context) {
+    context2.__aws_sdk_context = {
+      features: {}
+    };
+  } else if (!context2.__aws_sdk_context.features) {
+    context2.__aws_sdk_context.features = {};
+  }
+  context2.__aws_sdk_context.features[feature] = value;
+}
+var init_setFeature = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/setFeature.js"() {
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/setTokenFeature.js
+function setTokenFeature(token, feature, value) {
+  if (!token.$source) {
+    token.$source = {};
+  }
+  token.$source[feature] = value;
+  return token;
+}
+var init_setTokenFeature = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/setTokenFeature.js"() {
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/getDefaultSocketTimeout.js
+var isDefaultSocketTimeoutEnabled, getDefaultSocketTimeout;
+var init_getDefaultSocketTimeout = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/getDefaultSocketTimeout.js"() {
+    isDefaultSocketTimeoutEnabled = () => typeof process === "object" && process?.env?.AWS_ENABLE_DEFAULT_SOCKET_TIMEOUT_2026 === "true";
+    getDefaultSocketTimeout = (requestHandler, timeoutMs) => {
+      if (!isDefaultSocketTimeoutEnabled()) {
+        return void 0;
+      }
+      if (typeof requestHandler?.handle === "function") {
+        return void 0;
+      }
+      return timeoutMs;
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credentialRequestTimeout.js
+var CREDENTIAL_REQUEST_TIMEOUT, getCredentialRequestOptions;
+var init_credentialRequestTimeout = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credentialRequestTimeout.js"() {
+    CREDENTIAL_REQUEST_TIMEOUT = 6e4;
+    getCredentialRequestOptions = () => typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function" ? { abortSignal: AbortSignal.timeout(CREDENTIAL_REQUEST_TIMEOUT) } : void 0;
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/ncDefaultConfigProvider.js
+var ncDefaultConfigProvider;
+var init_ncDefaultConfigProvider = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/ncDefaultConfigProvider.js"() {
+    init_credentialRequestTimeout();
+    ncDefaultConfigProvider = (defaultConfigProvider) => async () => ({
+      ...await defaultConfigProvider(),
+      requestTimeout: CREDENTIAL_REQUEST_TIMEOUT,
+      throwOnRequestTimeout: true
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/ProviderError.js
+var ProviderError;
+var init_ProviderError = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/ProviderError.js"() {
+    ProviderError = class _ProviderError extends Error {
+      name = "ProviderError";
+      tryNextLink;
+      constructor(message, options = true) {
+        let logger2;
+        let tryNextLink = true;
+        if (typeof options === "boolean") {
+          logger2 = void 0;
+          tryNextLink = options;
+        } else if (options != null && typeof options === "object") {
+          logger2 = options.logger;
+          tryNextLink = options.tryNextLink ?? true;
+        }
+        super(message);
+        this.tryNextLink = tryNextLink;
+        Object.setPrototypeOf(this, _ProviderError.prototype);
+        logger2?.debug?.(`@smithy/property-provider ${tryNextLink ? "->" : "(!)"} ${message}`);
+      }
+      static from(error3, options = true) {
+        return Object.assign(new this(error3.message, options), error3);
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/CredentialsProviderError.js
+var CredentialsProviderError;
+var init_CredentialsProviderError = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/CredentialsProviderError.js"() {
+    init_ProviderError();
+    CredentialsProviderError = class _CredentialsProviderError extends ProviderError {
+      name = "CredentialsProviderError";
+      constructor(message, options = true) {
+        super(message, options);
+        Object.setPrototypeOf(this, _CredentialsProviderError.prototype);
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/TokenProviderError.js
+var TokenProviderError;
+var init_TokenProviderError = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/TokenProviderError.js"() {
+    init_ProviderError();
+    TokenProviderError = class _TokenProviderError extends ProviderError {
+      name = "TokenProviderError";
+      constructor(message, options = true) {
+        super(message, options);
+        Object.setPrototypeOf(this, _TokenProviderError.prototype);
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/chain.js
+var chain;
+var init_chain = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/chain.js"() {
+    init_ProviderError();
+    chain = (...providers) => async () => {
+      if (providers.length === 0) {
+        throw new ProviderError("No providers in chain");
+      }
+      let lastProviderError;
+      for (const provider of providers) {
+        try {
+          const credentials = await provider();
+          return credentials;
+        } catch (err2) {
+          lastProviderError = err2;
+          if (err2?.tryNextLink) {
+            continue;
+          }
+          throw err2;
+        }
+      }
+      throw lastProviderError;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/fromValue.js
+var fromValue;
+var init_fromValue = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/fromValue.js"() {
+    fromValue = (staticValue) => () => Promise.resolve(staticValue);
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/property-provider/memoize.js
+var memoize;
+var init_memoize = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/memoize.js"() {
+    memoize = (provider, isExpired, requiresRefresh) => {
+      let resolved;
+      let pending;
+      let hasResult;
+      let isConstant = false;
+      const coalesceProvider = async () => {
+        if (!pending) {
+          pending = provider();
+        }
+        try {
+          resolved = await pending;
+          hasResult = true;
+          isConstant = false;
+        } finally {
+          pending = void 0;
+        }
+        return resolved;
+      };
+      if (isExpired === void 0) {
+        return async (options) => {
+          if (!hasResult || options?.forceRefresh) {
+            resolved = await coalesceProvider();
+          }
+          return resolved;
+        };
+      }
+      return async (options) => {
+        if (!hasResult || options?.forceRefresh) {
+          resolved = await coalesceProvider();
+        }
+        if (isConstant) {
+          return resolved;
+        }
+        if (requiresRefresh && !requiresRefresh(resolved)) {
+          isConstant = true;
+          return resolved;
+        }
+        if (isExpired(resolved)) {
+          await coalesceProvider();
+          return resolved;
+        }
+        return resolved;
+      };
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/booleanSelector.js
+var booleanSelector;
+var init_booleanSelector = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/booleanSelector.js"() {
+    booleanSelector = (obj, key, type) => {
+      if (!(key in obj)) {
+        return void 0;
+      }
+      if (obj[key] === "true") {
+        return true;
+      }
+      if (obj[key] === "false") {
+        return false;
+      }
+      throw new Error(`Cannot load ${type} "${key}". Expected "true" or "false", got ${obj[key]}.`);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/numberSelector.js
+var numberSelector;
+var init_numberSelector = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/numberSelector.js"() {
+    numberSelector = (obj, key, type) => {
+      if (!(key in obj)) {
+        return void 0;
+      }
+      const numberValue = parseInt(obj[key], 10);
+      if (Number.isNaN(numberValue)) {
+        throw new TypeError(`Cannot load ${type} '${key}'. Expected number, got '${obj[key]}'.`);
+      }
+      return numberValue;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/types.js
+var SelectorType;
+var init_types2 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/types.js"() {
+    (function(SelectorType3) {
+      SelectorType3["ENV"] = "env";
+      SelectorType3["CONFIG"] = "shared config entry";
+    })(SelectorType || (SelectorType = {}));
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getHomeDir.js
+var import_node_os, import_node_path2, homeDirCache, getHomeDirCacheKey, getHomeDir;
+var init_getHomeDir = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getHomeDir.js"() {
+    import_node_os = require("node:os");
+    import_node_path2 = require("node:path");
+    homeDirCache = {};
+    getHomeDirCacheKey = () => {
+      if (process && process.geteuid) {
+        return `${process.geteuid()}`;
+      }
+      return "DEFAULT";
+    };
+    getHomeDir = () => {
+      const { HOME, USERPROFILE, HOMEPATH, HOMEDRIVE = `C:${import_node_path2.sep}` } = process.env;
+      if (HOME) {
+        return HOME;
+      }
+      if (USERPROFILE) {
+        return USERPROFILE;
+      }
+      if (HOMEPATH) {
+        return `${HOMEDRIVE}${HOMEPATH}`;
+      }
+      const homeDirCacheKey = getHomeDirCacheKey();
+      if (!homeDirCache[homeDirCacheKey]) {
+        homeDirCache[homeDirCacheKey] = (0, import_node_os.homedir)();
+      }
+      return homeDirCache[homeDirCacheKey];
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getProfileName.js
+var ENV_PROFILE, DEFAULT_PROFILE, getProfileName;
+var init_getProfileName = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getProfileName.js"() {
+    ENV_PROFILE = "AWS_PROFILE";
+    DEFAULT_PROFILE = "default";
+    getProfileName = (init) => init.profile || process.env[ENV_PROFILE] || DEFAULT_PROFILE;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js
+var import_node_crypto, import_node_path3, getSSOTokenFilepath;
+var init_getSSOTokenFilepath = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js"() {
+    import_node_crypto = require("node:crypto");
+    import_node_path3 = require("node:path");
+    init_getHomeDir();
+    getSSOTokenFilepath = (id) => {
+      const hasher = (0, import_node_crypto.createHash)("sha1");
+      const cacheName = hasher.update(id).digest("hex");
+      return (0, import_node_path3.join)(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFromFile.js
+var import_promises, tokenIntercept, getSSOTokenFromFile;
+var init_getSSOTokenFromFile = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFromFile.js"() {
+    import_promises = require("node:fs/promises");
+    init_getSSOTokenFilepath();
+    tokenIntercept = {};
+    getSSOTokenFromFile = async (id) => {
+      if (tokenIntercept[id]) {
+        return tokenIntercept[id];
+      }
+      const ssoTokenFilepath = getSSOTokenFilepath(id);
+      const ssoTokenText = await (0, import_promises.readFile)(ssoTokenFilepath, "utf8");
+      return JSON.parse(ssoTokenText);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/constants.js
+var CONFIG_PREFIX_SEPARATOR;
+var init_constants2 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/constants.js"() {
+    CONFIG_PREFIX_SEPARATOR = ".";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigData.js
+var import_types7, getConfigData;
+var init_getConfigData = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigData.js"() {
+    import_types7 = __toESM(require_dist_cjs());
+    init_constants2();
+    getConfigData = (data) => Object.entries(data).filter(([key]) => {
+      const indexOfSeparator = key.indexOf(CONFIG_PREFIX_SEPARATOR);
+      if (indexOfSeparator === -1) {
+        return false;
+      }
+      return Object.values(import_types7.IniSectionType).includes(key.substring(0, indexOfSeparator));
+    }).reduce((acc, [key, value]) => {
+      const indexOfSeparator = key.indexOf(CONFIG_PREFIX_SEPARATOR);
+      const updatedKey = key.substring(0, indexOfSeparator) === import_types7.IniSectionType.PROFILE ? key.substring(indexOfSeparator + 1) : key;
+      acc[updatedKey] = value;
+      return acc;
+    }, {
+      ...data.default && { default: data.default }
+    });
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js
+var import_node_path4, ENV_CONFIG_PATH, getConfigFilepath;
+var init_getConfigFilepath = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js"() {
+    import_node_path4 = require("node:path");
+    init_getHomeDir();
+    ENV_CONFIG_PATH = "AWS_CONFIG_FILE";
+    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || (0, import_node_path4.join)(getHomeDir(), ".aws", "config");
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js
+var import_node_path5, ENV_CREDENTIALS_PATH, getCredentialsFilepath;
+var init_getCredentialsFilepath = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js"() {
+    import_node_path5 = require("node:path");
+    init_getHomeDir();
+    ENV_CREDENTIALS_PATH = "AWS_SHARED_CREDENTIALS_FILE";
+    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || (0, import_node_path5.join)(getHomeDir(), ".aws", "credentials");
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseIni.js
+var import_types8, prefixKeyRegex, profileNameBlockList, parseIni;
+var init_parseIni = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseIni.js"() {
+    import_types8 = __toESM(require_dist_cjs());
+    init_constants2();
+    prefixKeyRegex = /^([\w-]+)\s(["'])?([\w-@+.%:/]+)\2$/;
+    profileNameBlockList = ["__proto__", "profile __proto__"];
+    parseIni = (iniData) => {
+      const map3 = {};
+      let currentSection;
+      let currentSubSection;
+      for (const iniLine of iniData.split(/\r?\n/)) {
+        const trimmedLine = iniLine.split(/(^|\s)[;#]/)[0].trim();
+        const isSection = trimmedLine[0] === "[" && trimmedLine[trimmedLine.length - 1] === "]";
+        if (isSection) {
+          currentSection = void 0;
+          currentSubSection = void 0;
+          const sectionName = trimmedLine.substring(1, trimmedLine.length - 1);
+          const matches = prefixKeyRegex.exec(sectionName);
+          if (matches) {
+            const [, prefix, , name] = matches;
+            if (Object.values(import_types8.IniSectionType).includes(prefix)) {
+              currentSection = [prefix, name].join(CONFIG_PREFIX_SEPARATOR);
+            }
+          } else {
+            currentSection = sectionName;
+          }
+          if (profileNameBlockList.includes(sectionName)) {
+            throw new Error(`Found invalid profile name "${sectionName}"`);
+          }
+        } else if (currentSection) {
+          const indexOfEqualsSign = trimmedLine.indexOf("=");
+          if (![0, -1].includes(indexOfEqualsSign)) {
+            const [name, value] = [
+              trimmedLine.substring(0, indexOfEqualsSign).trim(),
+              trimmedLine.substring(indexOfEqualsSign + 1).trim()
+            ];
+            if (value === "") {
+              currentSubSection = name;
+            } else {
+              if (currentSubSection && iniLine.trimStart() === iniLine) {
+                currentSubSection = void 0;
+              }
+              map3[currentSection] = map3[currentSection] || {};
+              const key = currentSubSection ? [currentSubSection, name].join(CONFIG_PREFIX_SEPARATOR) : name;
+              map3[currentSection][key] = value;
+            }
+          }
+        }
+      }
+      return map3;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/readFile.js
+var import_promises2, filePromises, fileIntercept, readFile2;
+var init_readFile = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/readFile.js"() {
+    import_promises2 = require("node:fs/promises");
+    filePromises = {};
+    fileIntercept = {};
+    readFile2 = (path, options) => {
+      if (fileIntercept[path] !== void 0) {
+        return fileIntercept[path];
+      }
+      if (!filePromises[path] || options?.ignoreCache) {
+        filePromises[path] = (0, import_promises2.readFile)(path, "utf8");
+      }
+      return filePromises[path];
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js
+var import_node_path6, swallowError, loadSharedConfigFiles;
+var init_loadSharedConfigFiles = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js"() {
+    import_node_path6 = require("node:path");
+    init_getConfigData();
+    init_getConfigFilepath();
+    init_getCredentialsFilepath();
+    init_getHomeDir();
+    init_parseIni();
+    init_readFile();
+    init_constants2();
+    swallowError = () => ({});
+    loadSharedConfigFiles = async (init = {}) => {
+      const { filepath = getCredentialsFilepath(), configFilepath = getConfigFilepath() } = init;
+      const homeDir = getHomeDir();
+      const relativeHomeDirPrefix = "~/";
+      let resolvedFilepath = filepath;
+      if (filepath.startsWith(relativeHomeDirPrefix)) {
+        resolvedFilepath = (0, import_node_path6.join)(homeDir, filepath.slice(2));
+      }
+      let resolvedConfigFilepath = configFilepath;
+      if (configFilepath.startsWith(relativeHomeDirPrefix)) {
+        resolvedConfigFilepath = (0, import_node_path6.join)(homeDir, configFilepath.slice(2));
+      }
+      const parsedFiles = await Promise.all([
+        readFile2(resolvedConfigFilepath, {
+          ignoreCache: init.ignoreCache
+        }).then(parseIni).then(getConfigData).catch(swallowError),
+        readFile2(resolvedFilepath, {
+          ignoreCache: init.ignoreCache
+        }).then(parseIni).catch(swallowError)
+      ]);
+      return {
+        configFile: parsedFiles[0],
+        credentialsFile: parsedFiles[1]
+      };
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSsoSessionData.js
+var import_types9, getSsoSessionData;
+var init_getSsoSessionData = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSsoSessionData.js"() {
+    import_types9 = __toESM(require_dist_cjs());
+    init_loadSharedConfigFiles();
+    getSsoSessionData = (data) => Object.entries(data).filter(([key]) => key.startsWith(import_types9.IniSectionType.SSO_SESSION + CONFIG_PREFIX_SEPARATOR)).reduce((acc, [key, value]) => ({ ...acc, [key.substring(key.indexOf(CONFIG_PREFIX_SEPARATOR) + 1)]: value }), {});
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSsoSessionData.js
+var swallowError2, loadSsoSessionData;
+var init_loadSsoSessionData = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSsoSessionData.js"() {
+    init_getConfigFilepath();
+    init_getSsoSessionData();
+    init_parseIni();
+    init_readFile();
+    swallowError2 = () => ({});
+    loadSsoSessionData = async (init = {}) => readFile2(init.configFilepath ?? getConfigFilepath()).then(parseIni).then(getSsoSessionData).catch(swallowError2);
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/mergeConfigFiles.js
+var mergeConfigFiles;
+var init_mergeConfigFiles = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/mergeConfigFiles.js"() {
+    mergeConfigFiles = (...files) => {
+      const merged = {};
+      for (const file of files) {
+        for (const [key, values] of Object.entries(file)) {
+          if (merged[key] !== void 0) {
+            Object.assign(merged[key], values);
+          } else {
+            merged[key] = values;
+          }
+        }
+      }
+      return merged;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseKnownFiles.js
+var parseKnownFiles;
+var init_parseKnownFiles = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseKnownFiles.js"() {
+    init_loadSharedConfigFiles();
+    init_mergeConfigFiles();
+    parseKnownFiles = async (init) => {
+      const parsedFiles = await loadSharedConfigFiles(init);
+      return mergeConfigFiles(parsedFiles.configFile, parsedFiles.credentialsFile);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/externalDataInterceptor.js
+var externalDataInterceptor;
+var init_externalDataInterceptor = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/externalDataInterceptor.js"() {
+    init_getSSOTokenFromFile();
+    init_readFile();
+    externalDataInterceptor = {
+      getFileRecord() {
+        return fileIntercept;
+      },
+      interceptFile(path, contents) {
+        fileIntercept[path] = Promise.resolve(contents);
+      },
+      getTokenRecord() {
+        return tokenIntercept;
+      },
+      interceptToken(id, contents) {
+        tokenIntercept[id] = contents;
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/getSelectorName.js
+function getSelectorName(functionString) {
+  try {
+    const constants3 = new Set(Array.from(functionString.match(/([A-Z_]){3,}/g) ?? []));
+    constants3.delete("CONFIG");
+    constants3.delete("CONFIG_PREFIX_SEPARATOR");
+    constants3.delete("ENV");
+    return [...constants3].join(", ");
+  } catch (ignored) {
+    return functionString;
+  }
+}
+var init_getSelectorName = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/getSelectorName.js"() {
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromEnv.js
+var fromEnv;
+var init_fromEnv = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromEnv.js"() {
+    init_CredentialsProviderError();
+    init_getSelectorName();
+    fromEnv = (envVarSelector, options) => async () => {
+      try {
+        const config = envVarSelector(process.env, options);
+        if (config === void 0) {
+          throw new Error();
+        }
+        return config;
+      } catch (e6) {
+        throw new CredentialsProviderError(e6.message || `Not found in ENV: ${getSelectorName(envVarSelector.toString())}`, { logger: options?.logger });
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromSharedConfigFiles.js
+var fromSharedConfigFiles;
+var init_fromSharedConfigFiles = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromSharedConfigFiles.js"() {
+    init_CredentialsProviderError();
+    init_getProfileName();
+    init_loadSharedConfigFiles();
+    init_getSelectorName();
+    fromSharedConfigFiles = (configSelector, { preferredFile = "config", ...init } = {}) => async () => {
+      const profile = getProfileName(init);
+      const { configFile, credentialsFile } = await loadSharedConfigFiles(init);
+      const profileFromCredentials = credentialsFile[profile] || {};
+      const profileFromConfig = configFile[profile] || {};
+      const mergedProfile = preferredFile === "config" ? { ...profileFromCredentials, ...profileFromConfig } : { ...profileFromConfig, ...profileFromCredentials };
+      try {
+        const cfgFile = preferredFile === "config" ? configFile : credentialsFile;
+        const configValue = configSelector(mergedProfile, cfgFile);
+        if (configValue === void 0) {
+          throw new Error();
+        }
+        return configValue;
+      } catch (e6) {
+        throw new CredentialsProviderError(e6.message || `Not found in config files w/ profile [${profile}]: ${getSelectorName(configSelector.toString())}`, { logger: init.logger });
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromStatic.js
+var isFunction, fromStatic;
+var init_fromStatic = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromStatic.js"() {
+    init_fromValue();
+    isFunction = (func) => typeof func === "function";
+    fromStatic = (defaultValue) => isFunction(defaultValue) ? async () => await defaultValue() : fromValue(defaultValue);
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/configLoader.js
+var loadConfig;
+var init_configLoader = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/configLoader.js"() {
+    init_chain();
+    init_memoize();
+    init_fromEnv();
+    init_fromSharedConfigFiles();
+    init_fromStatic();
+    loadConfig = ({ environmentVariableSelector, configFileSelector, default: defaultValue }, configuration = {}) => {
+      const { signingName, logger: logger2 } = configuration;
+      const envOptions = { signingName, logger: logger2 };
+      return memoize(chain(fromEnv(environmentVariableSelector, envOptions), fromSharedConfigFiles(configFileSelector, configuration), fromStatic(defaultValue)));
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseDualstackEndpointConfigOptions.js
+var ENV_USE_DUALSTACK_ENDPOINT, CONFIG_USE_DUALSTACK_ENDPOINT, DEFAULT_USE_DUALSTACK_ENDPOINT, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS, nodeDualstackConfigSelectors;
+var init_NodeUseDualstackEndpointConfigOptions = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseDualstackEndpointConfigOptions.js"() {
+    init_booleanSelector();
+    init_types2();
+    ENV_USE_DUALSTACK_ENDPOINT = "AWS_USE_DUALSTACK_ENDPOINT";
+    CONFIG_USE_DUALSTACK_ENDPOINT = "use_dualstack_endpoint";
+    DEFAULT_USE_DUALSTACK_ENDPOINT = false;
+    NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS = {
+      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_DUALSTACK_ENDPOINT, SelectorType.ENV),
+      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_DUALSTACK_ENDPOINT, SelectorType.CONFIG),
+      default: false
+    };
+    nodeDualstackConfigSelectors = {
+      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_DUALSTACK_ENDPOINT, SelectorType.ENV),
+      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_DUALSTACK_ENDPOINT, SelectorType.CONFIG),
+      default: void 0
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseFipsEndpointConfigOptions.js
+var ENV_USE_FIPS_ENDPOINT, CONFIG_USE_FIPS_ENDPOINT, DEFAULT_USE_FIPS_ENDPOINT, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS, nodeFipsConfigSelectors;
+var init_NodeUseFipsEndpointConfigOptions = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseFipsEndpointConfigOptions.js"() {
+    init_booleanSelector();
+    init_types2();
+    ENV_USE_FIPS_ENDPOINT = "AWS_USE_FIPS_ENDPOINT";
+    CONFIG_USE_FIPS_ENDPOINT = "use_fips_endpoint";
+    DEFAULT_USE_FIPS_ENDPOINT = false;
+    NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS = {
+      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_FIPS_ENDPOINT, SelectorType.ENV),
+      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_FIPS_ENDPOINT, SelectorType.CONFIG),
+      default: false
+    };
+    nodeFipsConfigSelectors = {
+      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_FIPS_ENDPOINT, SelectorType.ENV),
+      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_FIPS_ENDPOINT, SelectorType.CONFIG),
+      default: void 0
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveCustomEndpointsConfig.js
+var resolveCustomEndpointsConfig;
+var init_resolveCustomEndpointsConfig = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveCustomEndpointsConfig.js"() {
+    init_client2();
+    resolveCustomEndpointsConfig = (input) => {
+      const { tls, endpoint, urlParser, useDualstackEndpoint } = input;
+      return Object.assign(input, {
+        tls: tls ?? true,
+        endpoint: normalizeProvider(typeof endpoint === "string" ? urlParser(endpoint) : endpoint),
+        isCustomEndpoint: true,
+        useDualstackEndpoint: normalizeProvider(useDualstackEndpoint ?? false)
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/utils/getEndpointFromRegion.js
+var getEndpointFromRegion;
+var init_getEndpointFromRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/utils/getEndpointFromRegion.js"() {
+    getEndpointFromRegion = async (input) => {
+      const { tls = true } = input;
+      const region = await input.region();
+      const dnsHostRegex = new RegExp(/^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9])$/);
+      if (!dnsHostRegex.test(region)) {
+        throw new Error("Invalid region in client config");
+      }
+      const useDualstackEndpoint = await input.useDualstackEndpoint();
+      const useFipsEndpoint = await input.useFipsEndpoint();
+      const { hostname } = await input.regionInfoProvider(region, { useDualstackEndpoint, useFipsEndpoint }) ?? {};
+      if (!hostname) {
+        throw new Error("Cannot resolve hostname from client config");
+      }
+      return input.urlParser(`${tls ? "https:" : "http:"}//${hostname}`);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveEndpointsConfig.js
+var resolveEndpointsConfig;
+var init_resolveEndpointsConfig = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveEndpointsConfig.js"() {
+    init_client2();
+    init_getEndpointFromRegion();
+    resolveEndpointsConfig = (input) => {
+      const useDualstackEndpoint = normalizeProvider(input.useDualstackEndpoint ?? false);
+      const { endpoint, useFipsEndpoint, urlParser, tls } = input;
+      return Object.assign(input, {
+        tls: tls ?? true,
+        endpoint: endpoint ? normalizeProvider(typeof endpoint === "string" ? urlParser(endpoint) : endpoint) : () => getEndpointFromRegion({ ...input, useDualstackEndpoint, useFipsEndpoint }),
+        isCustomEndpoint: !!endpoint,
+        useDualstackEndpoint
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/constants.js
+var AWS_EXECUTION_ENV, AWS_REGION_ENV, AWS_DEFAULT_REGION_ENV, ENV_IMDS_DISABLED, DEFAULTS_MODE_OPTIONS, IMDS_REGION_PATH, IMDS_TOKEN_PATH, X_AWS_EC2_METADATA_TOKEN, X_AWS_EC2_METADATA_TOKEN_TTL;
+var init_constants3 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/constants.js"() {
+    AWS_EXECUTION_ENV = "AWS_EXECUTION_ENV";
+    AWS_REGION_ENV = "AWS_REGION";
+    AWS_DEFAULT_REGION_ENV = "AWS_DEFAULT_REGION";
+    ENV_IMDS_DISABLED = "AWS_EC2_METADATA_DISABLED";
+    DEFAULTS_MODE_OPTIONS = ["in-region", "cross-region", "mobile", "standard", "legacy"];
+    IMDS_REGION_PATH = "/latest/meta-data/placement/region";
+    IMDS_TOKEN_PATH = "/latest/api/token";
+    X_AWS_EC2_METADATA_TOKEN = "x-aws-ec2-metadata-token";
+    X_AWS_EC2_METADATA_TOKEN_TTL = "x-aws-ec2-metadata-token-ttl-seconds";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getInstanceMetadataRegion.js
+var TIMEOUT_MS, NEG_CACHE_TTL_MS, negativeCacheUntil, getInstanceMetadataRegion, cacheNegativeAndReturnUndefined, resolveImdsEndpoint, imdsRequest;
+var init_getInstanceMetadataRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getInstanceMetadataRegion.js"() {
+    init_constants3();
+    TIMEOUT_MS = 1e3;
+    NEG_CACHE_TTL_MS = 6e4;
+    negativeCacheUntil = 0;
+    getInstanceMetadataRegion = async () => {
+      if (process.env[ENV_IMDS_DISABLED]) {
+        return void 0;
+      }
+      if (Date.now() < negativeCacheUntil) {
+        return void 0;
+      }
+      try {
+        const endpoint = resolveImdsEndpoint();
+        const token = (await imdsRequest({
+          ...endpoint,
+          path: IMDS_TOKEN_PATH,
+          method: "PUT",
+          headers: {
+            [X_AWS_EC2_METADATA_TOKEN_TTL]: "21600"
+          }
+        })).toString();
+        const region = (await imdsRequest({
+          ...endpoint,
+          path: IMDS_REGION_PATH,
+          method: "GET",
+          headers: {
+            [X_AWS_EC2_METADATA_TOKEN]: token
+          }
+        })).toString().trim();
+        return region || cacheNegativeAndReturnUndefined();
+      } catch {
+        return cacheNegativeAndReturnUndefined();
+      }
+    };
+    cacheNegativeAndReturnUndefined = () => {
+      negativeCacheUntil = Date.now() + NEG_CACHE_TTL_MS;
+      return void 0;
+    };
+    resolveImdsEndpoint = () => {
+      const envEndpoint = process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
+      if (envEndpoint) {
+        const url = new URL(envEndpoint);
+        return {
+          hostname: url.hostname.replace(/^\[(.+)]$/, "$1"),
+          port: url.port ? Number(url.port) : void 0
+        };
+      }
+      if (process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE === "IPv6") {
+        return { hostname: "fd00:ec2::254" };
+      }
+      return { hostname: "169.254.169.254" };
+    };
+    imdsRequest = async (options) => {
+      const { request } = await import("node:http");
+      return new Promise((resolve, reject) => {
+        const req = request({
+          hostname: options.hostname,
+          port: options.port,
+          path: options.path,
+          method: options.method,
+          headers: options.headers,
+          timeout: TIMEOUT_MS,
+          signal: AbortSignal.timeout(TIMEOUT_MS)
+        });
+        req.on("error", (err2) => {
+          reject(err2);
+          req.destroy();
+        });
+        req.on("timeout", () => {
+          reject(new Error("TimeoutError from instance metadata service"));
+          req.destroy();
+        });
+        req.on("response", (res) => {
+          const { statusCode = 400 } = res;
+          if (statusCode < 200 || statusCode >= 300) {
+            reject(Object.assign(new Error("Error response received from instance metadata service"), { statusCode }));
+            req.destroy();
+            return;
+          }
+          const chunks = [];
+          res.on("data", (chunk2) => chunks.push(chunk2));
+          res.on("end", () => {
+            resolve(Buffer.concat(chunks));
+            req.destroy();
+          });
+        });
+        req.end();
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/config.js
+var REGION_ENV_NAME, REGION_INI_NAME, NODE_REGION_CONFIG_OPTIONS, NODE_REGION_CONFIG_FILE_OPTIONS;
+var init_config = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/config.js"() {
+    init_getInstanceMetadataRegion();
+    REGION_ENV_NAME = "AWS_REGION";
+    REGION_INI_NAME = "region";
+    NODE_REGION_CONFIG_OPTIONS = {
+      environmentVariableSelector: (env2) => env2[REGION_ENV_NAME],
+      configFileSelector: (profile) => profile[REGION_INI_NAME],
+      default: async () => {
+        const region = await getInstanceMetadataRegion();
+        if (region) {
+          return region;
+        }
+        throw new Error("Region is missing");
+      }
+    };
+    NODE_REGION_CONFIG_FILE_OPTIONS = {
+      preferredFile: "credentials"
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/checkRegion.js
+var validRegions, checkRegion;
+var init_checkRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/checkRegion.js"() {
+    init_transport();
+    validRegions = /* @__PURE__ */ new Set();
+    checkRegion = (region, check = isValidHostLabel) => {
+      if (!validRegions.has(region) && !check(region)) {
+        if (region === "*") {
+          console.warn(`@smithy/config-resolver WARN - Please use the caller region instead of "*". See "sigv4a" in https://github.com/aws/aws-sdk-js-v3/blob/main/supplemental-docs/CLIENTS.md.`);
+        } else {
+          throw new Error(`Region not accepted: region="${region}" is not a valid hostname component.`);
+        }
+      } else {
+        validRegions.add(region);
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/isFipsRegion.js
+var isFipsRegion;
+var init_isFipsRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/isFipsRegion.js"() {
+    isFipsRegion = (region) => typeof region === "string" && (region.startsWith("fips-") || region.endsWith("-fips"));
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getRealRegion.js
+var getRealRegion;
+var init_getRealRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getRealRegion.js"() {
+    init_isFipsRegion();
+    getRealRegion = (region) => isFipsRegion(region) ? ["fips-aws-global", "aws-fips"].includes(region) ? "us-east-1" : region.replace(/fips-(dkr-|prod-)?|-fips/, "") : region;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/resolveRegionConfig.js
+var resolveRegionConfig;
+var init_resolveRegionConfig = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/resolveRegionConfig.js"() {
+    init_checkRegion();
+    init_getRealRegion();
+    init_isFipsRegion();
+    resolveRegionConfig = (input) => {
+      const { region, useFipsEndpoint } = input;
+      if (!region) {
+        throw new Error("Region is missing");
+      }
+      return Object.assign(input, {
+        region: async () => {
+          const providedRegion = typeof region === "function" ? await region() : region;
+          const realRegion = getRealRegion(providedRegion);
+          checkRegion(realRegion);
+          return realRegion;
+        },
+        useFipsEndpoint: async () => {
+          const providedRegion = typeof region === "string" ? region : await region();
+          if (isFipsRegion(providedRegion)) {
+            return true;
+          }
+          return typeof useFipsEndpoint !== "function" ? Promise.resolve(!!useFipsEndpoint) : useFipsEndpoint();
+        }
+      });
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getHostnameFromVariants.js
+var getHostnameFromVariants;
+var init_getHostnameFromVariants = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getHostnameFromVariants.js"() {
+    getHostnameFromVariants = (variants = [], { useFipsEndpoint, useDualstackEndpoint }) => variants.find(({ tags }) => useFipsEndpoint === tags.includes("fips") && useDualstackEndpoint === tags.includes("dualstack"))?.hostname;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedHostname.js
+var getResolvedHostname;
+var init_getResolvedHostname = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedHostname.js"() {
+    getResolvedHostname = (resolvedRegion, { regionHostname, partitionHostname }) => regionHostname ? regionHostname : partitionHostname ? partitionHostname.replace("{region}", resolvedRegion) : void 0;
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedPartition.js
+var getResolvedPartition;
+var init_getResolvedPartition = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedPartition.js"() {
+    getResolvedPartition = (region, { partitionHash }) => Object.keys(partitionHash || {}).find((key) => partitionHash[key].regions.includes(region)) ?? "aws";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedSigningRegion.js
+var getResolvedSigningRegion;
+var init_getResolvedSigningRegion = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedSigningRegion.js"() {
+    getResolvedSigningRegion = (hostname, { signingRegion, regionRegex, useFipsEndpoint }) => {
+      if (signingRegion) {
+        return signingRegion;
+      } else if (useFipsEndpoint) {
+        const regionRegexJs = regionRegex.replace("\\\\", "\\").replace(/^\^/g, "\\.").replace(/\$$/g, "\\.");
+        const regionRegexmatchArray = hostname.match(regionRegexJs);
+        if (regionRegexmatchArray) {
+          return regionRegexmatchArray[0].slice(1, -1);
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getRegionInfo.js
+var getRegionInfo;
+var init_getRegionInfo = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getRegionInfo.js"() {
+    init_getHostnameFromVariants();
+    init_getResolvedHostname();
+    init_getResolvedPartition();
+    init_getResolvedSigningRegion();
+    getRegionInfo = (region, { useFipsEndpoint = false, useDualstackEndpoint = false, signingService, regionHash, partitionHash }) => {
+      const partition2 = getResolvedPartition(region, { partitionHash });
+      const resolvedRegion = region in regionHash ? region : partitionHash[partition2]?.endpoint ?? region;
+      const hostnameOptions = { useFipsEndpoint, useDualstackEndpoint };
+      const regionHostname = getHostnameFromVariants(regionHash[resolvedRegion]?.variants, hostnameOptions);
+      const partitionHostname = getHostnameFromVariants(partitionHash[partition2]?.variants, hostnameOptions);
+      const hostname = getResolvedHostname(resolvedRegion, { regionHostname, partitionHostname });
+      if (hostname === void 0) {
+        throw new Error(`Endpoint resolution failed for: ${{ resolvedRegion, useFipsEndpoint, useDualstackEndpoint }}`);
+      }
+      const signingRegion = getResolvedSigningRegion(hostname, {
+        signingRegion: regionHash[resolvedRegion]?.signingRegion,
+        regionRegex: partitionHash[partition2].regionRegex,
+        useFipsEndpoint
+      });
+      return {
+        partition: partition2,
+        signingService,
+        hostname,
+        ...signingRegion && { signingRegion },
+        ...regionHash[resolvedRegion]?.signingService && {
+          signingService: regionHash[resolvedRegion].signingService
+        }
+      };
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/defaultsModeConfig.js
+var AWS_DEFAULTS_MODE_ENV, AWS_DEFAULTS_MODE_CONFIG, NODE_DEFAULTS_MODE_CONFIG_OPTIONS;
+var init_defaultsModeConfig = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/defaultsModeConfig.js"() {
+    AWS_DEFAULTS_MODE_ENV = "AWS_DEFAULTS_MODE";
+    AWS_DEFAULTS_MODE_CONFIG = "defaults_mode";
+    NODE_DEFAULTS_MODE_CONFIG_OPTIONS = {
+      environmentVariableSelector: (env2) => {
+        return env2[AWS_DEFAULTS_MODE_ENV];
+      },
+      configFileSelector: (profile) => {
+        return profile[AWS_DEFAULTS_MODE_CONFIG];
+      },
+      default: "legacy"
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/resolveDefaultsModeConfig.js
+var resolveDefaultsModeConfig, resolveNodeDefaultsModeAuto, inferPhysicalRegion;
+var init_resolveDefaultsModeConfig = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/resolveDefaultsModeConfig.js"() {
+    init_config();
+    init_getInstanceMetadataRegion();
+    init_configLoader();
+    init_memoize();
+    init_constants3();
+    init_defaultsModeConfig();
+    resolveDefaultsModeConfig = ({ region = loadConfig(NODE_REGION_CONFIG_OPTIONS), defaultsMode = loadConfig(NODE_DEFAULTS_MODE_CONFIG_OPTIONS) } = {}) => memoize(async () => {
+      const mode = typeof defaultsMode === "function" ? await defaultsMode() : defaultsMode;
+      switch (mode?.toLowerCase()) {
+        case "auto":
+          return resolveNodeDefaultsModeAuto(region);
+        case "in-region":
+        case "cross-region":
+        case "mobile":
+        case "standard":
+        case "legacy":
+          return Promise.resolve(mode?.toLocaleLowerCase());
+        case void 0:
+          return Promise.resolve("legacy");
+        default:
+          throw new Error(`Invalid parameter for "defaultsMode", expect ${DEFAULTS_MODE_OPTIONS.join(", ")}, got ${mode}`);
+      }
+    });
+    resolveNodeDefaultsModeAuto = async (clientRegion) => {
+      if (clientRegion) {
+        const resolvedRegion = typeof clientRegion === "function" ? await clientRegion() : clientRegion;
+        const inferredRegion = await inferPhysicalRegion();
+        if (!inferredRegion) {
+          return "standard";
+        }
+        if (resolvedRegion === inferredRegion) {
+          return "in-region";
+        } else {
+          return "cross-region";
+        }
+      }
+      return "standard";
+    };
+    inferPhysicalRegion = async () => {
+      if (process.env[AWS_EXECUTION_ENV] && (process.env[AWS_REGION_ENV] || process.env[AWS_DEFAULT_REGION_ENV])) {
+        return process.env[AWS_REGION_ENV] ?? process.env[AWS_DEFAULT_REGION_ENV];
+      }
+      return getInstanceMetadataRegion();
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/config/index.js
+var config_exports = {};
+__export(config_exports, {
+  CONFIG_PREFIX_SEPARATOR: () => CONFIG_PREFIX_SEPARATOR,
+  CONFIG_USE_DUALSTACK_ENDPOINT: () => CONFIG_USE_DUALSTACK_ENDPOINT,
+  CONFIG_USE_FIPS_ENDPOINT: () => CONFIG_USE_FIPS_ENDPOINT,
+  CredentialsProviderError: () => CredentialsProviderError,
+  DEFAULT_PROFILE: () => DEFAULT_PROFILE,
+  DEFAULT_USE_DUALSTACK_ENDPOINT: () => DEFAULT_USE_DUALSTACK_ENDPOINT,
+  DEFAULT_USE_FIPS_ENDPOINT: () => DEFAULT_USE_FIPS_ENDPOINT,
+  ENV_PROFILE: () => ENV_PROFILE,
+  ENV_USE_DUALSTACK_ENDPOINT: () => ENV_USE_DUALSTACK_ENDPOINT,
+  ENV_USE_FIPS_ENDPOINT: () => ENV_USE_FIPS_ENDPOINT,
+  NODE_REGION_CONFIG_FILE_OPTIONS: () => NODE_REGION_CONFIG_FILE_OPTIONS,
+  NODE_REGION_CONFIG_OPTIONS: () => NODE_REGION_CONFIG_OPTIONS,
+  NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: () => NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS,
+  NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: () => NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS,
+  ProviderError: () => ProviderError,
+  REGION_ENV_NAME: () => REGION_ENV_NAME,
+  REGION_INI_NAME: () => REGION_INI_NAME,
+  SelectorType: () => SelectorType,
+  TokenProviderError: () => TokenProviderError,
+  booleanSelector: () => booleanSelector,
+  chain: () => chain,
+  externalDataInterceptor: () => externalDataInterceptor,
+  fromStatic: () => fromStatic,
+  fromValue: () => fromValue,
+  getHomeDir: () => getHomeDir,
+  getProfileName: () => getProfileName,
+  getRegionInfo: () => getRegionInfo,
+  getSSOTokenFilepath: () => getSSOTokenFilepath,
+  getSSOTokenFromFile: () => getSSOTokenFromFile,
+  loadConfig: () => loadConfig,
+  loadSharedConfigFiles: () => loadSharedConfigFiles,
+  loadSsoSessionData: () => loadSsoSessionData,
+  memoize: () => memoize,
+  nodeDualstackConfigSelectors: () => nodeDualstackConfigSelectors,
+  nodeFipsConfigSelectors: () => nodeFipsConfigSelectors,
+  numberSelector: () => numberSelector,
+  parseKnownFiles: () => parseKnownFiles,
+  readFile: () => readFile2,
+  resolveCustomEndpointsConfig: () => resolveCustomEndpointsConfig,
+  resolveDefaultsModeConfig: () => resolveDefaultsModeConfig,
+  resolveEndpointsConfig: () => resolveEndpointsConfig,
+  resolveRegionConfig: () => resolveRegionConfig
+});
+var init_config2 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/config/index.js"() {
+    init_ProviderError();
+    init_CredentialsProviderError();
+    init_TokenProviderError();
+    init_chain();
+    init_fromValue();
+    init_memoize();
+    init_booleanSelector();
+    init_numberSelector();
+    init_types2();
+    init_getHomeDir();
+    init_getProfileName();
+    init_getSSOTokenFilepath();
+    init_getSSOTokenFromFile();
+    init_constants2();
+    init_loadSharedConfigFiles();
+    init_loadSsoSessionData();
+    init_parseKnownFiles();
+    init_externalDataInterceptor();
+    init_readFile();
+    init_configLoader();
+    init_fromStatic();
+    init_NodeUseDualstackEndpointConfigOptions();
+    init_NodeUseFipsEndpointConfigOptions();
+    init_resolveCustomEndpointsConfig();
+    init_resolveEndpointsConfig();
+    init_config();
+    init_resolveRegionConfig();
+    init_getRegionInfo();
+    init_resolveDefaultsModeConfig();
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/classifyCredentialCacheState.js
+var classifyCredentialCacheState;
+var init_classifyCredentialCacheState = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/classifyCredentialCacheState.js"() {
+    classifyCredentialCacheState = (credentials, nowMs, windows) => {
+      if (!credentials) {
+        return "none";
+      }
+      const expiresAtMs = credentials.expiration?.getTime?.();
+      if (expiresAtMs !== void 0) {
+        const remainingMs = expiresAtMs - nowMs;
+        if (remainingMs <= 0) {
+          return "expired";
+        }
+        if (remainingMs < windows.mandatoryWindow) {
+          return "mandatory";
+        }
+        if (remainingMs < windows.advisoryWindow) {
+          return "advisory";
+        }
+      }
+      return "valid";
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/constants.js
+var MANDATORY_REFRESH_WINDOW, REFRESH_BACKOFF_MIN, REFRESH_BACKOFF_MAX, REFRESH_BACKOFF_MIN_UPPER_BOUND, UNRECOVERABLE_ERROR_CACHE_MIN, UNRECOVERABLE_ERROR_CACHE_MAX, refreshBackoffUpperBoundMs, refreshBackoffMs, unrecoverableErrorCacheMs, selectAdvisoryWindowMs;
+var init_constants4 = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/constants.js"() {
+    MANDATORY_REFRESH_WINDOW = 6e4;
+    REFRESH_BACKOFF_MIN = 6e4;
+    REFRESH_BACKOFF_MAX = 6e5;
+    REFRESH_BACKOFF_MIN_UPPER_BOUND = 9e4;
+    UNRECOVERABLE_ERROR_CACHE_MIN = 1e3;
+    UNRECOVERABLE_ERROR_CACHE_MAX = 5e3;
+    refreshBackoffUpperBoundMs = (remainingMs) => Math.max(REFRESH_BACKOFF_MIN_UPPER_BOUND, Math.min(Math.max(remainingMs, 0) / 2, REFRESH_BACKOFF_MAX));
+    refreshBackoffMs = (remainingMs) => REFRESH_BACKOFF_MIN + Math.floor(Math.random() * (refreshBackoffUpperBoundMs(remainingMs) - REFRESH_BACKOFF_MIN));
+    unrecoverableErrorCacheMs = () => UNRECOVERABLE_ERROR_CACHE_MIN + Math.floor(Math.random() * (UNRECOVERABLE_ERROR_CACHE_MAX - UNRECOVERABLE_ERROR_CACHE_MIN));
+    selectAdvisoryWindowMs = (lifetimeMs) => {
+      if (lifetimeMs <= 20 * 6e4) {
+        return 5 * 6e4;
+      }
+      if (lifetimeMs < 90 * 6e4) {
+        return 15 * 6e4;
+      }
+      return 60 * 6e4;
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/Mutex.js
+var Mutex;
+var init_Mutex = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/Mutex.js"() {
+    Mutex = class {
+      held;
+      get isLocked() {
+        return this.held !== void 0;
+      }
+      async runExclusive(task) {
+        while (this.held) {
+          await this.held;
+        }
+        let release2;
+        this.held = new Promise((resolve) => {
+          release2 = resolve;
+        });
+        try {
+          return await task();
+        } finally {
+          this.held = void 0;
+          release2();
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/unrecoverable.js
+var UNRECOVERABLE, UNRECOVERABLE_STS_ERROR_CODES, markUnrecoverable, isUnrecoverable, markUnrecoverableStsError;
+var init_unrecoverable = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/unrecoverable.js"() {
+    UNRECOVERABLE = /* @__PURE__ */ Symbol.for("unrecoverable");
+    UNRECOVERABLE_STS_ERROR_CODES = [
+      "AccessDenied",
+      "IDPRejectedClaim",
+      "InvalidIdentityToken",
+      "MalformedPolicyDocument",
+      "PackedPolicyTooLarge",
+      "RegionDisabledException"
+    ];
+    markUnrecoverable = (error3) => {
+      if (error3 !== null && typeof error3 === "object" && Object.isExtensible(error3)) {
+        error3[UNRECOVERABLE] = true;
+      }
+      return error3;
+    };
+    isUnrecoverable = (error3) => error3?.[UNRECOVERABLE] === true;
+    markUnrecoverableStsError = (error3) => {
+      const code = error3?.Code;
+      return typeof code === "string" && UNRECOVERABLE_STS_ERROR_CODES.includes(code) ? markUnrecoverable(error3) : error3;
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/CredentialRefreshLifecycle.js
+var CredentialRefreshLifecycle;
+var init_CredentialRefreshLifecycle = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/CredentialRefreshLifecycle.js"() {
+    init_config2();
+    init_classifyCredentialCacheState();
+    init_constants4();
+    init_Mutex();
+    init_unrecoverable();
+    CredentialRefreshLifecycle = class {
+      cached;
+      obtainedWithoutExpiration = false;
+      effectiveAdvisoryWindowMs;
+      nextRefreshAllowedAt;
+      cachedError;
+      cachedErrorExpiresAt;
+      initialFetch;
+      refreshLock = new Mutex();
+      generation = 0;
+      rejectedAccessKeyIds = /* @__PURE__ */ new Set();
+      lastRefreshFailedUnrecoverably = false;
+      source;
+      logger;
+      constructor({ source, logger: logger2 }) {
+        this.source = source;
+        this.logger = logger2;
+      }
+      async getCredentials(options) {
+        const callerRejectedAccessKeyId = options?.rejectedAccessKeyId;
+        if (callerRejectedAccessKeyId !== void 0) {
+          this.invalidate({ accessKeyId: callerRejectedAccessKeyId });
+        }
+        if (this.cached === void 0) {
+          return this.fetchInitialCredentials(options);
+        }
+        if (options?.forceRefresh) {
+          const observedGeneration = this.generation;
+          return this.refreshLock.runExclusive(() => this.refreshUnderLock(options, () => this.generation === observedGeneration));
+        }
+        if (this.isStaticCredentials()) {
+          return this.cached;
+        }
+        if (!this.refreshNeeded()) {
+          return this.cached;
+        }
+        if (this.refreshRateLimited()) {
+          return this.cached;
+        }
+        if (!this.mandatoryRefreshNeeded()) {
+          const refresh = () => this.refreshUnderLock(options, () => this.refreshNeeded());
+          if (this.lastRefreshFailedUnrecoverably) {
+            return this.refreshUnlessInFlight(refresh, () => this.cached);
+          }
+          if (!this.refreshLock.isLocked) {
+            this.refreshLock.runExclusive(refresh).catch(() => {
+            });
+          }
+          return this.cached;
+        }
+        return this.refreshLock.runExclusive(() => this.refreshUnderLock(options, () => this.mandatoryRefreshNeeded()));
+      }
+      invalidate(rejectedIdentity) {
+        if (this.cached === void 0) {
+          return;
+        }
+        if (this.cached.accessKeyId !== rejectedIdentity.accessKeyId) {
+          return;
+        }
+        this.rejectedAccessKeyIds.add(this.cached.accessKeyId);
+        if (this.refreshLock.isLocked) {
+          return;
+        }
+        const now = Date.now();
+        this.cached = { ...this.cached, expiration: new Date(now) };
+        if (this.nextRefreshAllowedAt !== void 0 && this.nextRefreshAllowedAt > now + REFRESH_BACKOFF_MIN_UPPER_BOUND) {
+          this.nextRefreshAllowedAt = now + refreshBackoffMs(0);
+        }
+      }
+      isStaticCredentials() {
+        return this.cached !== void 0 && this.cached.expiration?.getTime?.() === void 0;
+      }
+      currentState() {
+        return classifyCredentialCacheState(this.cached, Date.now(), {
+          advisoryWindow: this.effectiveAdvisoryWindowMs,
+          mandatoryWindow: MANDATORY_REFRESH_WINDOW
+        });
+      }
+      refreshNeeded() {
+        const state2 = this.currentState();
+        return state2 === "advisory" || state2 === "mandatory" || state2 === "expired";
+      }
+      mandatoryRefreshNeeded() {
+        const state2 = this.currentState();
+        return state2 === "mandatory" || state2 === "expired";
+      }
+      refreshRateLimited() {
+        return this.nextRefreshAllowedAt !== void 0 && Date.now() < this.nextRefreshAllowedAt;
+      }
+      unrecoverableErrorCached() {
+        return this.cachedError !== void 0 && Date.now() < this.cachedErrorExpiresAt;
+      }
+      async refreshUnlessInFlight(refresh, useCached) {
+        if (this.refreshLock.isLocked) {
+          return useCached();
+        }
+        return this.refreshLock.runExclusive(refresh);
+      }
+      storeCredentials(credentials) {
+        this.cached = credentials;
+        this.rejectedAccessKeyIds.clear();
+        this.generation++;
+        const expiresAtMs = credentials.expiration?.getTime?.();
+        this.obtainedWithoutExpiration = expiresAtMs === void 0;
+        this.effectiveAdvisoryWindowMs = expiresAtMs === void 0 ? void 0 : selectAdvisoryWindowMs(expiresAtMs - Date.now());
+        this.nextRefreshAllowedAt = void 0;
+        this.cachedError = void 0;
+        this.cachedErrorExpiresAt = void 0;
+        this.lastRefreshFailedUnrecoverably = false;
+      }
+      warnRefreshFailed(message) {
+        const logger2 = this.logger;
+        const useConsole = !logger2 || logger2.constructor?.name === "NoOpLogger";
+        (useConsole ? console : logger2).warn?.(message);
+      }
+      toSourceOptions(options) {
+        let sourceOptions = options;
+        const cachedAccessKeyId = this.cached?.accessKeyId;
+        if (cachedAccessKeyId !== void 0 && this.rejectedAccessKeyIds.has(cachedAccessKeyId)) {
+          sourceOptions = { ...sourceOptions, rejectedAccessKeyId: cachedAccessKeyId };
+        }
+        const expiresAtMs = this.cached?.expiration?.getTime?.();
+        if (this.cached !== void 0 && (expiresAtMs === void 0 || expiresAtMs > Date.now())) {
+          sourceOptions = { ...sourceOptions, cachedCredentialsValid: true };
+        }
+        return sourceOptions;
+      }
+      enterRefreshBackoff(reason) {
+        const expiresAtMs = this.cached?.expiration?.getTime?.();
+        const remainingMs = expiresAtMs === void 0 ? Infinity : expiresAtMs - Date.now();
+        const backoffMs = refreshBackoffMs(remainingMs);
+        this.nextRefreshAllowedAt = Date.now() + backoffMs;
+        this.lastRefreshFailedUnrecoverably = false;
+        this.warnRefreshFailed(`Credential refresh failed: ${reason}. The SDK will continue using cached credentials. A refresh of these credentials will be attempted again after ${Math.round(backoffMs / 1e3)} seconds.`);
+      }
+      cacheUnrecoverableError(error3) {
+        this.cachedError = error3;
+        this.cachedErrorExpiresAt = Date.now() + unrecoverableErrorCacheMs();
+        this.lastRefreshFailedUnrecoverably = true;
+      }
+      async callSourceAndApply(options, hasCachedFallback) {
+        let fresh;
+        let failure;
+        let reason = "the credential source did not return credentials";
+        try {
+          fresh = await this.source(this.toSourceOptions(options));
+        } catch (error3) {
+          failure = error3;
+          reason = error3?.message ?? String(error3);
+        }
+        const freshExpiresAtMs = fresh?.expiration?.getTime?.();
+        if (hasCachedFallback && freshExpiresAtMs !== void 0 && freshExpiresAtMs <= Date.now()) {
+          reason = "the credential source returned credentials that have already expired";
+          fresh = void 0;
+        }
+        if (hasCachedFallback && fresh !== void 0 && freshExpiresAtMs === void 0 && !this.obtainedWithoutExpiration) {
+          reason = "the credential source returned credentials without an expiration";
+          fresh = void 0;
+        }
+        if (hasCachedFallback && fresh !== void 0 && this.rejectedAccessKeyIds.has(fresh.accessKeyId)) {
+          reason = "the credential source returned the credentials the service rejected";
+          fresh = void 0;
+        }
+        if (fresh !== void 0) {
+          this.storeCredentials(fresh);
+          return fresh;
+        }
+        if (failure !== void 0 && isUnrecoverable(failure)) {
+          this.cacheUnrecoverableError(failure);
+          throw failure;
+        }
+        if (!hasCachedFallback) {
+          throw failure ?? new CredentialsProviderError("The credential source did not return credentials.", {
+            tryNextLink: false,
+            logger: this.logger
+          });
+        }
+        const cachedExpiresAtMs = this.cached.expiration?.getTime?.();
+        if (this.rejectedAccessKeyIds.has(this.cached.accessKeyId) && (cachedExpiresAtMs === void 0 || cachedExpiresAtMs > Date.now())) {
+          this.cached = { ...this.cached, expiration: new Date(Date.now()) };
+        }
+        this.enterRefreshBackoff(reason);
+        return this.cached;
+      }
+      fetchInitialCredentials(options) {
+        this.initialFetch ??= this.refreshLock.runExclusive(async () => {
+          if (this.cached !== void 0) {
+            return this.cached;
+          }
+          if (this.unrecoverableErrorCached()) {
+            throw this.cachedError;
+          }
+          return this.callSourceAndApply(options, false);
+        }).finally(() => {
+          this.initialFetch = void 0;
+        });
+        return this.initialFetch;
+      }
+      async refreshUnderLock(options, stillNeeded) {
+        if (!stillNeeded()) {
+          return this.cached;
+        }
+        if (this.unrecoverableErrorCached()) {
+          throw this.cachedError;
+        }
+        if (this.refreshRateLimited()) {
+          return this.cached;
+        }
+        return this.callSourceAndApply(options, true);
+      }
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/createCredentialRefreshProvider.js
+var createCredentialRefreshProvider;
+var init_createCredentialRefreshProvider = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/createCredentialRefreshProvider.js"() {
+    init_CredentialRefreshLifecycle();
+    createCredentialRefreshProvider = (source, options = {}) => {
+      const lifecycle = new CredentialRefreshLifecycle({ source, logger: options.logger });
+      const provider = ((callOptions) => lifecycle.getCredentials(callOptions));
+      provider.invalidate = (rejectedIdentity) => lifecycle.invalidate(rejectedIdentity);
+      provider.memoized = true;
+      return provider;
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/createProfileKeyedRefreshProvider.js
+var createProfileKeyedRefreshProvider;
+var init_createProfileKeyedRefreshProvider = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/createProfileKeyedRefreshProvider.js"() {
+    init_createCredentialRefreshProvider();
+    createProfileKeyedRefreshProvider = (resolveProfile, source, options = {}) => {
+      const lifecycles = /* @__PURE__ */ new Map();
+      const lifecycleFor = (profile) => {
+        let lifecycle = lifecycles.get(profile);
+        if (!lifecycle) {
+          lifecycle = createCredentialRefreshProvider(source, options);
+          lifecycles.set(profile, lifecycle);
+        }
+        return lifecycle;
+      };
+      const provider = (async (callOptions) => lifecycleFor(resolveProfile(callOptions))(callOptions));
+      provider.invalidate = (rejectedIdentity) => {
+        for (const lifecycle of lifecycles.values()) {
+          lifecycle.invalidate(rejectedIdentity);
+        }
+      };
+      provider.memoized = true;
+      return provider;
+    };
+  }
+});
+
+// node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/memoizeFactory.js
+var memoizeFactory;
+var init_memoizeFactory = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/client/credential-refresh/memoizeFactory.js"() {
+    memoizeFactory = (factory) => {
+      let resolved;
+      let resolving;
+      const provider = async (options) => {
+        if (!resolved) {
+          const attempt = resolving ??= factory();
+          try {
+            resolved = await attempt;
+          } finally {
+            if (resolving === attempt) {
+              resolving = void 0;
+            }
+          }
+        }
+        return resolved(options);
+      };
+      provider.memoized = true;
+      Object.defineProperty(provider, "invalidate", {
+        get: () => resolved?.invalidate?.bind(resolved)
+      });
+      return provider;
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/is-array-buffer/is-array-buffer.js
+var isArrayBuffer;
+var init_is_array_buffer = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/is-array-buffer/is-array-buffer.js"() {
+    isArrayBuffer = (arg) => typeof ArrayBuffer === "function" && arg instanceof ArrayBuffer || Object.prototype.toString.call(arg) === "[object ArrayBuffer]";
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-buffer-from/buffer-from.js
+var fromArrayBuffer, fromString;
+var init_buffer_from = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-buffer-from/buffer-from.js"() {
+    init_is_array_buffer();
+    fromArrayBuffer = (input, offset = 0, length = input.byteLength - offset) => {
+      if (!isArrayBuffer(input)) {
+        throw new TypeError(`The "input" argument must be ArrayBuffer. Received type ${typeof input} (${input})`);
+      }
+      return Buffer.from(input, offset, length);
+    };
+    fromString = (input, encoding) => {
+      if (typeof input !== "string") {
+        throw new TypeError(`The "input" argument must be of type string. Received type ${typeof input} (${input})`);
+      }
+      return encoding ? Buffer.from(input, encoding) : Buffer.from(input);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-base64/fromBase64.js
+var BASE64_REGEX, fromBase64;
+var init_fromBase64 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-base64/fromBase64.js"() {
+    init_buffer_from();
+    BASE64_REGEX = /^[A-Za-z0-9+/]*={0,2}$/;
+    fromBase64 = (input) => {
+      if (input.length * 3 % 4 !== 0) {
+        throw new TypeError(`Incorrect padding on base64 string.`);
+      }
+      if (!BASE64_REGEX.exec(input)) {
+        throw new TypeError(`Invalid base64 string.`);
+      }
+      const buffer = fromString(input, "base64");
+      return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/fromUtf8.js
+var fromUtf8;
+var init_fromUtf8 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/fromUtf8.js"() {
+    init_buffer_from();
+    fromUtf8 = (input) => {
+      const buf2 = fromString(input, "utf8");
+      return new Uint8Array(buf2.buffer, buf2.byteOffset, buf2.byteLength / Uint8Array.BYTES_PER_ELEMENT);
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-base64/toBase64.js
+var toBase64;
+var init_toBase64 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-base64/toBase64.js"() {
+    init_buffer_from();
+    init_fromUtf8();
+    toBase64 = (_input) => {
+      let input;
+      if (typeof _input === "string") {
+        input = fromUtf8(_input);
+      } else {
+        input = _input;
+      }
+      if (typeof input !== "object" || typeof input.byteOffset !== "number" || typeof input.byteLength !== "number") {
+        throw new Error("@smithy/util-base64: toBase64 encoder function only accepts string | Uint8Array.");
+      }
+      return fromArrayBuffer(input.buffer, input.byteOffset, input.byteLength).toString("base64");
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-stream/blob/Uint8ArrayBlobAdapter.js
+function bindUint8ArrayBlobAdapter(toUtf83, fromUtf83, toBase643, fromBase642) {
+  return class Uint8ArrayBlobAdapter2 extends Uint8Array {
+    static fromString(source, encoding = "utf-8") {
+      if (typeof source === "string") {
+        if (encoding === "base64") {
+          return Uint8ArrayBlobAdapter2.mutate(fromBase642(source));
+        }
+        return Uint8ArrayBlobAdapter2.mutate(fromUtf83(source));
+      }
+      throw new Error(`Unsupported conversion from ${typeof source} to Uint8ArrayBlobAdapter.`);
+    }
+    static mutate(source) {
+      Object.setPrototypeOf(source, Uint8ArrayBlobAdapter2.prototype);
+      return source;
+    }
+    transformToString(encoding = "utf-8") {
+      if (encoding === "base64") {
+        return toBase643(this);
+      }
+      return toUtf83(this);
+    }
+  };
+}
+var init_Uint8ArrayBlobAdapter = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-stream/blob/Uint8ArrayBlobAdapter.js"() {
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/toUtf8.js
+var toUtf8;
+var init_toUtf8 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/util-utf8/toUtf8.js"() {
+    init_buffer_from();
+    toUtf8 = (input) => {
+      if (typeof input === "string") {
+        return input;
+      }
+      if (typeof input !== "object" || typeof input.byteOffset !== "number" || typeof input.byteLength !== "number") {
+        throw new Error("@smithy/util-utf8: toUtf8 encoder function only accepts string | Uint8Array.");
+      }
+      return fromArrayBuffer(input.buffer, input.byteOffset, input.byteLength).toString("utf8");
+    };
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/uuid/v4.js
+function bindV4(getRandomValues2) {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return () => crypto.randomUUID();
+  }
+  return () => {
+    const rnds = new Uint8Array(16);
+    getRandomValues2(rnds);
+    rnds[6] = rnds[6] & 15 | 64;
+    rnds[8] = rnds[8] & 63 | 128;
+    return decimalToHex[rnds[0]] + decimalToHex[rnds[1]] + decimalToHex[rnds[2]] + decimalToHex[rnds[3]] + "-" + decimalToHex[rnds[4]] + decimalToHex[rnds[5]] + "-" + decimalToHex[rnds[6]] + decimalToHex[rnds[7]] + "-" + decimalToHex[rnds[8]] + decimalToHex[rnds[9]] + "-" + decimalToHex[rnds[10]] + decimalToHex[rnds[11]] + decimalToHex[rnds[12]] + decimalToHex[rnds[13]] + decimalToHex[rnds[14]] + decimalToHex[rnds[15]];
+  };
+}
+var decimalToHex;
+var init_v4 = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/uuid/v4.js"() {
+    decimalToHex = Array.from({ length: 256 }, (_, i6) => i6.toString(16).padStart(2, "0"));
+  }
+});
+
+// node_modules/@smithy/core/dist-es/submodules/serde/copyDocumentWithTransform.js
+var copyDocumentWithTransform;
+var init_copyDocumentWithTransform = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/serde/copyDocumentWithTransform.js"() {
+    copyDocumentWithTransform = (source, _schemaRef, _transform = (_) => _) => source;
   }
 });
 
@@ -187161,7 +192402,7 @@ var init_concatBytes = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/serde/middleware-serde/deserializerMiddleware.js
-var deserializerMiddleware, findHeader;
+var deserializerMiddleware, findHeader2;
 var init_deserializerMiddleware = __esm({
   "node_modules/@smithy/core/dist-es/submodules/serde/middleware-serde/deserializerMiddleware.js"() {
     init_transport();
@@ -187202,1332 +192443,6 @@ var init_deserializerMiddleware = __esm({
               const headerEntries = Object.entries(headers);
               error3.$metadata = {
                 httpStatusCode: response.statusCode,
-                requestId: findHeader(/^x-[\w-]+-request-?id$/, headerEntries),
-                extendedRequestId: findHeader(/^x-[\w-]+-id-2$/, headerEntries),
-                cfId: findHeader(/^x-[\w-]+-cf-id$/, headerEntries)
-              };
-            }
-          } catch (ignored) {
-          }
-        }
-        throw error3;
-      }
-    };
-    findHeader = (pattern, headers) => {
-      return (headers.find(([k5]) => {
-        return k5.match(pattern);
-      }) || [void 0, void 0])[1];
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/ProviderError.js
-var ProviderError;
-var init_ProviderError = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/ProviderError.js"() {
-    ProviderError = class _ProviderError extends Error {
-      name = "ProviderError";
-      tryNextLink;
-      constructor(message, options = true) {
-        let logger2;
-        let tryNextLink = true;
-        if (typeof options === "boolean") {
-          logger2 = void 0;
-          tryNextLink = options;
-        } else if (options != null && typeof options === "object") {
-          logger2 = options.logger;
-          tryNextLink = options.tryNextLink ?? true;
-        }
-        super(message);
-        this.tryNextLink = tryNextLink;
-        Object.setPrototypeOf(this, _ProviderError.prototype);
-        logger2?.debug?.(`@smithy/property-provider ${tryNextLink ? "->" : "(!)"} ${message}`);
-      }
-      static from(error3, options = true) {
-        return Object.assign(new this(error3.message, options), error3);
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/CredentialsProviderError.js
-var CredentialsProviderError;
-var init_CredentialsProviderError = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/CredentialsProviderError.js"() {
-    init_ProviderError();
-    CredentialsProviderError = class _CredentialsProviderError extends ProviderError {
-      name = "CredentialsProviderError";
-      constructor(message, options = true) {
-        super(message, options);
-        Object.setPrototypeOf(this, _CredentialsProviderError.prototype);
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/TokenProviderError.js
-var TokenProviderError;
-var init_TokenProviderError = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/TokenProviderError.js"() {
-    init_ProviderError();
-    TokenProviderError = class _TokenProviderError extends ProviderError {
-      name = "TokenProviderError";
-      constructor(message, options = true) {
-        super(message, options);
-        Object.setPrototypeOf(this, _TokenProviderError.prototype);
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/chain.js
-var chain;
-var init_chain = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/chain.js"() {
-    init_ProviderError();
-    chain = (...providers) => async () => {
-      if (providers.length === 0) {
-        throw new ProviderError("No providers in chain");
-      }
-      let lastProviderError;
-      for (const provider of providers) {
-        try {
-          const credentials = await provider();
-          return credentials;
-        } catch (err2) {
-          lastProviderError = err2;
-          if (err2?.tryNextLink) {
-            continue;
-          }
-          throw err2;
-        }
-      }
-      throw lastProviderError;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/fromValue.js
-var fromValue;
-var init_fromValue = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/fromValue.js"() {
-    fromValue = (staticValue) => () => Promise.resolve(staticValue);
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/property-provider/memoize.js
-var memoize;
-var init_memoize = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/property-provider/memoize.js"() {
-    memoize = (provider, isExpired, requiresRefresh) => {
-      let resolved;
-      let pending;
-      let hasResult;
-      let isConstant = false;
-      const coalesceProvider = async () => {
-        if (!pending) {
-          pending = provider();
-        }
-        try {
-          resolved = await pending;
-          hasResult = true;
-          isConstant = false;
-        } finally {
-          pending = void 0;
-        }
-        return resolved;
-      };
-      if (isExpired === void 0) {
-        return async (options) => {
-          if (!hasResult || options?.forceRefresh) {
-            resolved = await coalesceProvider();
-          }
-          return resolved;
-        };
-      }
-      return async (options) => {
-        if (!hasResult || options?.forceRefresh) {
-          resolved = await coalesceProvider();
-        }
-        if (isConstant) {
-          return resolved;
-        }
-        if (requiresRefresh && !requiresRefresh(resolved)) {
-          isConstant = true;
-          return resolved;
-        }
-        if (isExpired(resolved)) {
-          await coalesceProvider();
-          return resolved;
-        }
-        return resolved;
-      };
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/booleanSelector.js
-var booleanSelector;
-var init_booleanSelector = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/booleanSelector.js"() {
-    booleanSelector = (obj, key, type) => {
-      if (!(key in obj)) {
-        return void 0;
-      }
-      if (obj[key] === "true") {
-        return true;
-      }
-      if (obj[key] === "false") {
-        return false;
-      }
-      throw new Error(`Cannot load ${type} "${key}". Expected "true" or "false", got ${obj[key]}.`);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/numberSelector.js
-var numberSelector;
-var init_numberSelector = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/numberSelector.js"() {
-    numberSelector = (obj, key, type) => {
-      if (!(key in obj)) {
-        return void 0;
-      }
-      const numberValue = parseInt(obj[key], 10);
-      if (Number.isNaN(numberValue)) {
-        throw new TypeError(`Cannot load ${type} '${key}'. Expected number, got '${obj[key]}'.`);
-      }
-      return numberValue;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/types.js
-var SelectorType;
-var init_types2 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/util-config-provider/types.js"() {
-    (function(SelectorType3) {
-      SelectorType3["ENV"] = "env";
-      SelectorType3["CONFIG"] = "shared config entry";
-    })(SelectorType || (SelectorType = {}));
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getHomeDir.js
-var import_node_os, import_node_path2, homeDirCache, getHomeDirCacheKey, getHomeDir;
-var init_getHomeDir = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getHomeDir.js"() {
-    import_node_os = require("node:os");
-    import_node_path2 = require("node:path");
-    homeDirCache = {};
-    getHomeDirCacheKey = () => {
-      if (process && process.geteuid) {
-        return `${process.geteuid()}`;
-      }
-      return "DEFAULT";
-    };
-    getHomeDir = () => {
-      const { HOME, USERPROFILE, HOMEPATH, HOMEDRIVE = `C:${import_node_path2.sep}` } = process.env;
-      if (HOME) {
-        return HOME;
-      }
-      if (USERPROFILE) {
-        return USERPROFILE;
-      }
-      if (HOMEPATH) {
-        return `${HOMEDRIVE}${HOMEPATH}`;
-      }
-      const homeDirCacheKey = getHomeDirCacheKey();
-      if (!homeDirCache[homeDirCacheKey]) {
-        homeDirCache[homeDirCacheKey] = (0, import_node_os.homedir)();
-      }
-      return homeDirCache[homeDirCacheKey];
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getProfileName.js
-var ENV_PROFILE, DEFAULT_PROFILE, getProfileName;
-var init_getProfileName = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getProfileName.js"() {
-    ENV_PROFILE = "AWS_PROFILE";
-    DEFAULT_PROFILE = "default";
-    getProfileName = (init) => init.profile || process.env[ENV_PROFILE] || DEFAULT_PROFILE;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js
-var import_node_crypto, import_node_path3, getSSOTokenFilepath;
-var init_getSSOTokenFilepath = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFilepath.js"() {
-    import_node_crypto = require("node:crypto");
-    import_node_path3 = require("node:path");
-    init_getHomeDir();
-    getSSOTokenFilepath = (id) => {
-      const hasher = (0, import_node_crypto.createHash)("sha1");
-      const cacheName = hasher.update(id).digest("hex");
-      return (0, import_node_path3.join)(getHomeDir(), ".aws", "sso", "cache", `${cacheName}.json`);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFromFile.js
-var import_promises, tokenIntercept, getSSOTokenFromFile;
-var init_getSSOTokenFromFile = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSSOTokenFromFile.js"() {
-    import_promises = require("node:fs/promises");
-    init_getSSOTokenFilepath();
-    tokenIntercept = {};
-    getSSOTokenFromFile = async (id) => {
-      if (tokenIntercept[id]) {
-        return tokenIntercept[id];
-      }
-      const ssoTokenFilepath = getSSOTokenFilepath(id);
-      const ssoTokenText = await (0, import_promises.readFile)(ssoTokenFilepath, "utf8");
-      return JSON.parse(ssoTokenText);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/constants.js
-var CONFIG_PREFIX_SEPARATOR;
-var init_constants = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/constants.js"() {
-    CONFIG_PREFIX_SEPARATOR = ".";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigData.js
-var import_types5, getConfigData;
-var init_getConfigData = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigData.js"() {
-    import_types5 = __toESM(require_dist_cjs());
-    init_constants();
-    getConfigData = (data) => Object.entries(data).filter(([key]) => {
-      const indexOfSeparator = key.indexOf(CONFIG_PREFIX_SEPARATOR);
-      if (indexOfSeparator === -1) {
-        return false;
-      }
-      return Object.values(import_types5.IniSectionType).includes(key.substring(0, indexOfSeparator));
-    }).reduce((acc, [key, value]) => {
-      const indexOfSeparator = key.indexOf(CONFIG_PREFIX_SEPARATOR);
-      const updatedKey = key.substring(0, indexOfSeparator) === import_types5.IniSectionType.PROFILE ? key.substring(indexOfSeparator + 1) : key;
-      acc[updatedKey] = value;
-      return acc;
-    }, {
-      ...data.default && { default: data.default }
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js
-var import_node_path4, ENV_CONFIG_PATH, getConfigFilepath;
-var init_getConfigFilepath = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getConfigFilepath.js"() {
-    import_node_path4 = require("node:path");
-    init_getHomeDir();
-    ENV_CONFIG_PATH = "AWS_CONFIG_FILE";
-    getConfigFilepath = () => process.env[ENV_CONFIG_PATH] || (0, import_node_path4.join)(getHomeDir(), ".aws", "config");
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js
-var import_node_path5, ENV_CREDENTIALS_PATH, getCredentialsFilepath;
-var init_getCredentialsFilepath = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getCredentialsFilepath.js"() {
-    import_node_path5 = require("node:path");
-    init_getHomeDir();
-    ENV_CREDENTIALS_PATH = "AWS_SHARED_CREDENTIALS_FILE";
-    getCredentialsFilepath = () => process.env[ENV_CREDENTIALS_PATH] || (0, import_node_path5.join)(getHomeDir(), ".aws", "credentials");
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseIni.js
-var import_types6, prefixKeyRegex, profileNameBlockList, parseIni;
-var init_parseIni = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseIni.js"() {
-    import_types6 = __toESM(require_dist_cjs());
-    init_constants();
-    prefixKeyRegex = /^([\w-]+)\s(["'])?([\w-@+.%:/]+)\2$/;
-    profileNameBlockList = ["__proto__", "profile __proto__"];
-    parseIni = (iniData) => {
-      const map3 = {};
-      let currentSection;
-      let currentSubSection;
-      for (const iniLine of iniData.split(/\r?\n/)) {
-        const trimmedLine = iniLine.split(/(^|\s)[;#]/)[0].trim();
-        const isSection = trimmedLine[0] === "[" && trimmedLine[trimmedLine.length - 1] === "]";
-        if (isSection) {
-          currentSection = void 0;
-          currentSubSection = void 0;
-          const sectionName = trimmedLine.substring(1, trimmedLine.length - 1);
-          const matches = prefixKeyRegex.exec(sectionName);
-          if (matches) {
-            const [, prefix, , name] = matches;
-            if (Object.values(import_types6.IniSectionType).includes(prefix)) {
-              currentSection = [prefix, name].join(CONFIG_PREFIX_SEPARATOR);
-            }
-          } else {
-            currentSection = sectionName;
-          }
-          if (profileNameBlockList.includes(sectionName)) {
-            throw new Error(`Found invalid profile name "${sectionName}"`);
-          }
-        } else if (currentSection) {
-          const indexOfEqualsSign = trimmedLine.indexOf("=");
-          if (![0, -1].includes(indexOfEqualsSign)) {
-            const [name, value] = [
-              trimmedLine.substring(0, indexOfEqualsSign).trim(),
-              trimmedLine.substring(indexOfEqualsSign + 1).trim()
-            ];
-            if (value === "") {
-              currentSubSection = name;
-            } else {
-              if (currentSubSection && iniLine.trimStart() === iniLine) {
-                currentSubSection = void 0;
-              }
-              map3[currentSection] = map3[currentSection] || {};
-              const key = currentSubSection ? [currentSubSection, name].join(CONFIG_PREFIX_SEPARATOR) : name;
-              map3[currentSection][key] = value;
-            }
-          }
-        }
-      }
-      return map3;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/readFile.js
-var import_promises2, filePromises, fileIntercept, readFile2;
-var init_readFile = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/readFile.js"() {
-    import_promises2 = require("node:fs/promises");
-    filePromises = {};
-    fileIntercept = {};
-    readFile2 = (path, options) => {
-      if (fileIntercept[path] !== void 0) {
-        return fileIntercept[path];
-      }
-      if (!filePromises[path] || options?.ignoreCache) {
-        filePromises[path] = (0, import_promises2.readFile)(path, "utf8");
-      }
-      return filePromises[path];
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js
-var import_node_path6, swallowError, loadSharedConfigFiles;
-var init_loadSharedConfigFiles = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSharedConfigFiles.js"() {
-    import_node_path6 = require("node:path");
-    init_getConfigData();
-    init_getConfigFilepath();
-    init_getCredentialsFilepath();
-    init_getHomeDir();
-    init_parseIni();
-    init_readFile();
-    init_constants();
-    swallowError = () => ({});
-    loadSharedConfigFiles = async (init = {}) => {
-      const { filepath = getCredentialsFilepath(), configFilepath = getConfigFilepath() } = init;
-      const homeDir = getHomeDir();
-      const relativeHomeDirPrefix = "~/";
-      let resolvedFilepath = filepath;
-      if (filepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedFilepath = (0, import_node_path6.join)(homeDir, filepath.slice(2));
-      }
-      let resolvedConfigFilepath = configFilepath;
-      if (configFilepath.startsWith(relativeHomeDirPrefix)) {
-        resolvedConfigFilepath = (0, import_node_path6.join)(homeDir, configFilepath.slice(2));
-      }
-      const parsedFiles = await Promise.all([
-        readFile2(resolvedConfigFilepath, {
-          ignoreCache: init.ignoreCache
-        }).then(parseIni).then(getConfigData).catch(swallowError),
-        readFile2(resolvedFilepath, {
-          ignoreCache: init.ignoreCache
-        }).then(parseIni).catch(swallowError)
-      ]);
-      return {
-        configFile: parsedFiles[0],
-        credentialsFile: parsedFiles[1]
-      };
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSsoSessionData.js
-var import_types7, getSsoSessionData;
-var init_getSsoSessionData = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/getSsoSessionData.js"() {
-    import_types7 = __toESM(require_dist_cjs());
-    init_loadSharedConfigFiles();
-    getSsoSessionData = (data) => Object.entries(data).filter(([key]) => key.startsWith(import_types7.IniSectionType.SSO_SESSION + CONFIG_PREFIX_SEPARATOR)).reduce((acc, [key, value]) => ({ ...acc, [key.substring(key.indexOf(CONFIG_PREFIX_SEPARATOR) + 1)]: value }), {});
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSsoSessionData.js
-var swallowError2, loadSsoSessionData;
-var init_loadSsoSessionData = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/loadSsoSessionData.js"() {
-    init_getConfigFilepath();
-    init_getSsoSessionData();
-    init_parseIni();
-    init_readFile();
-    swallowError2 = () => ({});
-    loadSsoSessionData = async (init = {}) => readFile2(init.configFilepath ?? getConfigFilepath()).then(parseIni).then(getSsoSessionData).catch(swallowError2);
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/mergeConfigFiles.js
-var mergeConfigFiles;
-var init_mergeConfigFiles = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/mergeConfigFiles.js"() {
-    mergeConfigFiles = (...files) => {
-      const merged = {};
-      for (const file of files) {
-        for (const [key, values] of Object.entries(file)) {
-          if (merged[key] !== void 0) {
-            Object.assign(merged[key], values);
-          } else {
-            merged[key] = values;
-          }
-        }
-      }
-      return merged;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseKnownFiles.js
-var parseKnownFiles;
-var init_parseKnownFiles = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/parseKnownFiles.js"() {
-    init_loadSharedConfigFiles();
-    init_mergeConfigFiles();
-    parseKnownFiles = async (init) => {
-      const parsedFiles = await loadSharedConfigFiles(init);
-      return mergeConfigFiles(parsedFiles.configFile, parsedFiles.credentialsFile);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/externalDataInterceptor.js
-var externalDataInterceptor;
-var init_externalDataInterceptor = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/shared-ini-file-loader/externalDataInterceptor.js"() {
-    init_getSSOTokenFromFile();
-    init_readFile();
-    externalDataInterceptor = {
-      getFileRecord() {
-        return fileIntercept;
-      },
-      interceptFile(path, contents) {
-        fileIntercept[path] = Promise.resolve(contents);
-      },
-      getTokenRecord() {
-        return tokenIntercept;
-      },
-      interceptToken(id, contents) {
-        tokenIntercept[id] = contents;
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/getSelectorName.js
-function getSelectorName(functionString) {
-  try {
-    const constants3 = new Set(Array.from(functionString.match(/([A-Z_]){3,}/g) ?? []));
-    constants3.delete("CONFIG");
-    constants3.delete("CONFIG_PREFIX_SEPARATOR");
-    constants3.delete("ENV");
-    return [...constants3].join(", ");
-  } catch (ignored) {
-    return functionString;
-  }
-}
-var init_getSelectorName = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/getSelectorName.js"() {
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromEnv.js
-var fromEnv;
-var init_fromEnv = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromEnv.js"() {
-    init_CredentialsProviderError();
-    init_getSelectorName();
-    fromEnv = (envVarSelector, options) => async () => {
-      try {
-        const config = envVarSelector(process.env, options);
-        if (config === void 0) {
-          throw new Error();
-        }
-        return config;
-      } catch (e6) {
-        throw new CredentialsProviderError(e6.message || `Not found in ENV: ${getSelectorName(envVarSelector.toString())}`, { logger: options?.logger });
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromSharedConfigFiles.js
-var fromSharedConfigFiles;
-var init_fromSharedConfigFiles = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromSharedConfigFiles.js"() {
-    init_CredentialsProviderError();
-    init_getProfileName();
-    init_loadSharedConfigFiles();
-    init_getSelectorName();
-    fromSharedConfigFiles = (configSelector, { preferredFile = "config", ...init } = {}) => async () => {
-      const profile = getProfileName(init);
-      const { configFile, credentialsFile } = await loadSharedConfigFiles(init);
-      const profileFromCredentials = credentialsFile[profile] || {};
-      const profileFromConfig = configFile[profile] || {};
-      const mergedProfile = preferredFile === "config" ? { ...profileFromCredentials, ...profileFromConfig } : { ...profileFromConfig, ...profileFromCredentials };
-      try {
-        const cfgFile = preferredFile === "config" ? configFile : credentialsFile;
-        const configValue = configSelector(mergedProfile, cfgFile);
-        if (configValue === void 0) {
-          throw new Error();
-        }
-        return configValue;
-      } catch (e6) {
-        throw new CredentialsProviderError(e6.message || `Not found in config files w/ profile [${profile}]: ${getSelectorName(configSelector.toString())}`, { logger: init.logger });
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromStatic.js
-var isFunction, fromStatic;
-var init_fromStatic = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/fromStatic.js"() {
-    init_fromValue();
-    isFunction = (func) => typeof func === "function";
-    fromStatic = (defaultValue) => isFunction(defaultValue) ? async () => await defaultValue() : fromValue(defaultValue);
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/configLoader.js
-var loadConfig;
-var init_configLoader = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/node-config-provider/configLoader.js"() {
-    init_chain();
-    init_memoize();
-    init_fromEnv();
-    init_fromSharedConfigFiles();
-    init_fromStatic();
-    loadConfig = ({ environmentVariableSelector, configFileSelector, default: defaultValue }, configuration = {}) => {
-      const { signingName, logger: logger2 } = configuration;
-      const envOptions = { signingName, logger: logger2 };
-      return memoize(chain(fromEnv(environmentVariableSelector, envOptions), fromSharedConfigFiles(configFileSelector, configuration), fromStatic(defaultValue)));
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseDualstackEndpointConfigOptions.js
-var ENV_USE_DUALSTACK_ENDPOINT, CONFIG_USE_DUALSTACK_ENDPOINT, DEFAULT_USE_DUALSTACK_ENDPOINT, NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS, nodeDualstackConfigSelectors;
-var init_NodeUseDualstackEndpointConfigOptions = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseDualstackEndpointConfigOptions.js"() {
-    init_booleanSelector();
-    init_types2();
-    ENV_USE_DUALSTACK_ENDPOINT = "AWS_USE_DUALSTACK_ENDPOINT";
-    CONFIG_USE_DUALSTACK_ENDPOINT = "use_dualstack_endpoint";
-    DEFAULT_USE_DUALSTACK_ENDPOINT = false;
-    NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS = {
-      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_DUALSTACK_ENDPOINT, SelectorType.ENV),
-      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_DUALSTACK_ENDPOINT, SelectorType.CONFIG),
-      default: false
-    };
-    nodeDualstackConfigSelectors = {
-      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_DUALSTACK_ENDPOINT, SelectorType.ENV),
-      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_DUALSTACK_ENDPOINT, SelectorType.CONFIG),
-      default: void 0
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseFipsEndpointConfigOptions.js
-var ENV_USE_FIPS_ENDPOINT, CONFIG_USE_FIPS_ENDPOINT, DEFAULT_USE_FIPS_ENDPOINT, NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS, nodeFipsConfigSelectors;
-var init_NodeUseFipsEndpointConfigOptions = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/NodeUseFipsEndpointConfigOptions.js"() {
-    init_booleanSelector();
-    init_types2();
-    ENV_USE_FIPS_ENDPOINT = "AWS_USE_FIPS_ENDPOINT";
-    CONFIG_USE_FIPS_ENDPOINT = "use_fips_endpoint";
-    DEFAULT_USE_FIPS_ENDPOINT = false;
-    NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS = {
-      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_FIPS_ENDPOINT, SelectorType.ENV),
-      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_FIPS_ENDPOINT, SelectorType.CONFIG),
-      default: false
-    };
-    nodeFipsConfigSelectors = {
-      environmentVariableSelector: (env2) => booleanSelector(env2, ENV_USE_FIPS_ENDPOINT, SelectorType.ENV),
-      configFileSelector: (profile) => booleanSelector(profile, CONFIG_USE_FIPS_ENDPOINT, SelectorType.CONFIG),
-      default: void 0
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/middleware-stack/MiddlewareStack.js
-var getAllAliases, getMiddlewareNameWithAliases, constructStack, stepWeights, priorityWeights;
-var init_MiddlewareStack = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/middleware-stack/MiddlewareStack.js"() {
-    getAllAliases = (name, aliases) => {
-      const _aliases = [];
-      if (name) {
-        _aliases.push(name);
-      }
-      if (aliases) {
-        for (const alias of aliases) {
-          _aliases.push(alias);
-        }
-      }
-      return _aliases;
-    };
-    getMiddlewareNameWithAliases = (name, aliases) => {
-      return `${name || "anonymous"}${aliases && aliases.length > 0 ? ` (a.k.a. ${aliases.join(",")})` : ""}`;
-    };
-    constructStack = () => {
-      let absoluteEntries = [];
-      let relativeEntries = [];
-      let identifyOnResolve = false;
-      const entriesNameSet = /* @__PURE__ */ new Set();
-      const sort = (entries) => entries.sort((a5, b5) => stepWeights[b5.step] - stepWeights[a5.step] || priorityWeights[b5.priority || "normal"] - priorityWeights[a5.priority || "normal"]);
-      const removeByName = (toRemove) => {
-        let isRemoved = false;
-        const filterCb = (entry) => {
-          const aliases = getAllAliases(entry.name, entry.aliases);
-          if (aliases.includes(toRemove)) {
-            isRemoved = true;
-            for (const alias of aliases) {
-              entriesNameSet.delete(alias);
-            }
-            return false;
-          }
-          return true;
-        };
-        absoluteEntries = absoluteEntries.filter(filterCb);
-        relativeEntries = relativeEntries.filter(filterCb);
-        return isRemoved;
-      };
-      const removeByReference = (toRemove) => {
-        let isRemoved = false;
-        const filterCb = (entry) => {
-          if (entry.middleware === toRemove) {
-            isRemoved = true;
-            for (const alias of getAllAliases(entry.name, entry.aliases)) {
-              entriesNameSet.delete(alias);
-            }
-            return false;
-          }
-          return true;
-        };
-        absoluteEntries = absoluteEntries.filter(filterCb);
-        relativeEntries = relativeEntries.filter(filterCb);
-        return isRemoved;
-      };
-      const cloneTo = (toStack) => {
-        absoluteEntries.forEach((entry) => {
-          toStack.add(entry.middleware, { ...entry });
-        });
-        relativeEntries.forEach((entry) => {
-          toStack.addRelativeTo(entry.middleware, { ...entry });
-        });
-        toStack.identifyOnResolve?.(stack.identifyOnResolve());
-        return toStack;
-      };
-      const expandRelativeMiddlewareList = (from) => {
-        const expandedMiddlewareList = [];
-        from.before.forEach((entry) => {
-          if (entry.before.length === 0 && entry.after.length === 0) {
-            expandedMiddlewareList.push(entry);
-          } else {
-            expandedMiddlewareList.push(...expandRelativeMiddlewareList(entry));
-          }
-        });
-        expandedMiddlewareList.push(from);
-        from.after.reverse().forEach((entry) => {
-          if (entry.before.length === 0 && entry.after.length === 0) {
-            expandedMiddlewareList.push(entry);
-          } else {
-            expandedMiddlewareList.push(...expandRelativeMiddlewareList(entry));
-          }
-        });
-        return expandedMiddlewareList;
-      };
-      const getMiddlewareList = (debug2 = false) => {
-        const normalizedAbsoluteEntries = [];
-        const normalizedRelativeEntries = [];
-        const normalizedEntriesNameMap = {};
-        absoluteEntries.forEach((entry) => {
-          const normalizedEntry = {
-            ...entry,
-            before: [],
-            after: []
-          };
-          for (const alias of getAllAliases(normalizedEntry.name, normalizedEntry.aliases)) {
-            normalizedEntriesNameMap[alias] = normalizedEntry;
-          }
-          normalizedAbsoluteEntries.push(normalizedEntry);
-        });
-        relativeEntries.forEach((entry) => {
-          const normalizedEntry = {
-            ...entry,
-            before: [],
-            after: []
-          };
-          for (const alias of getAllAliases(normalizedEntry.name, normalizedEntry.aliases)) {
-            normalizedEntriesNameMap[alias] = normalizedEntry;
-          }
-          normalizedRelativeEntries.push(normalizedEntry);
-        });
-        normalizedRelativeEntries.forEach((entry) => {
-          if (entry.toMiddleware) {
-            const toMiddleware = normalizedEntriesNameMap[entry.toMiddleware];
-            if (toMiddleware === void 0) {
-              if (debug2) {
-                return;
-              }
-              throw new Error(`${entry.toMiddleware} is not found when adding ${getMiddlewareNameWithAliases(entry.name, entry.aliases)} middleware ${entry.relation} ${entry.toMiddleware}`);
-            }
-            if (entry.relation === "after") {
-              toMiddleware.after.push(entry);
-            }
-            if (entry.relation === "before") {
-              toMiddleware.before.push(entry);
-            }
-          }
-        });
-        const mainChain = sort(normalizedAbsoluteEntries).map(expandRelativeMiddlewareList).reduce((wholeList, expandedMiddlewareList) => {
-          wholeList.push(...expandedMiddlewareList);
-          return wholeList;
-        }, []);
-        return mainChain;
-      };
-      const stack = {
-        add: (middleware, options = {}) => {
-          const { name, override, aliases: _aliases } = options;
-          const entry = {
-            step: "initialize",
-            priority: "normal",
-            middleware,
-            ...options
-          };
-          const aliases = getAllAliases(name, _aliases);
-          if (aliases.length > 0) {
-            if (aliases.some((alias) => entriesNameSet.has(alias))) {
-              if (!override) {
-                throw new Error(`Duplicate middleware name '${getMiddlewareNameWithAliases(name, _aliases)}'`);
-              }
-              for (const alias of aliases) {
-                const toOverrideIndex = absoluteEntries.findIndex((entry2) => entry2.name === alias || entry2.aliases?.some((a5) => a5 === alias));
-                if (toOverrideIndex === -1) {
-                  continue;
-                }
-                const toOverride = absoluteEntries[toOverrideIndex];
-                if (toOverride.step !== entry.step || entry.priority !== toOverride.priority) {
-                  throw new Error(`"${getMiddlewareNameWithAliases(toOverride.name, toOverride.aliases)}" middleware with ${toOverride.priority} priority in ${toOverride.step} step cannot be overridden by "${getMiddlewareNameWithAliases(name, _aliases)}" middleware with ${entry.priority} priority in ${entry.step} step.`);
-                }
-                absoluteEntries.splice(toOverrideIndex, 1);
-              }
-            }
-            for (const alias of aliases) {
-              entriesNameSet.add(alias);
-            }
-          }
-          absoluteEntries.push(entry);
-        },
-        addRelativeTo: (middleware, options) => {
-          const { name, override, aliases: _aliases } = options;
-          const entry = {
-            middleware,
-            ...options
-          };
-          const aliases = getAllAliases(name, _aliases);
-          if (aliases.length > 0) {
-            if (aliases.some((alias) => entriesNameSet.has(alias))) {
-              if (!override) {
-                throw new Error(`Duplicate middleware name '${getMiddlewareNameWithAliases(name, _aliases)}'`);
-              }
-              for (const alias of aliases) {
-                const toOverrideIndex = relativeEntries.findIndex((entry2) => entry2.name === alias || entry2.aliases?.some((a5) => a5 === alias));
-                if (toOverrideIndex === -1) {
-                  continue;
-                }
-                const toOverride = relativeEntries[toOverrideIndex];
-                if (toOverride.toMiddleware !== entry.toMiddleware || toOverride.relation !== entry.relation) {
-                  throw new Error(`"${getMiddlewareNameWithAliases(toOverride.name, toOverride.aliases)}" middleware ${toOverride.relation} "${toOverride.toMiddleware}" middleware cannot be overridden by "${getMiddlewareNameWithAliases(name, _aliases)}" middleware ${entry.relation} "${entry.toMiddleware}" middleware.`);
-                }
-                relativeEntries.splice(toOverrideIndex, 1);
-              }
-            }
-            for (const alias of aliases) {
-              entriesNameSet.add(alias);
-            }
-          }
-          relativeEntries.push(entry);
-        },
-        clone: () => cloneTo(constructStack()),
-        use: (plugin) => {
-          plugin.applyToStack(stack);
-        },
-        remove: (toRemove) => {
-          if (typeof toRemove === "string") {
-            return removeByName(toRemove);
-          } else {
-            return removeByReference(toRemove);
-          }
-        },
-        removeByTag: (toRemove) => {
-          let isRemoved = false;
-          const filterCb = (entry) => {
-            const { tags, name, aliases: _aliases } = entry;
-            if (tags && tags.includes(toRemove)) {
-              const aliases = getAllAliases(name, _aliases);
-              for (const alias of aliases) {
-                entriesNameSet.delete(alias);
-              }
-              isRemoved = true;
-              return false;
-            }
-            return true;
-          };
-          absoluteEntries = absoluteEntries.filter(filterCb);
-          relativeEntries = relativeEntries.filter(filterCb);
-          return isRemoved;
-        },
-        concat: (from) => {
-          const cloned = cloneTo(constructStack());
-          cloned.use(from);
-          cloned.identifyOnResolve(identifyOnResolve || cloned.identifyOnResolve() || (from.identifyOnResolve?.() ?? false));
-          return cloned;
-        },
-        applyToStack: cloneTo,
-        identify: () => {
-          return getMiddlewareList(true).map((mw) => {
-            const step = mw.step ?? mw.relation + " " + mw.toMiddleware;
-            return getMiddlewareNameWithAliases(mw.name, mw.aliases) + " - " + step;
-          });
-        },
-        identifyOnResolve(toggle) {
-          if (typeof toggle === "boolean") {
-            identifyOnResolve = toggle;
-          }
-          return identifyOnResolve;
-        },
-        resolve: (handler, context2) => {
-          for (const middleware of getMiddlewareList().map((entry) => entry.middleware).reverse()) {
-            handler = middleware(handler, context2);
-          }
-          if (identifyOnResolve) {
-            console.log(stack.identify());
-          }
-          return handler;
-        }
-      };
-      return stack;
-    };
-    stepWeights = {
-      initialize: 5,
-      serialize: 4,
-      build: 3,
-      finalizeRequest: 2,
-      deserialize: 1
-    };
-    priorityWeights = {
-      high: 3,
-      normal: 2,
-      low: 1
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidFunction.js
-var invalidFunction;
-var init_invalidFunction = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidFunction.js"() {
-    invalidFunction = (message) => () => {
-      throw new Error(message);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidProvider.js
-var invalidProvider;
-var init_invalidProvider = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/invalid-dependency/invalidProvider.js"() {
-    invalidProvider = (message) => () => Promise.reject(message);
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/circularReplacer.js
-var getCircularReplacer;
-var init_circularReplacer = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/circularReplacer.js"() {
-    getCircularReplacer = () => {
-      const seen = /* @__PURE__ */ new WeakSet();
-      return (key, value) => {
-        if (typeof value === "object" && value !== null) {
-          if (seen.has(value)) {
-            return "[Circular]";
-          }
-          seen.add(value);
-        }
-        return value;
-      };
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/sleep.js
-var sleep;
-var init_sleep = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/sleep.js"() {
-    sleep = (seconds) => {
-      return new Promise((resolve) => setTimeout(resolve, seconds * 1e3));
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/waiter.js
-var waiterServiceDefaults, WaiterState, checkExceptions;
-var init_waiter = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/waiter.js"() {
-    init_circularReplacer();
-    waiterServiceDefaults = {
-      minDelay: 2,
-      maxDelay: 120
-    };
-    (function(WaiterState2) {
-      WaiterState2["ABORTED"] = "ABORTED";
-      WaiterState2["FAILURE"] = "FAILURE";
-      WaiterState2["SUCCESS"] = "SUCCESS";
-      WaiterState2["RETRY"] = "RETRY";
-      WaiterState2["TIMEOUT"] = "TIMEOUT";
-    })(WaiterState || (WaiterState = {}));
-    checkExceptions = (result) => {
-      if (result.state === WaiterState.ABORTED) {
-        const abortError = new Error(`${JSON.stringify({
-          ...result,
-          reason: "Request was aborted"
-        }, getCircularReplacer())}`);
-        abortError.name = "AbortError";
-        throw abortError;
-      } else if (result.state === WaiterState.TIMEOUT) {
-        const timeoutError = new Error(`${JSON.stringify({
-          ...result,
-          reason: "Waiter has timed out"
-        }, getCircularReplacer())}`);
-        timeoutError.name = "TimeoutError";
-        throw timeoutError;
-      } else if (result.state !== WaiterState.SUCCESS) {
-        throw new Error(`${JSON.stringify(result, getCircularReplacer())}`);
-      }
-      return result;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/poller.js
-var runPolling, checkWarn403, createMessageFromResponse, exponentialBackoffWithJitter, randomInRange;
-var init_poller = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/poller.js"() {
-    init_circularReplacer();
-    init_sleep();
-    init_waiter();
-    runPolling = async ({ minDelay, maxDelay, maxWaitTime, abortController, client, abortSignal }, input, acceptorChecks) => {
-      const observedResponses = {};
-      const [minDelayMs, maxDelayMs] = [minDelay * 1e3, maxDelay * 1e3];
-      let currentAttempt = 0;
-      const waitUntil = Date.now() + maxWaitTime * 1e3;
-      const warn403Time = Date.now() + 6e4;
-      let didWarn403 = false;
-      while (true) {
-        if (currentAttempt > 0) {
-          const delayMs = exponentialBackoffWithJitter(minDelayMs, maxDelayMs, currentAttempt, waitUntil);
-          if (abortController?.signal?.aborted || abortSignal?.aborted) {
-            const message = "AbortController signal aborted.";
-            observedResponses[message] |= 0;
-            observedResponses[message] += 1;
-            return { state: WaiterState.ABORTED, observedResponses };
-          }
-          if (Date.now() + delayMs > waitUntil) {
-            return { state: WaiterState.TIMEOUT, observedResponses };
-          }
-          await sleep(delayMs / 1e3);
-        }
-        const { state: state2, reason } = await acceptorChecks(client, input);
-        if (reason) {
-          const message = createMessageFromResponse(reason);
-          observedResponses[message] |= 0;
-          observedResponses[message] += 1;
-        }
-        if (state2 !== WaiterState.RETRY) {
-          return { state: state2, reason, final: reason, observedResponses };
-        }
-        currentAttempt += 1;
-        if (!didWarn403 && Date.now() >= warn403Time) {
-          checkWarn403(observedResponses, client);
-          didWarn403 = true;
-        }
-      }
-    };
-    checkWarn403 = (observedResponses = {}, client) => {
-      const orderedErrors = Object.keys(observedResponses);
-      let maxCount = 0;
-      let count403 = 0;
-      for (const response of orderedErrors) {
-        const n3 = observedResponses[response] | 0;
-        maxCount = Math.max(n3, maxCount);
-        if (response.startsWith("403:")) {
-          count403 += n3;
-        }
-      }
-      const clientLogger = client?.config?.logger;
-      const warningLogger = typeof clientLogger?.warn === "function" && !clientLogger.constructor?.name?.includes?.("NoOpLogger") ? clientLogger : console;
-      if (count403 >= 3 || orderedErrors[orderedErrors.length - 1]?.startsWith("403:")) {
-        warningLogger.warn(`@smithy/util-waiter WARN - 403 status code encountered during waiter polling.`);
-      }
-    };
-    createMessageFromResponse = (reason) => {
-      const status = reason?.$response?.statusCode ?? reason?.$metadata?.httpStatusCode;
-      if (reason?.$responseBodyText) {
-        return `${status ? status + ": " : ""}Deserialization error for body: ${reason.$responseBodyText}`;
-      }
-      if (status) {
-        if (reason?.$response || reason?.message) {
-          return `${status ?? "Unknown"}: ${reason?.message}`;
-        }
-        return `${status}: OK`;
-      }
-      return String(reason?.message ?? JSON.stringify(reason, getCircularReplacer()) ?? "Unknown");
-    };
-    exponentialBackoffWithJitter = (minDelayMs, maxDelayMs, attempt, waitUntil) => {
-      const attemptCountCeiling = Math.log(maxDelayMs / minDelayMs) / Math.log(2) + 1;
-      if (attempt > attemptCountCeiling) {
-        return maxDelayMs;
-      }
-      const delay = minDelayMs * 2 ** (attempt - 1);
-      const capped = Math.min(delay, maxDelayMs);
-      const waitFor = randomInRange(minDelayMs, capped);
-      if (Date.now() + waitFor > waitUntil) {
-        const timeRemaining = waitUntil - Date.now();
-        return Math.max(0, timeRemaining - 500);
-      }
-      return waitFor;
-    };
-    randomInRange = (min, max) => min + Math.random() * (max - min);
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/validate.js
-var validateWaiterOptions;
-var init_validate = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/utils/validate.js"() {
-    validateWaiterOptions = (options) => {
-      if (options.maxWaitTime <= 0) {
-        throw new Error(`WaiterConfiguration.maxWaitTime must be greater than 0`);
-      } else if (options.minDelay <= 0) {
-        throw new Error(`WaiterConfiguration.minDelay must be greater than 0`);
-      } else if (options.maxDelay <= 0) {
-        throw new Error(`WaiterConfiguration.maxDelay must be greater than 0`);
-      } else if (options.maxWaitTime <= options.minDelay) {
-        throw new Error(`WaiterConfiguration.maxWaitTime [${options.maxWaitTime}] must be greater than WaiterConfiguration.minDelay [${options.minDelay}] for this waiter`);
-      } else if (options.maxDelay < options.minDelay) {
-        throw new Error(`WaiterConfiguration.maxDelay [${options.maxDelay}] must be greater than WaiterConfiguration.minDelay [${options.minDelay}] for this waiter`);
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/util-waiter/createWaiter.js
-var abortTimeout, createWaiter;
-var init_createWaiter = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/util-waiter/createWaiter.js"() {
-    init_poller();
-    init_validate();
-    init_waiter();
-    abortTimeout = (abortSignal) => {
-      let onAbort;
-      const promise = new Promise((resolve) => {
-        onAbort = () => resolve({ state: WaiterState.ABORTED });
-        if (typeof abortSignal.addEventListener === "function") {
-          abortSignal.addEventListener("abort", onAbort);
-        } else {
-          abortSignal.onabort = onAbort;
-        }
-      });
-      return {
-        clearListener() {
-          if (typeof abortSignal.removeEventListener === "function") {
-            abortSignal.removeEventListener("abort", onAbort);
-          }
-        },
-        aborted: promise
-      };
-    };
-    createWaiter = async (options, input, acceptorChecks) => {
-      const params = {
-        ...waiterServiceDefaults,
-        ...options
-      };
-      validateWaiterOptions(params);
-      const exitConditions = [runPolling(params, input, acceptorChecks)];
-      const finalize = [];
-      if (options.abortSignal) {
-        const { aborted, clearListener } = abortTimeout(options.abortSignal);
-        finalize.push(clearListener);
-        exitConditions.push(aborted);
-      }
-      if (options.abortController?.signal) {
-        const { aborted, clearListener } = abortTimeout(options.abortController.signal);
-        finalize.push(clearListener);
-        exitConditions.push(aborted);
-      }
-      return Promise.race(exitConditions).then((result) => {
-        for (const fn of finalize) {
-          fn();
-        }
-        return result;
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client.js
-var Client;
-var init_client = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client.js"() {
-    init_MiddlewareStack();
-    Client = class {
-      config;
-      middlewareStack = constructStack();
-      initConfig;
-      handlers;
-      constructor(config) {
-        this.config = config;
-        const { protocol, protocolSettings } = config;
-        if (protocolSettings) {
-          if (typeof protocol === "function") {
-            config.protocol = new protocol(protocolSettings);
-          }
-        }
-      }
-      send(command5, optionsOrCb, cb) {
-        const options = typeof optionsOrCb !== "function" ? optionsOrCb : void 0;
-        const callback = typeof optionsOrCb === "function" ? optionsOrCb : cb;
-        const useHandlerCache = options === void 0 && this.config.cacheMiddleware === true;
-        let handler;
-        if (useHandlerCache) {
-          if (!this.handlers) {
-            this.handlers = /* @__PURE__ */ new WeakMap();
-          }
-          const handlers = this.handlers;
-          if (handlers.has(command5.constructor)) {
-            handler = handlers.get(command5.constructor);
-          } else {
-            handler = command5.resolveMiddleware(this.middlewareStack, this.config, options);
-            handlers.set(command5.constructor, handler);
-          }
-        } else {
-          delete this.handlers;
-          handler = command5.resolveMiddleware(this.middlewareStack, this.config, options);
-        }
-        if (callback) {
-          handler(command5).then((result) => callback(null, result.output), (err2) => callback(err2)).catch(() => {
-          });
-        } else {
-          return handler(command5).then((result) => result.output);
-        }
-      }
-      destroy() {
-        this.config?.requestHandler?.destroy?.();
-        delete this.handlers;
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/deref.js
-var deref;
-var init_deref = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/deref.js"() {
-    deref = (schemaRef) => {
-      if (typeof schemaRef === "function") {
-        return schemaRef();
-      }
-      return schemaRef;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/operation.js
-var operation;
-var init_operation = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/operation.js"() {
-    operation = (namespace, name, traits, input, output) => ({
-      name,
-      namespace,
-      traits,
-      input,
-      output
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaDeserializationMiddleware.js
-var schemaDeserializationMiddleware, findHeader2;
-var init_schemaDeserializationMiddleware = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaDeserializationMiddleware.js"() {
-    init_transport();
-    init_operation();
-    schemaDeserializationMiddleware = (config) => (next, context2) => async (args) => {
-      const { response } = await next(args);
-      const { operationSchema } = getSmithyContext(context2);
-      const [, ns, n3, t8, i6, o3] = operationSchema ?? [];
-      try {
-        const parsed = await config.protocol.deserializeResponse(operation(ns, n3, t8, i6, o3), {
-          ...config,
-          ...context2
-        }, response);
-        return {
-          response,
-          output: parsed
-        };
-      } catch (error3) {
-        Object.defineProperty(error3, "$response", {
-          value: response,
-          enumerable: false,
-          writable: false,
-          configurable: false
-        });
-        if (!("$metadata" in error3)) {
-          const hint = `Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.`;
-          try {
-            error3.message += "\n  " + hint;
-          } catch (ignored) {
-            if (!context2.logger || context2.logger?.constructor?.name === "NoOpLogger") {
-              console.warn(hint);
-            } else {
-              context2.logger?.warn?.(hint);
-            }
-          }
-          if (typeof error3.$responseBodyText !== "undefined") {
-            if (error3.$response) {
-              error3.$response.body = error3.$responseBodyText;
-            }
-          }
-          try {
-            if (HttpResponse.isInstance(response)) {
-              const { headers = {}, statusCode } = response;
-              const headerEntries = Object.entries(headers);
-              error3.$metadata = {
-                httpStatusCode: statusCode,
                 requestId: findHeader2(/^x-[\w-]+-request-?id$/, headerEntries),
                 extendedRequestId: findHeader2(/^x-[\w-]+-id-2$/, headerEntries),
                 cfId: findHeader2(/^x-[\w-]+-cf-id$/, headerEntries)
@@ -188544,2041 +192459,6 @@ var init_schemaDeserializationMiddleware = __esm({
         return k5.match(pattern);
       }) || [void 0, void 0])[1];
     };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaSerializationMiddleware.js
-var schemaSerializationMiddleware;
-var init_schemaSerializationMiddleware = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/schemaSerializationMiddleware.js"() {
-    init_transport();
-    init_operation();
-    schemaSerializationMiddleware = (config) => (next, context2) => async (args) => {
-      const { operationSchema } = getSmithyContext(context2);
-      const [, ns, n3, t8, i6, o3] = operationSchema ?? [];
-      const endpoint = context2.endpointV2 ? async () => toEndpointV1(context2.endpointV2) : config.endpoint;
-      const request = await config.protocol.serializeRequest(operation(ns, n3, t8, i6, o3), args.input, {
-        ...config,
-        ...context2,
-        endpoint
-      });
-      return next({
-        ...args,
-        request
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/middleware/getSchemaSerdePlugin.js
-function getSchemaSerdePlugin(config) {
-  return {
-    applyToStack: (commandStack) => {
-      commandStack.add(schemaSerializationMiddleware(config), serializerMiddlewareOption);
-      commandStack.add(schemaDeserializationMiddleware(config), deserializerMiddlewareOption);
-      config.protocol.setSerdeContext(config);
-    }
-  };
-}
-var deserializerMiddlewareOption, serializerMiddlewareOption;
-var init_getSchemaSerdePlugin = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/middleware/getSchemaSerdePlugin.js"() {
-    init_schemaDeserializationMiddleware();
-    init_schemaSerializationMiddleware();
-    deserializerMiddlewareOption = {
-      name: "deserializerMiddleware",
-      step: "deserialize",
-      tags: ["DESERIALIZER"],
-      override: true
-    };
-    serializerMiddlewareOption = {
-      name: "serializerMiddleware",
-      step: "serialize",
-      tags: ["SERIALIZER"],
-      override: true
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/Schema.js
-var Schema;
-var init_Schema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/Schema.js"() {
-    Schema = class {
-      name;
-      namespace;
-      traits;
-      static assign(instance, values) {
-        const schema = Object.assign(instance, values);
-        return schema;
-      }
-      static [Symbol.hasInstance](lhs) {
-        const isPrototype = this.prototype.isPrototypeOf(lhs);
-        if (!isPrototype && typeof lhs === "object" && lhs !== null) {
-          const list2 = lhs;
-          return list2.symbol === this.symbol;
-        }
-        return isPrototype;
-      }
-      getName() {
-        return this.namespace + "#" + this.name;
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/ListSchema.js
-var ListSchema, list;
-var init_ListSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/ListSchema.js"() {
-    init_Schema();
-    ListSchema = class _ListSchema extends Schema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/lis");
-      valueSchema;
-      symbol = _ListSchema.symbol;
-    };
-    list = (namespace, name, traits, valueSchema) => Schema.assign(new ListSchema(), {
-      name,
-      namespace,
-      traits,
-      valueSchema
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/MapSchema.js
-var MapSchema, map;
-var init_MapSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/MapSchema.js"() {
-    init_Schema();
-    MapSchema = class _MapSchema extends Schema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/map");
-      keySchema;
-      valueSchema;
-      symbol = _MapSchema.symbol;
-    };
-    map = (namespace, name, traits, keySchema, valueSchema) => Schema.assign(new MapSchema(), {
-      name,
-      namespace,
-      traits,
-      keySchema,
-      valueSchema
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/OperationSchema.js
-var OperationSchema, op;
-var init_OperationSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/OperationSchema.js"() {
-    init_Schema();
-    OperationSchema = class _OperationSchema extends Schema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/ope");
-      input;
-      output;
-      symbol = _OperationSchema.symbol;
-    };
-    op = (namespace, name, traits, input, output) => Schema.assign(new OperationSchema(), {
-      name,
-      namespace,
-      traits,
-      input,
-      output
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/StructureSchema.js
-var StructureSchema, struct;
-var init_StructureSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/StructureSchema.js"() {
-    init_Schema();
-    StructureSchema = class _StructureSchema extends Schema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/str");
-      memberNames;
-      memberList;
-      symbol = _StructureSchema.symbol;
-    };
-    struct = (namespace, name, traits, memberNames, memberList) => Schema.assign(new StructureSchema(), {
-      name,
-      namespace,
-      traits,
-      memberNames,
-      memberList
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/ErrorSchema.js
-var ErrorSchema, error2;
-var init_ErrorSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/ErrorSchema.js"() {
-    init_Schema();
-    init_StructureSchema();
-    ErrorSchema = class _ErrorSchema extends StructureSchema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/err");
-      ctor;
-      symbol = _ErrorSchema.symbol;
-    };
-    error2 = (namespace, name, traits, memberNames, memberList, _ctor) => Schema.assign(new ErrorSchema(), {
-      name,
-      namespace,
-      traits,
-      memberNames,
-      memberList,
-      ctor: null
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/translateTraits.js
-function translateTraits(indicator) {
-  if (typeof indicator === "object") {
-    return indicator;
-  }
-  indicator = indicator | 0;
-  if (traitsCache[indicator]) {
-    return traitsCache[indicator];
-  }
-  const traits = {};
-  let i6 = 0;
-  for (const trait of [
-    "httpLabel",
-    "idempotent",
-    "idempotencyToken",
-    "sensitive",
-    "httpPayload",
-    "httpResponseCode",
-    "httpQueryParams"
-  ]) {
-    if ((indicator >> i6++ & 1) === 1) {
-      traits[trait] = 1;
-    }
-  }
-  return traitsCache[indicator] = traits;
-}
-var traitsCache;
-var init_translateTraits = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/translateTraits.js"() {
-    traitsCache = [];
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/NormalizedSchema.js
-function member(memberSchema, memberName) {
-  if (memberSchema instanceof NormalizedSchema) {
-    return Object.assign(memberSchema, {
-      memberName,
-      _isMemberSchema: true
-    });
-  }
-  const internalCtorAccess = NormalizedSchema;
-  return new internalCtorAccess(memberSchema, memberName);
-}
-var anno, simpleSchemaCacheN, simpleSchemaCacheS, NormalizedSchema, isMemberSchema, isStaticSchema;
-var init_NormalizedSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/NormalizedSchema.js"() {
-    init_deref();
-    init_translateTraits();
-    anno = {
-      it: /* @__PURE__ */ Symbol.for("@smithy/nor-struct-it"),
-      ns: /* @__PURE__ */ Symbol.for("@smithy/ns")
-    };
-    simpleSchemaCacheN = [];
-    simpleSchemaCacheS = {};
-    NormalizedSchema = class _NormalizedSchema {
-      ref;
-      memberName;
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/nor");
-      symbol = _NormalizedSchema.symbol;
-      name;
-      schema;
-      _isMemberSchema;
-      traits;
-      memberTraits;
-      normalizedTraits;
-      constructor(ref, memberName) {
-        this.ref = ref;
-        this.memberName = memberName;
-        const traitStack = [];
-        let _ref = ref;
-        let schema = ref;
-        this._isMemberSchema = false;
-        while (isMemberSchema(_ref)) {
-          traitStack.push(_ref[1]);
-          _ref = _ref[0];
-          schema = deref(_ref);
-          this._isMemberSchema = true;
-        }
-        if (traitStack.length > 0) {
-          this.memberTraits = {};
-          for (let i6 = traitStack.length - 1; i6 >= 0; --i6) {
-            const traitSet = traitStack[i6];
-            Object.assign(this.memberTraits, translateTraits(traitSet));
-          }
-        } else {
-          this.memberTraits = 0;
-        }
-        if (schema instanceof _NormalizedSchema) {
-          const computedMemberTraits = this.memberTraits;
-          Object.assign(this, schema);
-          this.memberTraits = Object.assign({}, computedMemberTraits, schema.getMemberTraits(), this.getMemberTraits());
-          this.normalizedTraits = void 0;
-          this.memberName = memberName ?? schema.memberName;
-          return;
-        }
-        this.schema = deref(schema);
-        if (isStaticSchema(this.schema)) {
-          this.name = `${this.schema[1]}#${this.schema[2]}`;
-          this.traits = this.schema[3];
-        } else {
-          this.name = this.memberName ?? String(schema);
-          this.traits = 0;
-        }
-        if (this._isMemberSchema && !memberName) {
-          throw new Error(`@smithy/core/schema - NormalizedSchema member init ${this.getName(true)} missing member name.`);
-        }
-      }
-      static [Symbol.hasInstance](lhs) {
-        const isPrototype = this.prototype.isPrototypeOf(lhs);
-        if (!isPrototype && typeof lhs === "object" && lhs !== null) {
-          const ns = lhs;
-          return ns.symbol === this.symbol;
-        }
-        return isPrototype;
-      }
-      static of(ref) {
-        const keyAble = typeof ref === "function" || typeof ref === "object" && ref !== null;
-        if (typeof ref === "number") {
-          if (simpleSchemaCacheN[ref]) {
-            return simpleSchemaCacheN[ref];
-          }
-        } else if (typeof ref === "string") {
-          if (simpleSchemaCacheS[ref]) {
-            return simpleSchemaCacheS[ref];
-          }
-        } else if (keyAble) {
-          if (ref[anno.ns]) {
-            return ref[anno.ns];
-          }
-        }
-        const sc = deref(ref);
-        if (sc instanceof _NormalizedSchema) {
-          return sc;
-        }
-        if (isMemberSchema(sc)) {
-          const [ns2, traits] = sc;
-          if (ns2 instanceof _NormalizedSchema) {
-            Object.assign(ns2.getMergedTraits(), translateTraits(traits));
-            return ns2;
-          }
-          throw new Error(`@smithy/core/schema - may not init unwrapped member schema=${JSON.stringify(ref, null, 2)}.`);
-        }
-        const ns = new _NormalizedSchema(sc);
-        if (keyAble) {
-          return ref[anno.ns] = ns;
-        }
-        if (typeof sc === "string") {
-          return simpleSchemaCacheS[sc] = ns;
-        }
-        if (typeof sc === "number") {
-          return simpleSchemaCacheN[sc] = ns;
-        }
-        return ns;
-      }
-      getSchema() {
-        const sc = this.schema;
-        if (Array.isArray(sc) && sc[0] === 0) {
-          return sc[4];
-        }
-        return sc;
-      }
-      getName(withNamespace = false) {
-        const { name } = this;
-        const short = !withNamespace && name && name.includes("#");
-        return short ? name.split("#")[1] : name || void 0;
-      }
-      getMemberName() {
-        return this.memberName;
-      }
-      isMemberSchema() {
-        return this._isMemberSchema;
-      }
-      isListSchema() {
-        const sc = this.getSchema();
-        return typeof sc === "number" ? sc >= 64 && sc < 128 : sc[0] === 1;
-      }
-      isMapSchema() {
-        const sc = this.getSchema();
-        return typeof sc === "number" ? sc >= 128 && sc <= 255 : sc[0] === 2;
-      }
-      isStructSchema() {
-        const sc = this.getSchema();
-        if (typeof sc !== "object") {
-          return false;
-        }
-        const id = sc[0];
-        return id === 3 || id === -3 || id === 4;
-      }
-      isUnionSchema() {
-        const sc = this.getSchema();
-        if (typeof sc !== "object") {
-          return false;
-        }
-        return sc[0] === 4;
-      }
-      isBlobSchema() {
-        const sc = this.getSchema();
-        return sc === 21 || sc === 42;
-      }
-      isTimestampSchema() {
-        const sc = this.getSchema();
-        return typeof sc === "number" && sc >= 4 && sc <= 7;
-      }
-      isUnitSchema() {
-        return this.getSchema() === "unit";
-      }
-      isDocumentSchema() {
-        return this.getSchema() === 15;
-      }
-      isStringSchema() {
-        return this.getSchema() === 0;
-      }
-      isBooleanSchema() {
-        return this.getSchema() === 2;
-      }
-      isNumericSchema() {
-        return this.getSchema() === 1;
-      }
-      isBigIntegerSchema() {
-        return this.getSchema() === 17;
-      }
-      isBigDecimalSchema() {
-        return this.getSchema() === 19;
-      }
-      isStreaming() {
-        const { streaming } = this.getMergedTraits();
-        return !!streaming || this.getSchema() === 42;
-      }
-      isIdempotencyToken() {
-        return !!this.getMergedTraits().idempotencyToken;
-      }
-      getMergedTraits() {
-        return this.normalizedTraits ?? (this.normalizedTraits = {
-          ...this.getOwnTraits(),
-          ...this.getMemberTraits()
-        });
-      }
-      getMemberTraits() {
-        return translateTraits(this.memberTraits);
-      }
-      getOwnTraits() {
-        return translateTraits(this.traits);
-      }
-      getKeySchema() {
-        const [isDoc, isMap] = [this.isDocumentSchema(), this.isMapSchema()];
-        if (!isDoc && !isMap) {
-          throw new Error(`@smithy/core/schema - cannot get key for non-map: ${this.getName(true)}`);
-        }
-        const schema = this.getSchema();
-        const memberSchema = isDoc ? 15 : schema[4] ?? 0;
-        return member([memberSchema, 0], "key");
-      }
-      getValueSchema() {
-        const sc = this.getSchema();
-        const [isDoc, isMap, isList] = [this.isDocumentSchema(), this.isMapSchema(), this.isListSchema()];
-        const memberSchema = typeof sc === "number" ? 63 & sc : sc && typeof sc === "object" && (isMap || isList) ? sc[3 + sc[0]] : isDoc ? 15 : void 0;
-        if (memberSchema != null) {
-          return member([memberSchema, 0], isMap ? "value" : "member");
-        }
-        throw new Error(`@smithy/core/schema - ${this.getName(true)} has no value member.`);
-      }
-      getMemberSchema(memberName) {
-        const struct2 = this.getSchema();
-        if (this.isStructSchema() && struct2[4].includes(memberName)) {
-          const i6 = struct2[4].indexOf(memberName);
-          const memberSchema = struct2[5][i6];
-          return member(isMemberSchema(memberSchema) ? memberSchema : [memberSchema, 0], memberName);
-        }
-        if (this.isDocumentSchema()) {
-          return member([15, 0], memberName);
-        }
-        throw new Error(`@smithy/core/schema - ${this.getName(true)} has no member=${memberName}.`);
-      }
-      getMemberSchemas() {
-        const buffer = {};
-        try {
-          for (const [k5, v] of this.structIterator()) {
-            buffer[k5] = v;
-          }
-        } catch (ignored) {
-        }
-        return buffer;
-      }
-      getEventStreamMember() {
-        if (this.isStructSchema()) {
-          for (const [memberName, memberSchema] of this.structIterator()) {
-            if (memberSchema.isStreaming() && memberSchema.isStructSchema()) {
-              return memberName;
-            }
-          }
-        }
-        return "";
-      }
-      *structIterator() {
-        if (this.isUnitSchema()) {
-          return;
-        }
-        if (!this.isStructSchema()) {
-          throw new Error("@smithy/core/schema - cannot iterate non-struct schema.");
-        }
-        const struct2 = this.getSchema();
-        const z = struct2[4].length;
-        let it = struct2[anno.it];
-        if (it && z === it.length) {
-          yield* it;
-          return;
-        }
-        it = Array(z);
-        for (let i6 = 0; i6 < z; ++i6) {
-          const k5 = struct2[4][i6];
-          const v = member([struct2[5][i6], 0], k5);
-          yield it[i6] = [k5, v];
-        }
-        struct2[anno.it] = it;
-      }
-    };
-    isMemberSchema = (sc) => Array.isArray(sc) && sc.length === 2;
-    isStaticSchema = (sc) => Array.isArray(sc) && sc.length >= 5;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/SimpleSchema.js
-var SimpleSchema, sim, simAdapter;
-var init_SimpleSchema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/SimpleSchema.js"() {
-    init_Schema();
-    SimpleSchema = class _SimpleSchema extends Schema {
-      static symbol = /* @__PURE__ */ Symbol.for("@smithy/sim");
-      schemaRef;
-      symbol = _SimpleSchema.symbol;
-    };
-    sim = (namespace, name, schemaRef, traits) => Schema.assign(new SimpleSchema(), {
-      name,
-      namespace,
-      traits,
-      schemaRef
-    });
-    simAdapter = (namespace, name, traits, schemaRef) => Schema.assign(new SimpleSchema(), {
-      name,
-      namespace,
-      traits,
-      schemaRef
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/schemas/sentinels.js
-var SCHEMA;
-var init_sentinels = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/schemas/sentinels.js"() {
-    SCHEMA = {
-      BLOB: 21,
-      STREAMING_BLOB: 42,
-      BOOLEAN: 2,
-      STRING: 0,
-      NUMERIC: 1,
-      BIG_INTEGER: 17,
-      BIG_DECIMAL: 19,
-      DOCUMENT: 15,
-      TIMESTAMP_DEFAULT: 4,
-      TIMESTAMP_DATE_TIME: 5,
-      TIMESTAMP_HTTP_DATE: 6,
-      TIMESTAMP_EPOCH_SECONDS: 7,
-      LIST_MODIFIER: 64,
-      MAP_MODIFIER: 128
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/TypeRegistry.js
-var TypeRegistry;
-var init_TypeRegistry = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/TypeRegistry.js"() {
-    TypeRegistry = class _TypeRegistry {
-      namespace;
-      schemas;
-      exceptions;
-      static registries = /* @__PURE__ */ new Map();
-      constructor(namespace, schemas = /* @__PURE__ */ new Map(), exceptions = /* @__PURE__ */ new Map()) {
-        this.namespace = namespace;
-        this.schemas = schemas;
-        this.exceptions = exceptions;
-        if (!_TypeRegistry.registries.has(namespace)) {
-          _TypeRegistry.registries.set(namespace, this);
-        }
-      }
-      static for(namespace) {
-        return _TypeRegistry.registries.get(namespace) ?? new _TypeRegistry(namespace);
-      }
-      copyFrom(other) {
-        const { schemas, exceptions } = this;
-        for (const [k5, v] of other.schemas) {
-          if (!schemas.has(k5)) {
-            schemas.set(k5, v);
-          }
-        }
-        for (const [k5, v] of other.exceptions) {
-          if (!exceptions.has(k5)) {
-            exceptions.set(k5, v);
-          }
-        }
-      }
-      register(shapeId, schema) {
-        const qualifiedName = this.normalizeShapeId(shapeId);
-        for (const r6 of [this, _TypeRegistry.for(qualifiedName.split("#")[0])]) {
-          if (!r6.schemas.has(qualifiedName)) {
-            r6.schemas.set(qualifiedName, schema);
-          }
-        }
-      }
-      getSchema(shapeId) {
-        const id = this.normalizeShapeId(shapeId);
-        if (!this.schemas.has(id)) {
-          if (!shapeId.includes("#")) {
-            const suffix = "#" + shapeId;
-            const candidates = [];
-            for (const [shapeId2, schema] of this.schemas.entries()) {
-              if (shapeId2.endsWith(suffix)) {
-                candidates.push(schema);
-              }
-            }
-            if (candidates.length === 1) {
-              return candidates[0];
-            }
-          }
-          throw new Error(`@smithy/core/schema - schema not found for ${id}`);
-        }
-        return this.schemas.get(id);
-      }
-      registerError(es, ctor) {
-        const $error = es;
-        const ns = $error[1];
-        const qualifiedName = ns + "#" + $error[2];
-        if (!ctor.hasOwnProperty?.("shapeId")) {
-          ctor.shapeId = qualifiedName;
-        }
-        for (const r6 of [this, _TypeRegistry.for(ns)]) {
-          if (!r6.schemas.has(qualifiedName) && !r6.exceptions.has($error)) {
-            r6.schemas.set(qualifiedName, $error);
-            r6.exceptions.set($error, ctor);
-          }
-        }
-      }
-      getErrorCtor(es) {
-        const $error = es;
-        if (this.exceptions.has($error)) {
-          return this.exceptions.get($error);
-        }
-        const registry = _TypeRegistry.for($error[1]);
-        return registry.exceptions.get($error);
-      }
-      getBaseException() {
-        for (const exceptionKey of this.exceptions.keys()) {
-          if (Array.isArray(exceptionKey)) {
-            const [, ns, name] = exceptionKey;
-            const id = ns + "#" + name;
-            if (id.startsWith("smithy.ts.sdk.synthetic.") && id.endsWith("ServiceException")) {
-              return exceptionKey;
-            }
-          }
-        }
-        return void 0;
-      }
-      find(predicate) {
-        for (const schema of this.schemas.values()) {
-          if (predicate(schema)) {
-            return schema;
-          }
-        }
-        return void 0;
-      }
-      clear() {
-        this.schemas.clear();
-        this.exceptions.clear();
-      }
-      normalizeShapeId(shapeId) {
-        if (shapeId.includes("#")) {
-          return shapeId;
-        }
-        return this.namespace + "#" + shapeId;
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/schema/index.js
-var schema_exports = {};
-__export(schema_exports, {
-  ErrorSchema: () => ErrorSchema,
-  ListSchema: () => ListSchema,
-  MapSchema: () => MapSchema,
-  NormalizedSchema: () => NormalizedSchema,
-  OperationSchema: () => OperationSchema,
-  SCHEMA: () => SCHEMA,
-  Schema: () => Schema,
-  SimpleSchema: () => SimpleSchema,
-  StructureSchema: () => StructureSchema,
-  TypeRegistry: () => TypeRegistry,
-  deref: () => deref,
-  deserializerMiddlewareOption: () => deserializerMiddlewareOption,
-  error: () => error2,
-  getSchemaSerdePlugin: () => getSchemaSerdePlugin,
-  isStaticSchema: () => isStaticSchema,
-  list: () => list,
-  map: () => map,
-  op: () => op,
-  operation: () => operation,
-  serializerMiddlewareOption: () => serializerMiddlewareOption,
-  sim: () => sim,
-  simAdapter: () => simAdapter,
-  simpleSchemaCacheN: () => simpleSchemaCacheN,
-  simpleSchemaCacheS: () => simpleSchemaCacheS,
-  struct: () => struct,
-  traitsCache: () => traitsCache,
-  translateTraits: () => translateTraits
-});
-var init_schema = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/schema/index.js"() {
-    init_deref();
-    init_getSchemaSerdePlugin();
-    init_ListSchema();
-    init_MapSchema();
-    init_OperationSchema();
-    init_operation();
-    init_ErrorSchema();
-    init_NormalizedSchema();
-    init_Schema();
-    init_SimpleSchema();
-    init_StructureSchema();
-    init_sentinels();
-    init_translateTraits();
-    init_TypeRegistry();
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/schemaLogFilter.js
-function schemaLogFilter(schema, data) {
-  if (data == null) {
-    return data;
-  }
-  const ns = NormalizedSchema.of(schema);
-  if (ns.getMergedTraits().sensitive) {
-    return SENSITIVE_STRING;
-  }
-  if (ns.isListSchema()) {
-    const valueSchema = ns.getValueSchema();
-    if (valueSchema.getMergedTraits().sensitive) {
-      return SENSITIVE_STRING;
-    }
-    if (Array.isArray(data)) {
-      return data.map((value) => schemaLogFilter(valueSchema, value));
-    }
-  } else if (ns.isMapSchema()) {
-    const valueSchema = ns.getValueSchema();
-    if (ns.getKeySchema().getMergedTraits().sensitive || valueSchema.getMergedTraits().sensitive) {
-      return SENSITIVE_STRING;
-    }
-    if (typeof data === "object") {
-      return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, schemaLogFilter(valueSchema, value)]));
-    }
-  } else if (ns.isStructSchema() && typeof data === "object") {
-    const object = data;
-    const newObject = {};
-    for (const [member2, memberNs] of ns.structIterator()) {
-      if (object[member2] != null) {
-        newObject[member2] = schemaLogFilter(memberNs, object[member2]);
-      }
-    }
-    return newObject;
-  }
-  return data;
-}
-var SENSITIVE_STRING;
-var init_schemaLogFilter = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/schemaLogFilter.js"() {
-    init_schema();
-    SENSITIVE_STRING = "***SensitiveInformation***";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/command.js
-var import_types10, operationEventStreamMarker, Command2, ClassBuilder;
-var init_command = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/command.js"() {
-    import_types10 = __toESM(require_dist_cjs());
-    init_MiddlewareStack();
-    init_schemaLogFilter();
-    init_schema();
-    operationEventStreamMarker = /* @__PURE__ */ Symbol.for("@smithy/op-event-stream");
-    Command2 = class {
-      middlewareStack = constructStack();
-      schema;
-      static classBuilder() {
-        return new ClassBuilder();
-      }
-      resolveMiddlewareWithContext(clientStack, configuration, options, { middlewareFn, clientName, commandName, inputFilterSensitiveLog, outputFilterSensitiveLog, smithyContext, additionalContext, CommandCtor }) {
-        for (const mw of middlewareFn.bind(this)(CommandCtor, clientStack, configuration, options)) {
-          this.middlewareStack.use(mw);
-        }
-        const stack = clientStack.concat(this.middlewareStack);
-        const { logger: logger2 } = configuration;
-        const additionalSmithyContext = additionalContext[import_types10.SMITHY_CONTEXT_KEY];
-        const handlerExecutionContext = {
-          logger: logger2,
-          clientName,
-          commandName,
-          inputFilterSensitiveLog,
-          outputFilterSensitiveLog,
-          ...additionalContext,
-          [import_types10.SMITHY_CONTEXT_KEY]: {
-            ...additionalSmithyContext,
-            commandInstance: this,
-            ...smithyContext,
-            ...options?.metricsRecorder === void 0 ? {} : { metricsRecorder: options.metricsRecorder },
-            ...options?.abortSignal === void 0 ? {} : { abortSignal: options.abortSignal }
-          }
-        };
-        const { requestHandler } = configuration;
-        let requestOptions = options ?? {};
-        if (requestOptions.metricsRecorder) {
-          requestOptions = { ...requestOptions };
-          delete requestOptions.metricsRecorder;
-        }
-        let isEventStream;
-        const schema = this.schema;
-        const marker = schema?.[operationEventStreamMarker];
-        if (marker !== void 0) {
-          isEventStream = marker;
-        } else if (schema) {
-          if (Array.isArray(schema) && schema[0] === 9) {
-            const [, , , , input$, output$] = schema;
-            isEventStream = schema[operationEventStreamMarker] = Boolean(NormalizedSchema.of(input$).getEventStreamMember() || NormalizedSchema.of(output$).getEventStreamMember());
-          }
-        }
-        if (isEventStream) {
-          requestOptions = {
-            isEventStream,
-            ...requestOptions
-          };
-        }
-        return stack.resolve((request) => requestHandler.handle(request.request, requestOptions), handlerExecutionContext);
-      }
-    };
-    ClassBuilder = class {
-      _init = () => {
-      };
-      _ep = {};
-      _middlewareFn = () => [];
-      _commandName = "";
-      _clientName = "";
-      _additionalContext = {};
-      _smithyContext = {};
-      _inputFilterSensitiveLog = void 0;
-      _outputFilterSensitiveLog = void 0;
-      _serializer = null;
-      _deserializer = null;
-      _operationSchema;
-      init(cb) {
-        this._init = cb;
-      }
-      ep(endpointParameterInstructions) {
-        this._ep = endpointParameterInstructions;
-        return this;
-      }
-      m(middlewareSupplier) {
-        this._middlewareFn = middlewareSupplier;
-        return this;
-      }
-      s(service, operation2, smithyContext = {}) {
-        this._smithyContext = {
-          service,
-          operation: operation2,
-          ...smithyContext
-        };
-        return this;
-      }
-      c(additionalContext = {}) {
-        this._additionalContext = additionalContext;
-        return this;
-      }
-      n(clientName, commandName) {
-        this._clientName = clientName;
-        this._commandName = commandName;
-        return this;
-      }
-      f(inputFilter = (_) => _, outputFilter = (_) => _) {
-        this._inputFilterSensitiveLog = inputFilter;
-        this._outputFilterSensitiveLog = outputFilter;
-        return this;
-      }
-      ser(serializer) {
-        this._serializer = serializer;
-        return this;
-      }
-      de(deserializer) {
-        this._deserializer = deserializer;
-        return this;
-      }
-      sc(operation2) {
-        this._operationSchema = operation2;
-        this._smithyContext.operationSchema = operation2;
-        return this;
-      }
-      build() {
-        const closure = this;
-        let CommandRef;
-        return CommandRef = class extends Command2 {
-          input;
-          static getEndpointParameterInstructions() {
-            return closure._ep;
-          }
-          constructor(...[input]) {
-            super();
-            this.input = input ?? {};
-            closure._init(this);
-            this.schema = closure._operationSchema;
-          }
-          resolveMiddleware(stack, configuration, options) {
-            const op2 = closure._operationSchema;
-            const input = op2?.[4] ?? op2?.input;
-            const output = op2?.[5] ?? op2?.output;
-            return this.resolveMiddlewareWithContext(stack, configuration, options, {
-              CommandCtor: CommandRef,
-              middlewareFn: closure._middlewareFn,
-              clientName: closure._clientName,
-              commandName: closure._commandName,
-              inputFilterSensitiveLog: closure._inputFilterSensitiveLog ?? (op2 ? schemaLogFilter.bind(null, input) : (_) => _),
-              outputFilterSensitiveLog: closure._outputFilterSensitiveLog ?? (op2 ? schemaLogFilter.bind(null, output) : (_) => _),
-              smithyContext: closure._smithyContext,
-              additionalContext: closure._additionalContext
-            });
-          }
-          serialize = closure._serializer;
-          deserialize = closure._deserializer;
-        };
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/constants.js
-var SENSITIVE_STRING2;
-var init_constants2 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/constants.js"() {
-    SENSITIVE_STRING2 = "***SensitiveInformation***";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/create-aggregated-client.js
-var createAggregatedClient;
-var init_create_aggregated_client = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/create-aggregated-client.js"() {
-    createAggregatedClient = (commands5, Client2, options) => {
-      for (const [command5, CommandCtor] of Object.entries(commands5)) {
-        const methodImpl = async function(args, optionsOrCb, cb) {
-          const command6 = new CommandCtor(args);
-          if (typeof optionsOrCb === "function") {
-            this.send(command6, optionsOrCb);
-          } else if (typeof cb === "function") {
-            if (typeof optionsOrCb !== "object") {
-              throw new Error(`Expected http options but got ${typeof optionsOrCb}`);
-            }
-            this.send(command6, optionsOrCb || {}, cb);
-          } else {
-            return this.send(command6, optionsOrCb);
-          }
-        };
-        const methodName = (command5[0].toLowerCase() + command5.slice(1)).replace(/Command$/, "");
-        Client2.prototype[methodName] = methodImpl;
-      }
-      const { paginators = {}, waiters = {} } = options ?? {};
-      for (const [paginatorName, paginatorFn] of Object.entries(paginators)) {
-        if (Client2.prototype[paginatorName] === void 0) {
-          Client2.prototype[paginatorName] = function(commandInput = {}, paginationConfiguration, ...rest) {
-            return paginatorFn({
-              ...paginationConfiguration,
-              client: this
-            }, commandInput, ...rest);
-          };
-        }
-      }
-      for (const [waiterName, waiterFn] of Object.entries(waiters)) {
-        if (Client2.prototype[waiterName] === void 0) {
-          Client2.prototype[waiterName] = async function(commandInput = {}, waiterConfiguration, ...rest) {
-            let config = waiterConfiguration;
-            if (typeof waiterConfiguration === "number") {
-              config = {
-                maxWaitTime: waiterConfiguration
-              };
-            }
-            return waiterFn({
-              ...config,
-              client: this
-            }, commandInput, ...rest);
-          };
-        }
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/exceptions.js
-var ServiceException, decorateServiceException;
-var init_exceptions = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/exceptions.js"() {
-    ServiceException = class _ServiceException extends Error {
-      static shapeId = "smithy.ts.sdk.synthetic.nonamespace.client#ServiceException";
-      $fault;
-      $response;
-      $retryable;
-      $metadata;
-      constructor(options) {
-        super(options.message);
-        Object.setPrototypeOf(this, Object.getPrototypeOf(this).constructor.prototype);
-        this.name = options.name;
-        this.$fault = options.$fault;
-        this.$metadata = options.$metadata;
-      }
-      static isInstance(value) {
-        if (!value) {
-          return false;
-        }
-        const candidate = value;
-        return _ServiceException.prototype.isPrototypeOf(candidate) || Boolean(candidate.$fault) && Boolean(candidate.$metadata) && (candidate.$fault === "client" || candidate.$fault === "server");
-      }
-      static [Symbol.hasInstance](instance) {
-        if (!instance) {
-          return false;
-        }
-        const candidate = instance;
-        if (this === _ServiceException) {
-          return _ServiceException.isInstance(instance);
-        }
-        if (_ServiceException.isInstance(instance)) {
-          if (this.prototype.isPrototypeOf(instance)) {
-            return true;
-          }
-          const targetId = Object.prototype.hasOwnProperty.call(this, "shapeId") ? this.shapeId : void 0;
-          let candidateHasShapeId = false;
-          if (targetId) {
-            let proto = Object.getPrototypeOf(candidate);
-            while (proto && proto !== Object.prototype) {
-              const ctor = proto.constructor;
-              const candidateId = ctor !== _ServiceException && Object.prototype.hasOwnProperty.call(ctor, "shapeId") ? ctor?.shapeId : void 0;
-              if (candidateId) {
-                candidateHasShapeId = true;
-                if (candidateId === targetId) {
-                  return true;
-                }
-              }
-              proto = Object.getPrototypeOf(proto);
-            }
-          }
-          if (targetId && candidateHasShapeId) {
-            return false;
-          }
-          const targetName = this.name;
-          if (targetName && targetName.length >= 6) {
-            if (candidate.name === targetName) {
-              return true;
-            }
-            let proto = Object.getPrototypeOf(candidate);
-            while (proto && proto !== Object.prototype) {
-              const ctorName = proto.constructor?.name;
-              if (ctorName && ctorName !== "Error" && ctorName === targetName) {
-                return true;
-              }
-              proto = Object.getPrototypeOf(proto);
-            }
-          }
-        }
-        return false;
-      }
-    };
-    decorateServiceException = (exception, additions = {}) => {
-      Object.entries(additions).filter(([, v]) => v !== void 0).forEach(([k5, v]) => {
-        if (exception[k5] == void 0 || exception[k5] === "") {
-          exception[k5] = v;
-        }
-      });
-      const message = exception.message || exception.Message || "UnknownError";
-      exception.message = message;
-      delete exception.Message;
-      return exception;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/default-error-handler.js
-var throwDefaultError, withBaseException, deserializeMetadata;
-var init_default_error_handler = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/default-error-handler.js"() {
-    init_exceptions();
-    throwDefaultError = ({ output, parsedBody, exceptionCtor, errorCode }) => {
-      const $metadata = deserializeMetadata(output);
-      const statusCode = $metadata.httpStatusCode ? $metadata.httpStatusCode + "" : void 0;
-      const response = new exceptionCtor({
-        name: parsedBody?.code || parsedBody?.Code || errorCode || statusCode || "UnknownError",
-        $fault: "client",
-        $metadata
-      });
-      throw decorateServiceException(response, parsedBody);
-    };
-    withBaseException = (ExceptionCtor) => {
-      return ({ output, parsedBody, errorCode }) => {
-        throwDefaultError({ output, parsedBody, exceptionCtor: ExceptionCtor, errorCode });
-      };
-    };
-    deserializeMetadata = (output) => ({
-      httpStatusCode: output.statusCode,
-      requestId: output.headers["x-amzn-requestid"] ?? output.headers["x-amzn-request-id"] ?? output.headers["x-amz-request-id"],
-      extendedRequestId: output.headers["x-amz-id-2"],
-      cfId: output.headers["x-amz-cf-id"]
-    });
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/defaults-mode.js
-var loadConfigsForDefaultMode;
-var init_defaults_mode = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/defaults-mode.js"() {
-    loadConfigsForDefaultMode = (mode) => {
-      switch (mode) {
-        case "standard":
-          return {
-            retryMode: "standard",
-            connectionTimeout: 3100
-          };
-        case "in-region":
-          return {
-            retryMode: "standard",
-            connectionTimeout: 1100
-          };
-        case "cross-region":
-          return {
-            retryMode: "standard",
-            connectionTimeout: 3100
-          };
-        case "mobile":
-          return {
-            retryMode: "standard",
-            connectionTimeout: 3e4
-          };
-        default:
-          return {};
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/emitWarningIfUnsupportedVersion.js
-var warningEmitted, emitWarningIfUnsupportedVersion2;
-var init_emitWarningIfUnsupportedVersion2 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/emitWarningIfUnsupportedVersion.js"() {
-    warningEmitted = false;
-    emitWarningIfUnsupportedVersion2 = (version) => {
-      if (version && !warningEmitted && parseInt(version.substring(1, version.indexOf("."))) < 16) {
-        warningEmitted = true;
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/checksum.js
-var import_types11, knownAlgorithms, getChecksumConfiguration, resolveChecksumRuntimeConfig;
-var init_checksum = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/checksum.js"() {
-    init_transport();
-    import_types11 = __toESM(require_dist_cjs());
-    knownAlgorithms = Object.values(import_types11.AlgorithmId);
-    getChecksumConfiguration = (runtimeConfig) => {
-      const checksumAlgorithms = [];
-      for (const id in import_types11.AlgorithmId) {
-        if (!hasOwn(import_types11.AlgorithmId, id)) {
-          continue;
-        }
-        const algorithmId = import_types11.AlgorithmId[id];
-        if (runtimeConfig[algorithmId] === void 0) {
-          continue;
-        }
-        checksumAlgorithms.push({
-          algorithmId: () => algorithmId,
-          checksumConstructor: () => runtimeConfig[algorithmId]
-        });
-      }
-      for (const [id, ChecksumCtor] of Object.entries(runtimeConfig.checksumAlgorithms ?? {})) {
-        checksumAlgorithms.push({
-          algorithmId: () => id,
-          checksumConstructor: () => ChecksumCtor
-        });
-      }
-      return {
-        addChecksumAlgorithm(algo) {
-          runtimeConfig.checksumAlgorithms = runtimeConfig.checksumAlgorithms ?? {};
-          const id = algo.algorithmId();
-          const ctor = algo.checksumConstructor();
-          if (knownAlgorithms.includes(id)) {
-            runtimeConfig.checksumAlgorithms[id.toUpperCase()] = ctor;
-          } else {
-            runtimeConfig.checksumAlgorithms[id] = ctor;
-          }
-          checksumAlgorithms.push(algo);
-        },
-        checksumAlgorithms() {
-          return checksumAlgorithms;
-        }
-      };
-    };
-    resolveChecksumRuntimeConfig = (clientConfig) => {
-      const runtimeConfig = {};
-      clientConfig.checksumAlgorithms().forEach((checksumAlgorithm) => {
-        const id = checksumAlgorithm.algorithmId();
-        if (knownAlgorithms.includes(id)) {
-          runtimeConfig[id] = checksumAlgorithm.checksumConstructor();
-        }
-      });
-      return runtimeConfig;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/retry.js
-var getRetryConfiguration, resolveRetryRuntimeConfig;
-var init_retry = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/retry.js"() {
-    getRetryConfiguration = (runtimeConfig) => {
-      return {
-        setRetryStrategy(retryStrategy) {
-          runtimeConfig.retryStrategy = retryStrategy;
-        },
-        retryStrategy() {
-          return runtimeConfig.retryStrategy;
-        }
-      };
-    };
-    resolveRetryRuntimeConfig = (retryStrategyConfiguration) => {
-      const runtimeConfig = {};
-      runtimeConfig.retryStrategy = retryStrategyConfiguration.retryStrategy();
-      return runtimeConfig;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/defaultExtensionConfiguration.js
-var getDefaultExtensionConfiguration, getDefaultClientConfiguration, resolveDefaultRuntimeConfig;
-var init_defaultExtensionConfiguration = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/extensions/defaultExtensionConfiguration.js"() {
-    init_checksum();
-    init_retry();
-    getDefaultExtensionConfiguration = (runtimeConfig) => {
-      return Object.assign(getChecksumConfiguration(runtimeConfig), getRetryConfiguration(runtimeConfig));
-    };
-    getDefaultClientConfiguration = getDefaultExtensionConfiguration;
-    resolveDefaultRuntimeConfig = (config) => {
-      return Object.assign(resolveChecksumRuntimeConfig(config), resolveRetryRuntimeConfig(config));
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-array-if-single-item.js
-var getArrayIfSingleItem;
-var init_get_array_if_single_item = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-array-if-single-item.js"() {
-    getArrayIfSingleItem = (mayBeArray) => Array.isArray(mayBeArray) ? mayBeArray : [mayBeArray];
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-value-from-text-node.js
-var getValueFromTextNode;
-var init_get_value_from_text_node = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/get-value-from-text-node.js"() {
-    init_transport();
-    getValueFromTextNode = (obj) => {
-      const textNodeName = "#text";
-      for (const key in obj) {
-        if (!hasOwn(obj, key)) {
-          continue;
-        }
-        if (obj[key][textNodeName] !== void 0) {
-          obj[key] = obj[key][textNodeName];
-        } else if (typeof obj[key] === "object" && obj[key] !== null) {
-          obj[key] = getValueFromTextNode(obj[key]);
-        }
-      }
-      return obj;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/is-serializable-header-value.js
-var isSerializableHeaderValue;
-var init_is_serializable_header_value = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/is-serializable-header-value.js"() {
-    isSerializableHeaderValue = (value) => {
-      return value != null;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/NoOpLogger.js
-var NoOpLogger;
-var init_NoOpLogger = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/NoOpLogger.js"() {
-    NoOpLogger = class {
-      trace() {
-      }
-      debug() {
-      }
-      info() {
-      }
-      warn() {
-      }
-      error() {
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/object-mapping.js
-function map2(arg0, arg1, arg2) {
-  let target;
-  let filter;
-  let instructions;
-  if (typeof arg1 === "undefined" && typeof arg2 === "undefined") {
-    target = {};
-    instructions = arg0;
-  } else {
-    target = arg0;
-    if (typeof arg1 === "function") {
-      filter = arg1;
-      instructions = arg2;
-      return mapWithFilter(target, filter, instructions);
-    } else {
-      instructions = arg1;
-    }
-  }
-  for (const key in instructions) {
-    if (!hasOwn(instructions, key)) {
-      continue;
-    }
-    if (!Array.isArray(instructions[key])) {
-      target[key] = instructions[key];
-      continue;
-    }
-    applyInstruction(target, null, instructions, key);
-  }
-  return target;
-}
-var convertMap, take, mapWithFilter, applyInstruction, nonNullish, pass;
-var init_object_mapping = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/object-mapping.js"() {
-    init_transport();
-    convertMap = (target) => {
-      const output = {};
-      for (const [k5, v] of Object.entries(target || {})) {
-        output[k5] = [, v];
-      }
-      return output;
-    };
-    take = (source, instructions) => {
-      const out = {};
-      for (const key in instructions) {
-        if (!hasOwn(instructions, key)) {
-          continue;
-        }
-        applyInstruction(out, source, instructions, key);
-      }
-      return out;
-    };
-    mapWithFilter = (target, filter, instructions) => {
-      return map2(target, Object.entries(instructions).reduce((_instructions, [key, value]) => {
-        if (Array.isArray(value)) {
-          _instructions[key] = value;
-        } else {
-          if (typeof value === "function") {
-            _instructions[key] = [filter, value()];
-          } else {
-            _instructions[key] = [filter, value];
-          }
-        }
-        return _instructions;
-      }, {}));
-    };
-    applyInstruction = (target, source, instructions, targetKey) => {
-      if (source !== null) {
-        let instruction = instructions[targetKey];
-        if (typeof instruction === "function") {
-          instruction = [, instruction];
-        }
-        const [filter2 = nonNullish, valueFn = pass, sourceKey = targetKey] = instruction;
-        if (typeof filter2 === "function" && filter2(source[sourceKey]) || typeof filter2 !== "function" && !!filter2) {
-          target[targetKey] = valueFn(source[sourceKey]);
-        }
-        return;
-      }
-      let [filter, value] = instructions[targetKey];
-      if (typeof value === "function") {
-        let _value;
-        const defaultFilterPassed = filter === void 0 && (_value = value()) != null;
-        const customFilterPassed = typeof filter === "function" && !!filter(void 0) || typeof filter !== "function" && !!filter;
-        if (defaultFilterPassed) {
-          target[targetKey] = _value;
-        } else if (customFilterPassed) {
-          target[targetKey] = value();
-        }
-      } else {
-        const defaultFilterPassed = filter === void 0 && value != null;
-        const customFilterPassed = typeof filter === "function" && !!filter(value) || typeof filter !== "function" && !!filter;
-        if (defaultFilterPassed || customFilterPassed) {
-          target[targetKey] = value;
-        }
-      }
-    };
-    nonNullish = (_) => _ != null;
-    pass = (_) => _;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/ser-utils.js
-var serializeFloat, serializeDateTime;
-var init_ser_utils = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/ser-utils.js"() {
-    serializeFloat = (value) => {
-      if (value !== value) {
-        return "NaN";
-      }
-      switch (value) {
-        case Infinity:
-          return "Infinity";
-        case -Infinity:
-          return "-Infinity";
-        default:
-          return value;
-      }
-    };
-    serializeDateTime = (date2) => date2.toISOString().replace(".000Z", "Z");
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/serde-json.js
-var _json;
-var init_serde_json = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/serde-json.js"() {
-    init_transport();
-    _json = (obj) => {
-      if (obj == null) {
-        return {};
-      }
-      if (Array.isArray(obj)) {
-        return obj.filter((_) => _ != null).map(_json);
-      }
-      if (typeof obj === "object") {
-        const target = {};
-        for (const key in obj) {
-          if (!hasOwn(obj, key)) {
-            continue;
-          }
-          if (obj[key] == null) {
-            continue;
-          }
-          target[key] = _json(obj[key]);
-        }
-        return target;
-      }
-      return obj;
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client-command-builder.js
-function makeBuilder(common, service, name, ep) {
-  return function makeCommand(added, plugins, op2, $, smithyContext = {}) {
-    const epMerged = Object.assign({}, common, added);
-    return Command2.classBuilder().ep(epMerged).m(function(CommandCtor, clientStack, config, options) {
-      const list2 = plugins.call(this, CommandCtor, clientStack, config, options);
-      list2.unshift(ep(config, CommandCtor.getEndpointParameterInstructions()));
-      return list2;
-    }).s(service, op2, smithyContext).n(name, op2.charAt(0).toUpperCase() + op2.slice(1) + "Command").sc($).build();
-  };
-}
-var init_client_command_builder = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/smithy-client/client-command-builder.js"() {
-    init_command();
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/client/index.js
-var client_exports = {};
-__export(client_exports, {
-  AlgorithmId: () => import_types11.AlgorithmId,
-  Client: () => Client,
-  Command: () => Command2,
-  NoOpLogger: () => NoOpLogger,
-  SENSITIVE_STRING: () => SENSITIVE_STRING2,
-  ServiceException: () => ServiceException,
-  WaiterState: () => WaiterState,
-  _json: () => _json,
-  checkExceptions: () => checkExceptions,
-  constructStack: () => constructStack,
-  convertMap: () => convertMap,
-  createAggregatedClient: () => createAggregatedClient,
-  createWaiter: () => createWaiter,
-  decorateServiceException: () => decorateServiceException,
-  emitWarningIfUnsupportedVersion: () => emitWarningIfUnsupportedVersion2,
-  getArrayIfSingleItem: () => getArrayIfSingleItem,
-  getChecksumConfiguration: () => getChecksumConfiguration,
-  getDefaultClientConfiguration: () => getDefaultClientConfiguration,
-  getDefaultExtensionConfiguration: () => getDefaultExtensionConfiguration,
-  getRetryConfiguration: () => getRetryConfiguration,
-  getSmithyContext: () => getSmithyContext,
-  getValueFromTextNode: () => getValueFromTextNode,
-  invalidFunction: () => invalidFunction,
-  invalidProvider: () => invalidProvider,
-  isSerializableHeaderValue: () => isSerializableHeaderValue,
-  loadConfigsForDefaultMode: () => loadConfigsForDefaultMode,
-  makeBuilder: () => makeBuilder,
-  map: () => map2,
-  normalizeProvider: () => normalizeProvider,
-  resolveChecksumRuntimeConfig: () => resolveChecksumRuntimeConfig,
-  resolveDefaultRuntimeConfig: () => resolveDefaultRuntimeConfig,
-  resolveRetryRuntimeConfig: () => resolveRetryRuntimeConfig,
-  schemaLogFilter: () => schemaLogFilter,
-  serializeDateTime: () => serializeDateTime,
-  serializeFloat: () => serializeFloat,
-  take: () => take,
-  throwDefaultError: () => throwDefaultError,
-  waiterServiceDefaults: () => waiterServiceDefaults,
-  withBaseException: () => withBaseException
-});
-var init_client2 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/client/index.js"() {
-    init_MiddlewareStack();
-    init_transport();
-    init_transport();
-    init_invalidFunction();
-    init_invalidProvider();
-    init_createWaiter();
-    init_waiter();
-    init_client();
-    init_command();
-    init_constants2();
-    init_create_aggregated_client();
-    init_default_error_handler();
-    init_defaults_mode();
-    init_emitWarningIfUnsupportedVersion2();
-    init_exceptions();
-    init_defaultExtensionConfiguration();
-    init_checksum();
-    init_retry();
-    init_get_array_if_single_item();
-    init_get_value_from_text_node();
-    init_is_serializable_header_value();
-    init_NoOpLogger();
-    init_object_mapping();
-    init_schemaLogFilter();
-    init_ser_utils();
-    init_serde_json();
-    init_client_command_builder();
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveCustomEndpointsConfig.js
-var resolveCustomEndpointsConfig;
-var init_resolveCustomEndpointsConfig = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveCustomEndpointsConfig.js"() {
-    init_client2();
-    resolveCustomEndpointsConfig = (input) => {
-      const { tls, endpoint, urlParser, useDualstackEndpoint } = input;
-      return Object.assign(input, {
-        tls: tls ?? true,
-        endpoint: normalizeProvider(typeof endpoint === "string" ? urlParser(endpoint) : endpoint),
-        isCustomEndpoint: true,
-        useDualstackEndpoint: normalizeProvider(useDualstackEndpoint ?? false)
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/utils/getEndpointFromRegion.js
-var getEndpointFromRegion;
-var init_getEndpointFromRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/utils/getEndpointFromRegion.js"() {
-    getEndpointFromRegion = async (input) => {
-      const { tls = true } = input;
-      const region = await input.region();
-      const dnsHostRegex = new RegExp(/^([a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]{0,61}[a-zA-Z0-9])$/);
-      if (!dnsHostRegex.test(region)) {
-        throw new Error("Invalid region in client config");
-      }
-      const useDualstackEndpoint = await input.useDualstackEndpoint();
-      const useFipsEndpoint = await input.useFipsEndpoint();
-      const { hostname } = await input.regionInfoProvider(region, { useDualstackEndpoint, useFipsEndpoint }) ?? {};
-      if (!hostname) {
-        throw new Error("Cannot resolve hostname from client config");
-      }
-      return input.urlParser(`${tls ? "https:" : "http:"}//${hostname}`);
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveEndpointsConfig.js
-var resolveEndpointsConfig;
-var init_resolveEndpointsConfig = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/endpointsConfig/resolveEndpointsConfig.js"() {
-    init_client2();
-    init_getEndpointFromRegion();
-    resolveEndpointsConfig = (input) => {
-      const useDualstackEndpoint = normalizeProvider(input.useDualstackEndpoint ?? false);
-      const { endpoint, useFipsEndpoint, urlParser, tls } = input;
-      return Object.assign(input, {
-        tls: tls ?? true,
-        endpoint: endpoint ? normalizeProvider(typeof endpoint === "string" ? urlParser(endpoint) : endpoint) : () => getEndpointFromRegion({ ...input, useDualstackEndpoint, useFipsEndpoint }),
-        isCustomEndpoint: !!endpoint,
-        useDualstackEndpoint
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/constants.js
-var AWS_EXECUTION_ENV, AWS_REGION_ENV, AWS_DEFAULT_REGION_ENV, ENV_IMDS_DISABLED, DEFAULTS_MODE_OPTIONS, IMDS_REGION_PATH, IMDS_TOKEN_PATH, X_AWS_EC2_METADATA_TOKEN, X_AWS_EC2_METADATA_TOKEN_TTL;
-var init_constants3 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/constants.js"() {
-    AWS_EXECUTION_ENV = "AWS_EXECUTION_ENV";
-    AWS_REGION_ENV = "AWS_REGION";
-    AWS_DEFAULT_REGION_ENV = "AWS_DEFAULT_REGION";
-    ENV_IMDS_DISABLED = "AWS_EC2_METADATA_DISABLED";
-    DEFAULTS_MODE_OPTIONS = ["in-region", "cross-region", "mobile", "standard", "legacy"];
-    IMDS_REGION_PATH = "/latest/meta-data/placement/region";
-    IMDS_TOKEN_PATH = "/latest/api/token";
-    X_AWS_EC2_METADATA_TOKEN = "x-aws-ec2-metadata-token";
-    X_AWS_EC2_METADATA_TOKEN_TTL = "x-aws-ec2-metadata-token-ttl-seconds";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getInstanceMetadataRegion.js
-var TIMEOUT_MS, NEG_CACHE_TTL_MS, negativeCacheUntil, getInstanceMetadataRegion, cacheNegativeAndReturnUndefined, resolveImdsEndpoint, imdsRequest;
-var init_getInstanceMetadataRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getInstanceMetadataRegion.js"() {
-    init_constants3();
-    TIMEOUT_MS = 1e3;
-    NEG_CACHE_TTL_MS = 6e4;
-    negativeCacheUntil = 0;
-    getInstanceMetadataRegion = async () => {
-      if (process.env[ENV_IMDS_DISABLED]) {
-        return void 0;
-      }
-      if (Date.now() < negativeCacheUntil) {
-        return void 0;
-      }
-      try {
-        const endpoint = resolveImdsEndpoint();
-        const token = (await imdsRequest({
-          ...endpoint,
-          path: IMDS_TOKEN_PATH,
-          method: "PUT",
-          headers: {
-            [X_AWS_EC2_METADATA_TOKEN_TTL]: "21600"
-          }
-        })).toString();
-        const region = (await imdsRequest({
-          ...endpoint,
-          path: IMDS_REGION_PATH,
-          method: "GET",
-          headers: {
-            [X_AWS_EC2_METADATA_TOKEN]: token
-          }
-        })).toString().trim();
-        return region || cacheNegativeAndReturnUndefined();
-      } catch {
-        return cacheNegativeAndReturnUndefined();
-      }
-    };
-    cacheNegativeAndReturnUndefined = () => {
-      negativeCacheUntil = Date.now() + NEG_CACHE_TTL_MS;
-      return void 0;
-    };
-    resolveImdsEndpoint = () => {
-      const envEndpoint = process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT;
-      if (envEndpoint) {
-        const url = new URL(envEndpoint);
-        return {
-          hostname: url.hostname.replace(/^\[(.+)]$/, "$1"),
-          port: url.port ? Number(url.port) : void 0
-        };
-      }
-      if (process.env.AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE === "IPv6") {
-        return { hostname: "fd00:ec2::254" };
-      }
-      return { hostname: "169.254.169.254" };
-    };
-    imdsRequest = async (options) => {
-      const { request } = await import("node:http");
-      return new Promise((resolve, reject) => {
-        const req = request({
-          hostname: options.hostname,
-          port: options.port,
-          path: options.path,
-          method: options.method,
-          headers: options.headers,
-          timeout: TIMEOUT_MS,
-          signal: AbortSignal.timeout(TIMEOUT_MS)
-        });
-        req.on("error", (err2) => {
-          reject(err2);
-          req.destroy();
-        });
-        req.on("timeout", () => {
-          reject(new Error("TimeoutError from instance metadata service"));
-          req.destroy();
-        });
-        req.on("response", (res) => {
-          const { statusCode = 400 } = res;
-          if (statusCode < 200 || statusCode >= 300) {
-            reject(Object.assign(new Error("Error response received from instance metadata service"), { statusCode }));
-            req.destroy();
-            return;
-          }
-          const chunks = [];
-          res.on("data", (chunk2) => chunks.push(chunk2));
-          res.on("end", () => {
-            resolve(Buffer.concat(chunks));
-            req.destroy();
-          });
-        });
-        req.end();
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/config.js
-var REGION_ENV_NAME, REGION_INI_NAME, NODE_REGION_CONFIG_OPTIONS, NODE_REGION_CONFIG_FILE_OPTIONS;
-var init_config = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/config.js"() {
-    init_getInstanceMetadataRegion();
-    REGION_ENV_NAME = "AWS_REGION";
-    REGION_INI_NAME = "region";
-    NODE_REGION_CONFIG_OPTIONS = {
-      environmentVariableSelector: (env2) => env2[REGION_ENV_NAME],
-      configFileSelector: (profile) => profile[REGION_INI_NAME],
-      default: async () => {
-        const region = await getInstanceMetadataRegion();
-        if (region) {
-          return region;
-        }
-        throw new Error("Region is missing");
-      }
-    };
-    NODE_REGION_CONFIG_FILE_OPTIONS = {
-      preferredFile: "credentials"
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/checkRegion.js
-var validRegions, checkRegion;
-var init_checkRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/checkRegion.js"() {
-    init_transport();
-    validRegions = /* @__PURE__ */ new Set();
-    checkRegion = (region, check = isValidHostLabel) => {
-      if (!validRegions.has(region) && !check(region)) {
-        if (region === "*") {
-          console.warn(`@smithy/config-resolver WARN - Please use the caller region instead of "*". See "sigv4a" in https://github.com/aws/aws-sdk-js-v3/blob/main/supplemental-docs/CLIENTS.md.`);
-        } else {
-          throw new Error(`Region not accepted: region="${region}" is not a valid hostname component.`);
-        }
-      } else {
-        validRegions.add(region);
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/isFipsRegion.js
-var isFipsRegion;
-var init_isFipsRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/isFipsRegion.js"() {
-    isFipsRegion = (region) => typeof region === "string" && (region.startsWith("fips-") || region.endsWith("-fips"));
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getRealRegion.js
-var getRealRegion;
-var init_getRealRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/getRealRegion.js"() {
-    init_isFipsRegion();
-    getRealRegion = (region) => isFipsRegion(region) ? ["fips-aws-global", "aws-fips"].includes(region) ? "us-east-1" : region.replace(/fips-(dkr-|prod-)?|-fips/, "") : region;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/resolveRegionConfig.js
-var resolveRegionConfig;
-var init_resolveRegionConfig = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionConfig/resolveRegionConfig.js"() {
-    init_checkRegion();
-    init_getRealRegion();
-    init_isFipsRegion();
-    resolveRegionConfig = (input) => {
-      const { region, useFipsEndpoint } = input;
-      if (!region) {
-        throw new Error("Region is missing");
-      }
-      return Object.assign(input, {
-        region: async () => {
-          const providedRegion = typeof region === "function" ? await region() : region;
-          const realRegion = getRealRegion(providedRegion);
-          checkRegion(realRegion);
-          return realRegion;
-        },
-        useFipsEndpoint: async () => {
-          const providedRegion = typeof region === "string" ? region : await region();
-          if (isFipsRegion(providedRegion)) {
-            return true;
-          }
-          return typeof useFipsEndpoint !== "function" ? Promise.resolve(!!useFipsEndpoint) : useFipsEndpoint();
-        }
-      });
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getHostnameFromVariants.js
-var getHostnameFromVariants;
-var init_getHostnameFromVariants = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getHostnameFromVariants.js"() {
-    getHostnameFromVariants = (variants = [], { useFipsEndpoint, useDualstackEndpoint }) => variants.find(({ tags }) => useFipsEndpoint === tags.includes("fips") && useDualstackEndpoint === tags.includes("dualstack"))?.hostname;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedHostname.js
-var getResolvedHostname;
-var init_getResolvedHostname = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedHostname.js"() {
-    getResolvedHostname = (resolvedRegion, { regionHostname, partitionHostname }) => regionHostname ? regionHostname : partitionHostname ? partitionHostname.replace("{region}", resolvedRegion) : void 0;
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedPartition.js
-var getResolvedPartition;
-var init_getResolvedPartition = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedPartition.js"() {
-    getResolvedPartition = (region, { partitionHash }) => Object.keys(partitionHash || {}).find((key) => partitionHash[key].regions.includes(region)) ?? "aws";
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedSigningRegion.js
-var getResolvedSigningRegion;
-var init_getResolvedSigningRegion = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getResolvedSigningRegion.js"() {
-    getResolvedSigningRegion = (hostname, { signingRegion, regionRegex, useFipsEndpoint }) => {
-      if (signingRegion) {
-        return signingRegion;
-      } else if (useFipsEndpoint) {
-        const regionRegexJs = regionRegex.replace("\\\\", "\\").replace(/^\^/g, "\\.").replace(/\$$/g, "\\.");
-        const regionRegexmatchArray = hostname.match(regionRegexJs);
-        if (regionRegexmatchArray) {
-          return regionRegexmatchArray[0].slice(1, -1);
-        }
-      }
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getRegionInfo.js
-var getRegionInfo;
-var init_getRegionInfo = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/config-resolver/regionInfo/getRegionInfo.js"() {
-    init_getHostnameFromVariants();
-    init_getResolvedHostname();
-    init_getResolvedPartition();
-    init_getResolvedSigningRegion();
-    getRegionInfo = (region, { useFipsEndpoint = false, useDualstackEndpoint = false, signingService, regionHash, partitionHash }) => {
-      const partition2 = getResolvedPartition(region, { partitionHash });
-      const resolvedRegion = region in regionHash ? region : partitionHash[partition2]?.endpoint ?? region;
-      const hostnameOptions = { useFipsEndpoint, useDualstackEndpoint };
-      const regionHostname = getHostnameFromVariants(regionHash[resolvedRegion]?.variants, hostnameOptions);
-      const partitionHostname = getHostnameFromVariants(partitionHash[partition2]?.variants, hostnameOptions);
-      const hostname = getResolvedHostname(resolvedRegion, { regionHostname, partitionHostname });
-      if (hostname === void 0) {
-        throw new Error(`Endpoint resolution failed for: ${{ resolvedRegion, useFipsEndpoint, useDualstackEndpoint }}`);
-      }
-      const signingRegion = getResolvedSigningRegion(hostname, {
-        signingRegion: regionHash[resolvedRegion]?.signingRegion,
-        regionRegex: partitionHash[partition2].regionRegex,
-        useFipsEndpoint
-      });
-      return {
-        partition: partition2,
-        signingService,
-        hostname,
-        ...signingRegion && { signingRegion },
-        ...regionHash[resolvedRegion]?.signingService && {
-          signingService: regionHash[resolvedRegion].signingService
-        }
-      };
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/defaultsModeConfig.js
-var AWS_DEFAULTS_MODE_ENV, AWS_DEFAULTS_MODE_CONFIG, NODE_DEFAULTS_MODE_CONFIG_OPTIONS;
-var init_defaultsModeConfig = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/defaultsModeConfig.js"() {
-    AWS_DEFAULTS_MODE_ENV = "AWS_DEFAULTS_MODE";
-    AWS_DEFAULTS_MODE_CONFIG = "defaults_mode";
-    NODE_DEFAULTS_MODE_CONFIG_OPTIONS = {
-      environmentVariableSelector: (env2) => {
-        return env2[AWS_DEFAULTS_MODE_ENV];
-      },
-      configFileSelector: (profile) => {
-        return profile[AWS_DEFAULTS_MODE_CONFIG];
-      },
-      default: "legacy"
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/resolveDefaultsModeConfig.js
-var resolveDefaultsModeConfig, resolveNodeDefaultsModeAuto, inferPhysicalRegion;
-var init_resolveDefaultsModeConfig = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/defaults-mode/resolveDefaultsModeConfig.js"() {
-    init_config();
-    init_getInstanceMetadataRegion();
-    init_configLoader();
-    init_memoize();
-    init_constants3();
-    init_defaultsModeConfig();
-    resolveDefaultsModeConfig = ({ region = loadConfig(NODE_REGION_CONFIG_OPTIONS), defaultsMode = loadConfig(NODE_DEFAULTS_MODE_CONFIG_OPTIONS) } = {}) => memoize(async () => {
-      const mode = typeof defaultsMode === "function" ? await defaultsMode() : defaultsMode;
-      switch (mode?.toLowerCase()) {
-        case "auto":
-          return resolveNodeDefaultsModeAuto(region);
-        case "in-region":
-        case "cross-region":
-        case "mobile":
-        case "standard":
-        case "legacy":
-          return Promise.resolve(mode?.toLocaleLowerCase());
-        case void 0:
-          return Promise.resolve("legacy");
-        default:
-          throw new Error(`Invalid parameter for "defaultsMode", expect ${DEFAULTS_MODE_OPTIONS.join(", ")}, got ${mode}`);
-      }
-    });
-    resolveNodeDefaultsModeAuto = async (clientRegion) => {
-      if (clientRegion) {
-        const resolvedRegion = typeof clientRegion === "function" ? await clientRegion() : clientRegion;
-        const inferredRegion = await inferPhysicalRegion();
-        if (!inferredRegion) {
-          return "standard";
-        }
-        if (resolvedRegion === inferredRegion) {
-          return "in-region";
-        } else {
-          return "cross-region";
-        }
-      }
-      return "standard";
-    };
-    inferPhysicalRegion = async () => {
-      if (process.env[AWS_EXECUTION_ENV] && (process.env[AWS_REGION_ENV] || process.env[AWS_DEFAULT_REGION_ENV])) {
-        return process.env[AWS_REGION_ENV] ?? process.env[AWS_DEFAULT_REGION_ENV];
-      }
-      return getInstanceMetadataRegion();
-    };
-  }
-});
-
-// node_modules/@smithy/core/dist-es/submodules/config/index.js
-var config_exports = {};
-__export(config_exports, {
-  CONFIG_PREFIX_SEPARATOR: () => CONFIG_PREFIX_SEPARATOR,
-  CONFIG_USE_DUALSTACK_ENDPOINT: () => CONFIG_USE_DUALSTACK_ENDPOINT,
-  CONFIG_USE_FIPS_ENDPOINT: () => CONFIG_USE_FIPS_ENDPOINT,
-  CredentialsProviderError: () => CredentialsProviderError,
-  DEFAULT_PROFILE: () => DEFAULT_PROFILE,
-  DEFAULT_USE_DUALSTACK_ENDPOINT: () => DEFAULT_USE_DUALSTACK_ENDPOINT,
-  DEFAULT_USE_FIPS_ENDPOINT: () => DEFAULT_USE_FIPS_ENDPOINT,
-  ENV_PROFILE: () => ENV_PROFILE,
-  ENV_USE_DUALSTACK_ENDPOINT: () => ENV_USE_DUALSTACK_ENDPOINT,
-  ENV_USE_FIPS_ENDPOINT: () => ENV_USE_FIPS_ENDPOINT,
-  NODE_REGION_CONFIG_FILE_OPTIONS: () => NODE_REGION_CONFIG_FILE_OPTIONS,
-  NODE_REGION_CONFIG_OPTIONS: () => NODE_REGION_CONFIG_OPTIONS,
-  NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS: () => NODE_USE_DUALSTACK_ENDPOINT_CONFIG_OPTIONS,
-  NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS: () => NODE_USE_FIPS_ENDPOINT_CONFIG_OPTIONS,
-  ProviderError: () => ProviderError,
-  REGION_ENV_NAME: () => REGION_ENV_NAME,
-  REGION_INI_NAME: () => REGION_INI_NAME,
-  SelectorType: () => SelectorType,
-  TokenProviderError: () => TokenProviderError,
-  booleanSelector: () => booleanSelector,
-  chain: () => chain,
-  externalDataInterceptor: () => externalDataInterceptor,
-  fromStatic: () => fromStatic,
-  fromValue: () => fromValue,
-  getHomeDir: () => getHomeDir,
-  getProfileName: () => getProfileName,
-  getRegionInfo: () => getRegionInfo,
-  getSSOTokenFilepath: () => getSSOTokenFilepath,
-  getSSOTokenFromFile: () => getSSOTokenFromFile,
-  loadConfig: () => loadConfig,
-  loadSharedConfigFiles: () => loadSharedConfigFiles,
-  loadSsoSessionData: () => loadSsoSessionData,
-  memoize: () => memoize,
-  nodeDualstackConfigSelectors: () => nodeDualstackConfigSelectors,
-  nodeFipsConfigSelectors: () => nodeFipsConfigSelectors,
-  numberSelector: () => numberSelector,
-  parseKnownFiles: () => parseKnownFiles,
-  readFile: () => readFile2,
-  resolveCustomEndpointsConfig: () => resolveCustomEndpointsConfig,
-  resolveDefaultsModeConfig: () => resolveDefaultsModeConfig,
-  resolveEndpointsConfig: () => resolveEndpointsConfig,
-  resolveRegionConfig: () => resolveRegionConfig
-});
-var init_config2 = __esm({
-  "node_modules/@smithy/core/dist-es/submodules/config/index.js"() {
-    init_ProviderError();
-    init_CredentialsProviderError();
-    init_TokenProviderError();
-    init_chain();
-    init_fromValue();
-    init_memoize();
-    init_booleanSelector();
-    init_numberSelector();
-    init_types2();
-    init_getHomeDir();
-    init_getProfileName();
-    init_getSSOTokenFilepath();
-    init_getSSOTokenFromFile();
-    init_constants();
-    init_loadSharedConfigFiles();
-    init_loadSsoSessionData();
-    init_parseKnownFiles();
-    init_externalDataInterceptor();
-    init_readFile();
-    init_configLoader();
-    init_fromStatic();
-    init_NodeUseDualstackEndpointConfigOptions();
-    init_NodeUseFipsEndpointConfigOptions();
-    init_resolveCustomEndpointsConfig();
-    init_resolveEndpointsConfig();
-    init_config();
-    init_resolveRegionConfig();
-    init_getRegionInfo();
-    init_resolveDefaultsModeConfig();
   }
 });
 
@@ -193420,9 +195300,11 @@ var init_Crc32Js = __esm({
       digestLength = 4;
       checksum = ONES;
       update(data) {
+        let checksum = this.checksum;
         for (let i6 = 0; i6 < data.length; ++i6) {
-          this.checksum = this.checksum >>> 8 ^ CRC32_TABLE[(this.checksum ^ data[i6]) & 255];
+          checksum = checksum >>> 8 ^ CRC32_TABLE[(checksum ^ data[i6]) & 255];
         }
+        this.checksum = checksum;
       }
       digestSync() {
         return (this.checksum ^ ONES) >>> 0;
@@ -193773,15 +195655,28 @@ var init_Sha256Node = __esm({
   }
 });
 
+// node_modules/@smithy/core/dist-es/submodules/checksum/ShaWebCryptoOptions.js
+var DEFAULT_OPTIONS, resolveShaWebCryptoOptions;
+var init_ShaWebCryptoOptions = __esm({
+  "node_modules/@smithy/core/dist-es/submodules/checksum/ShaWebCryptoOptions.js"() {
+    DEFAULT_OPTIONS = {
+      maxPendingBytes: 8 * 1024 * 1024
+    };
+    resolveShaWebCryptoOptions = (options = {}) => ({
+      maxPendingBytes: options.maxPendingBytes ?? DEFAULT_OPTIONS.maxPendingBytes
+    });
+  }
+});
+
 // node_modules/@smithy/core/dist-es/submodules/checksum/sha256/Sha256WebCrypto.js
-var digest, sign, importKey, subtle, MAX_PENDING_BYTES, Sha256WebCrypto;
+var digest, sign, importKey, subtle, Sha256WebCrypto;
 var init_Sha256WebCrypto = __esm({
   "node_modules/@smithy/core/dist-es/submodules/checksum/sha256/Sha256WebCrypto.js"() {
     init_serde();
+    init_ShaWebCryptoOptions();
     init_Sha256Js();
     ({ digest, sign, importKey } = globalThis?.crypto?.subtle ?? {});
     subtle = typeof digest === "function" && typeof sign === "function" && typeof importKey === "function" ? globalThis.crypto.subtle : void 0;
-    MAX_PENDING_BYTES = 8 * 1024 * 1024;
     Sha256WebCrypto = class {
       digestLength = 32;
       secret;
@@ -193789,10 +195684,20 @@ var init_Sha256WebCrypto = __esm({
       pendingBytes = 0;
       fallback;
       finished = false;
-      constructor(secret) {
+      options;
+      static withOptions(options) {
+        const resolved = resolveShaWebCryptoOptions(options);
+        return class extends this {
+          constructor(secret) {
+            super(secret, resolved);
+          }
+        };
+      }
+      constructor(secret, options) {
         if (secret) {
           this.secret = toUint8Array(secret);
         }
+        this.options = resolveShaWebCryptoOptions(options);
       }
       update(data) {
         if (this.finished) {
@@ -193804,7 +195709,7 @@ var init_Sha256WebCrypto = __esm({
         }
         this.pending.push(data.slice());
         this.pendingBytes += data.byteLength;
-        if (this.pendingBytes >= MAX_PENDING_BYTES) {
+        if (this.pendingBytes >= this.options.maxPendingBytes) {
           this.switchToFallback();
         }
       }
@@ -193865,7 +195770,8 @@ __export(checksum_exports, {
   blobHasher: () => blobHasher,
   blobReader: () => blobReader,
   fileStreamHasher: () => fileStreamHasher,
-  readableStreamHasher: () => readableStreamHasher
+  readableStreamHasher: () => readableStreamHasher,
+  resolveShaWebCryptoOptions: () => resolveShaWebCryptoOptions
 });
 var init_checksum2 = __esm({
   "node_modules/@smithy/core/dist-es/submodules/checksum/index.js"() {
@@ -193879,6 +195785,7 @@ var init_checksum2 = __esm({
     init_Sha256Js();
     init_Sha256Node();
     init_Sha256WebCrypto();
+    init_ShaWebCryptoOptions();
     init_chunked_blob_reader();
   }
 });
@@ -194032,9 +195939,15 @@ var init_HeaderMarshaller = __esm({
       parse(headers) {
         const out = {};
         let position = 0;
+        const bytes = (length) => {
+          if (position + length > headers.byteLength) {
+            throw new Error("@smithy/core/event-streams - header extends past the end of the header section");
+          }
+          return new Uint8Array(headers.buffer, headers.byteOffset + position, length);
+        };
         while (position < headers.byteLength) {
           const nameLength = headers.getUint8(position++);
-          const name = this.toUtf8(new Uint8Array(headers.buffer, headers.byteOffset + position, nameLength));
+          const name = this.toUtf8(bytes(nameLength));
           position += nameLength;
           switch (headers.getUint8(position++)) {
             case 0:
@@ -194072,7 +195985,7 @@ var init_HeaderMarshaller = __esm({
             case 5:
               out[name] = {
                 type: LONG_TAG,
-                value: new Int64(new Uint8Array(headers.buffer, headers.byteOffset + position, 8))
+                value: new Int64(bytes(8))
               };
               position += 8;
               break;
@@ -194081,7 +195994,7 @@ var init_HeaderMarshaller = __esm({
               position += 2;
               out[name] = {
                 type: BINARY_TAG,
-                value: new Uint8Array(headers.buffer, headers.byteOffset + position, binaryLength)
+                value: bytes(binaryLength)
               };
               position += binaryLength;
               break;
@@ -194090,19 +196003,19 @@ var init_HeaderMarshaller = __esm({
               position += 2;
               out[name] = {
                 type: STRING_TAG,
-                value: this.toUtf8(new Uint8Array(headers.buffer, headers.byteOffset + position, stringLength))
+                value: this.toUtf8(bytes(stringLength))
               };
               position += stringLength;
               break;
             case 8:
               out[name] = {
                 type: TIMESTAMP_TAG,
-                value: new Date(new Int64(new Uint8Array(headers.buffer, headers.byteOffset + position, 8)).valueOf())
+                value: new Date(new Int64(bytes(8)).valueOf())
               };
               position += 8;
               break;
             case 9:
-              const uuidBytes = new Uint8Array(headers.buffer, headers.byteOffset + position, 16);
+              const uuidBytes = bytes(16);
               position += 16;
               out[name] = {
                 type: UUID_TAG,
@@ -194605,12 +196518,21 @@ var init_EventStreamSerdeConfig = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/event-streams/EventStreamSerde.js
+function toInt64(value) {
+  if (typeof value === "bigint") {
+    const bytes = new Uint8Array(8);
+    new DataView(bytes.buffer).setBigInt64(0, value);
+    return new Int64(bytes);
+  }
+  return Int64.fromNumber(value);
+}
 var EventStreamSerde;
 var init_EventStreamSerde = __esm({
   "node_modules/@smithy/core/dist-es/submodules/event-streams/EventStreamSerde.js"() {
     init_transport();
     init_schema();
     init_serde();
+    init_Int64();
     EventStreamSerde = class {
       marshaller;
       serializer;
@@ -194671,11 +196593,18 @@ var init_EventStreamSerde = __esm({
               break;
             }
           }
-          const { additionalHeaders, body, eventType, explicitPayloadContentType } = this.writeEventBody(unionMember, unionSchema, event);
+          const { additionalHeaders, body, eventType, explicitPayloadContentType, hasPayload } = this.writeEventBody(unionMember, unionSchema, event);
+          const eventSchema = unionSchema.getMemberSchemas()[unionMember];
+          const isError = Boolean(eventSchema?.isStructSchema() && eventSchema.getMergedTraits().error);
           const headers = {
-            ":event-type": { type: "string", value: eventType },
-            ":message-type": { type: "string", value: "event" },
-            ":content-type": { type: "string", value: explicitPayloadContentType ?? defaultContentType },
+            ...isError ? {
+              ":message-type": { type: "string", value: "exception" },
+              ":exception-type": { type: "string", value: eventType }
+            } : {
+              ":event-type": { type: "string", value: eventType },
+              ":message-type": { type: "string", value: "event" }
+            },
+            ...hasPayload ? { ":content-type": { type: "string", value: explicitPayloadContentType ?? defaultContentType } } : {},
             ...additionalHeaders
           };
           return {
@@ -194714,9 +196643,11 @@ var init_EventStreamSerde = __esm({
             if (eventStreamSchema.isStructSchema()) {
               const out = {};
               let hasBindings = false;
+              let hasExplicitPayload = false;
               for (const [name, member2] of eventStreamSchema.structIterator()) {
                 const { eventHeader, eventPayload } = member2.getMergedTraits();
                 hasBindings = hasBindings || Boolean(eventHeader || eventPayload);
+                hasExplicitPayload = hasExplicitPayload || Boolean(eventPayload);
                 if (eventPayload) {
                   if (member2.isBlobSchema()) {
                     out[name] = body;
@@ -194739,6 +196670,10 @@ var init_EventStreamSerde = __esm({
                     }
                   }
                 }
+              }
+              if (hasBindings && !hasExplicitPayload && body.byteLength > 0) {
+                const implicitPayload = await this.deserializer.read(eventStreamSchema, body);
+                Object.assign(out, { ...implicitPayload, ...out });
               }
               return {
                 [unionMember]: await this.readEventMember(eventStreamSchema, body, hasBindings, out)
@@ -194812,6 +196747,7 @@ var init_EventStreamSerde = __esm({
         let eventType = unionMember;
         let explicitPayloadMember = null;
         let explicitPayloadContentType;
+        let hasPayload = true;
         const isKnownSchema = (() => {
           const struct2 = unionSchema.getSchema();
           return struct2[4].includes(unionMember);
@@ -194831,11 +196767,14 @@ var init_EventStreamSerde = __esm({
               } else if (eventHeader) {
                 const value = event[unionMember][memberName];
                 let type = "binary";
+                let headerValue = value;
                 if (memberSchema.isNumericSchema()) {
                   if ((-2) ** 31 <= value && value <= 2 ** 31 - 1) {
                     type = "integer";
+                    headerValue = Number(value);
                   } else {
                     type = "long";
+                    headerValue = value == null ? value : toInt64(value);
                   }
                 } else if (memberSchema.isTimestampSchema()) {
                   type = "timestamp";
@@ -194847,13 +196786,22 @@ var init_EventStreamSerde = __esm({
                 if (value != null) {
                   additionalHeaders[memberName] = {
                     type,
-                    value
+                    value: headerValue
                   };
                   delete event[unionMember][memberName];
                 }
               }
             }
-            if (explicitPayloadMember !== null) {
+            let hasPayloadMembers = false;
+            for (const [, memberSchema] of eventSchema.structIterator()) {
+              if (!memberSchema.getMergedTraits().eventHeader) {
+                hasPayloadMembers = true;
+                break;
+              }
+            }
+            if (!hasPayloadMembers) {
+              hasPayload = false;
+            } else if (explicitPayloadMember !== null) {
               const payloadSchema = eventSchema.getMemberSchema(explicitPayloadMember);
               if (payloadSchema.isBlobSchema()) {
                 explicitPayloadContentType = "application/octet-stream";
@@ -194870,13 +196818,14 @@ var init_EventStreamSerde = __esm({
             throw new Error("@smithy/core/event-streams - non-struct member not supported in event stream union.");
           }
         }
-        const messageSerialization = serializer.flush() ?? new Uint8Array();
+        const messageSerialization = hasPayload ? serializer.flush() ?? new Uint8Array() : new Uint8Array();
         const body = typeof messageSerialization === "string" ? (this.serdeContext?.utf8Decoder ?? fromUtf8)(messageSerialization) : messageSerialization;
         return {
           body,
           eventType,
           explicitPayloadContentType,
-          additionalHeaders
+          additionalHeaders,
+          hasPayload
         };
       }
     };
@@ -195523,12 +197472,13 @@ var init_RpcProtocol = __esm({
 });
 
 // node_modules/@smithy/core/dist-es/submodules/protocols/AbstractRpcV2Protocol.js
-var AbstractRpcV2Protocol;
+var EVENT_STREAM_CONTENT_TYPE, AbstractRpcV2Protocol;
 var init_AbstractRpcV2Protocol = __esm({
   "node_modules/@smithy/core/dist-es/submodules/protocols/AbstractRpcV2Protocol.js"() {
     init_schema();
     init_transport();
     init_RpcProtocol();
+    EVENT_STREAM_CONTENT_TYPE = "application/vnd.amazon.eventstream";
     AbstractRpcV2Protocol = class extends RpcProtocol {
       constructor({ defaultNamespace, errorTypeRegistries: errorTypeRegistries5 }) {
         super({ defaultNamespace, errorTypeRegistries: errorTypeRegistries5 });
@@ -195545,6 +197495,12 @@ var init_AbstractRpcV2Protocol = __esm({
           delete request.headers["content-type"];
         } else {
           this.applyEmptyBody(request);
+        }
+        if (NormalizedSchema.of(operationSchema.input).getEventStreamMember()) {
+          request.headers["content-type"] = EVENT_STREAM_CONTENT_TYPE;
+        }
+        if (NormalizedSchema.of(operationSchema.output).getEventStreamMember()) {
+          request.headers["accept"] = EVENT_STREAM_CONTENT_TYPE;
         }
         const { service, operation: operation2 } = getSmithyContext(context2);
         const path = `/service/${service}/operation/${operation2}`;
@@ -198024,59 +199980,6 @@ var init_hostHeaderMiddleware = __esm({
   }
 });
 
-// node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js
-var loggerMiddleware, loggerMiddlewareOptions, getLoggerPlugin;
-var init_loggerMiddleware = __esm({
-  "node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-logger/loggerMiddleware.js"() {
-    init_client2();
-    loggerMiddleware = () => (next, context2) => async (args) => {
-      try {
-        const response = await next(args);
-        const { logger: logger2 } = context2;
-        const isNoOpLogger = logger2 instanceof NoOpLogger;
-        if (logger2 && !isNoOpLogger) {
-          const { clientName, commandName, dynamoDbDocumentClientOptions = {} } = context2;
-          const { overrideInputFilterSensitiveLog, overrideOutputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
-          const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context2.inputFilterSensitiveLog;
-          const outputFilterSensitiveLog = overrideOutputFilterSensitiveLog ?? context2.outputFilterSensitiveLog;
-          const { $metadata, ...outputWithoutMetadata } = response.output;
-          logger2.info?.({
-            clientName,
-            commandName,
-            input: inputFilterSensitiveLog(args.input),
-            output: outputFilterSensitiveLog(outputWithoutMetadata),
-            metadata: $metadata
-          });
-        }
-        return response;
-      } catch (error3) {
-        const { clientName, commandName, logger: logger2, dynamoDbDocumentClientOptions = {} } = context2;
-        const { overrideInputFilterSensitiveLog } = dynamoDbDocumentClientOptions;
-        const inputFilterSensitiveLog = overrideInputFilterSensitiveLog ?? context2.inputFilterSensitiveLog;
-        logger2?.error?.({
-          clientName,
-          commandName,
-          input: inputFilterSensitiveLog(args.input),
-          error: error3,
-          metadata: error3.$metadata
-        });
-        throw error3;
-      }
-    };
-    loggerMiddlewareOptions = {
-      name: "loggerMiddleware",
-      tags: ["LOGGER"],
-      step: "initialize",
-      override: true
-    };
-    getLoggerPlugin = (options) => ({
-      applyToStack: (clientStack) => {
-        clientStack.add(loggerMiddleware(), loggerMiddlewareOptions);
-      }
-    });
-  }
-});
-
 // node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-recursion-detection/configuration.js
 var recursionDetectionMiddlewareOptions;
 var init_configuration = __esm({
@@ -199155,7 +201058,7 @@ var init_isStreamingPayload = __esm({
 
 // node_modules/@smithy/core/dist-es/submodules/retry/service-error-classification/constants.js
 var CLOCK_SKEW_ERROR_CODES, THROTTLING_ERROR_CODES, TRANSIENT_ERROR_CODES, TRANSIENT_ERROR_STATUS_CODES, NODEJS_TIMEOUT_ERROR_CODES, NODEJS_NETWORK_ERROR_CODES;
-var init_constants4 = __esm({
+var init_constants5 = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/service-error-classification/constants.js"() {
     CLOCK_SKEW_ERROR_CODES = [
       "AccessDeniedException",
@@ -199196,7 +201099,7 @@ function isNodeJsHttp2TransientError(error3) {
 var isRetryableByTrait, isClockSkewError, isClockSkewCorrectedError, isCredentialsInvalidatedError, isBrowserNetworkError, isThrottlingError, isTransientError, isServerError;
 var init_service_error_classification = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/service-error-classification/service-error-classification.js"() {
-    init_constants4();
+    init_constants5();
     isRetryableByTrait = (error3) => error3?.$retryable !== void 0;
     isClockSkewError = (error3) => CLOCK_SKEW_ERROR_CODES.includes(error3.name);
     isClockSkewCorrectedError = (error3) => error3.$metadata?.clockSkewCorrected;
@@ -199204,7 +201107,7 @@ var init_service_error_classification = __esm({
     isBrowserNetworkError = (error3) => {
       const errorMessages = /* @__PURE__ */ new Set([
         "Failed to fetch",
-        "NetworkError when attempting to fetch resource",
+        "NetworkError when attempting to fetch resource.",
         "The Internet connection appears to be offline",
         "Load failed",
         "Network request failed"
@@ -199266,7 +201169,7 @@ var init_race = __esm({
 
 // node_modules/@smithy/core/dist-es/submodules/retry/util-retry/constants.js
 var DEFAULT_RETRY_DELAY_BASE, MAXIMUM_RETRY_DELAY, THROTTLING_RETRY_DELAY_BASE, INITIAL_RETRY_TOKENS, RETRY_COST, TIMEOUT_RETRY_COST, NO_RETRY_INCREMENT, INVOCATION_ID_HEADER, REQUEST_HEADER;
-var init_constants5 = __esm({
+var init_constants6 = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/util-retry/constants.js"() {
     DEFAULT_RETRY_DELAY_BASE = 100;
     MAXIMUM_RETRY_DELAY = 20 * 1e3;
@@ -199438,7 +201341,7 @@ var init_retryMiddleware = __esm({
     import_types28 = __toESM(require_dist_cjs());
     init_service_error_classification();
     init_race();
-    init_constants5();
+    init_constants6();
     init_parseRetryAfterHeader();
     init_util();
     isRetryStrategyV2 = (retryStrategy) => typeof retryStrategy.acquireInitialRetryToken !== "undefined" && typeof retryStrategy.refreshRetryTokenForRetry !== "undefined" && typeof retryStrategy.recordSuccess !== "undefined";
@@ -199621,7 +201524,7 @@ var init_retries_2026_config = __esm({
 var DefaultRetryBackoffStrategy;
 var init_DefaultRetryBackoffStrategy = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/util-retry/DefaultRetryBackoffStrategy.js"() {
-    init_constants5();
+    init_constants6();
     init_retries_2026_config();
     DefaultRetryBackoffStrategy = class {
       x = Retry.delay();
@@ -199642,7 +201545,7 @@ var init_DefaultRetryBackoffStrategy = __esm({
 var DefaultRetryToken;
 var init_DefaultRetryToken = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/util-retry/DefaultRetryToken.js"() {
-    init_constants5();
+    init_constants6();
     DefaultRetryToken = class {
       delay;
       count;
@@ -199693,7 +201596,7 @@ var init_StandardRetryStrategy = __esm({
     init_DefaultRetryBackoffStrategy();
     init_DefaultRetryToken();
     init_config3();
-    init_constants5();
+    init_constants6();
     init_retries_2026_config();
     refusal = {
       incompatible: 1,
@@ -199855,7 +201758,7 @@ var init_ConfiguredRetryStrategy = __esm({
 var getDefaultRetryQuota;
 var init_defaultRetryQuota = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/middleware-retry/retry-pre-sra-deprecated/defaultRetryQuota.js"() {
-    init_constants5();
+    init_constants6();
     getDefaultRetryQuota = (initialRetryTokens, options) => {
       const MAX_CAPACITY = initialRetryTokens;
       const noRetryIncrement = options?.noRetryIncrement ?? NO_RETRY_INCREMENT;
@@ -199889,7 +201792,7 @@ var init_defaultRetryQuota = __esm({
 var defaultDelayDecider;
 var init_delayDecider = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/middleware-retry/retry-pre-sra-deprecated/delayDecider.js"() {
-    init_constants5();
+    init_constants6();
     defaultDelayDecider = (delayBase, attempts) => Math.floor(Math.min(MAXIMUM_RETRY_DELAY, Math.random() * 2 ** attempts * delayBase));
   }
 });
@@ -199916,7 +201819,7 @@ var init_StandardRetryStrategy2 = __esm({
     init_serde();
     init_service_error_classification();
     init_config3();
-    init_constants5();
+    init_constants6();
     init_util();
     init_defaultRetryQuota();
     init_delayDecider();
@@ -200115,7 +202018,7 @@ var omitRetryHeadersMiddleware, omitRetryHeadersMiddlewareOptions, getOmitRetryH
 var init_omitRetryHeadersMiddleware = __esm({
   "node_modules/@smithy/core/dist-es/submodules/retry/middleware-retry/omitRetryHeadersMiddleware.js"() {
     init_protocols();
-    init_constants5();
+    init_constants6();
     omitRetryHeadersMiddleware = () => (next) => async (args) => {
       const { request } = args;
       if (HttpRequest.isInstance(request)) {
@@ -200198,7 +202101,7 @@ var init_retry2 = __esm({
     init_DefaultRateLimiter();
     init_StandardRetryStrategy();
     init_config3();
-    init_constants5();
+    init_constants6();
     init_retries_2026_config();
     init_AdaptiveRetryStrategy2();
     init_StandardRetryStrategy2();
@@ -200271,7 +202174,7 @@ var init_check_features = __esm({
 
 // node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-user-agent/constants.js
 var USER_AGENT, X_AMZ_USER_AGENT, SPACE2, UA_NAME_SEPARATOR, UA_NAME_ESCAPE_REGEX, UA_VALUE_ESCAPE_REGEX, UA_ESCAPE_CHAR;
-var init_constants6 = __esm({
+var init_constants7 = __esm({
   "node_modules/@aws-sdk/core/dist-es/submodules/client/middleware-user-agent/constants.js"() {
     USER_AGENT = "user-agent";
     X_AMZ_USER_AGENT = "x-amz-user-agent";
@@ -200314,7 +202217,7 @@ var init_user_agent_middleware = __esm({
     init_protocols();
     init_partition();
     init_check_features();
-    init_constants6();
+    init_constants7();
     init_encode_features();
     userAgentMiddleware = (options) => (next, context2) => async (args) => {
       const { request } = args;
@@ -201554,13 +203457,16 @@ __export(client_exports2, {
   UA_APP_ID_ENV_NAME: () => UA_APP_ID_ENV_NAME,
   UA_APP_ID_INI_NAME: () => UA_APP_ID_INI_NAME,
   awsEndpointFunctions: () => awsEndpointFunctions,
+  createCredentialRefreshProvider: () => createCredentialRefreshProvider,
   createDefaultUserAgentProvider: () => createDefaultUserAgentProvider,
+  createProfileKeyedRefreshProvider: () => createProfileKeyedRefreshProvider,
   createUserAgentStringParsingProvider: () => createUserAgentStringParsingProvider,
   crtAvailability: () => crtAvailability,
   defaultUserAgent: () => defaultUserAgent,
-  emitWarningIfUnsupportedVersion: () => emitWarningIfUnsupportedVersion,
+  emitWarningIfUnsupportedVersion: () => emitWarningIfUnsupportedVersion2,
   fallback: () => fallback,
   getAwsRegionExtensionConfiguration: () => getAwsRegionExtensionConfiguration,
+  getCredentialRequestOptions: () => getCredentialRequestOptions,
   getDefaultSocketTimeout: () => getDefaultSocketTimeout,
   getHostHeaderPlugin: () => getHostHeaderPlugin,
   getLoggerPlugin: () => getLoggerPlugin,
@@ -201575,6 +203481,10 @@ __export(client_exports2, {
   isVirtualHostableS3Bucket: () => isVirtualHostableS3Bucket,
   loggerMiddleware: () => loggerMiddleware,
   loggerMiddlewareOptions: () => loggerMiddlewareOptions,
+  markUnrecoverable: () => markUnrecoverable,
+  markUnrecoverableStsError: () => markUnrecoverableStsError,
+  memoizeFactory: () => memoizeFactory,
+  ncDefaultConfigProvider: () => ncDefaultConfigProvider,
   parseArn: () => parseArn,
   partition: () => partition,
   recursionDetectionMiddleware: () => recursionDetectionMiddleware,
@@ -201596,14 +203506,23 @@ __export(client_exports2, {
   useDefaultPartitionInfo: () => useDefaultPartitionInfo,
   userAgentMiddleware: () => userAgentMiddleware
 });
+var loggerMiddleware, getLoggerPlugin;
 var init_client3 = __esm({
   "node_modules/@aws-sdk/core/dist-es/submodules/client/index.js"() {
-    init_emitWarningIfUnsupportedVersion();
+    init_lazyLog();
+    init_loggerMiddleware();
+    init_emitWarningIfUnsupportedVersion2();
     init_longPollMiddleware();
     init_setCredentialFeature();
     init_setFeature();
     init_setTokenFeature();
     init_getDefaultSocketTimeout();
+    init_credentialRequestTimeout();
+    init_ncDefaultConfigProvider();
+    init_createCredentialRefreshProvider();
+    init_createProfileKeyedRefreshProvider();
+    init_memoizeFactory();
+    init_unrecoverable();
     init_hostHeaderMiddleware();
     init_loggerMiddleware();
     init_configuration();
@@ -201626,6 +203545,8 @@ var init_client3 = __esm({
     init_awsRegionConfig();
     init_stsRegionDefaultResolver();
     init_extensions();
+    loggerMiddleware = bindLoggerMiddleware(lazyLog);
+    getLoggerPlugin = bindGetLoggerPlugin(loggerMiddleware);
   }
 });
 
@@ -201677,6 +203598,40 @@ var init_utils5 = __esm({
   }
 });
 
+// node_modules/@aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/invalidateRejectedCredentials.js
+var INVALID_CREDENTIAL_ERROR_CODES, SYNTHETIC_SHAPE_ID_PREFIX, getSigningAccessKeyId, isModeledError, invalidateRejectedCredentials;
+var init_invalidateRejectedCredentials = __esm({
+  "node_modules/@aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/invalidateRejectedCredentials.js"() {
+    INVALID_CREDENTIAL_ERROR_CODES = ["ExpiredToken", "ExpiredTokenException"];
+    SYNTHETIC_SHAPE_ID_PREFIX = "smithy.ts.sdk.synthetic.";
+    getSigningAccessKeyId = (request) => /Credential=([^/,\s]+)\//.exec(request.headers?.authorization ?? "")?.[1];
+    isModeledError = (error3) => {
+      let proto = error3 !== null && typeof error3 === "object" ? Object.getPrototypeOf(error3) : null;
+      while (proto && proto !== Object.prototype) {
+        const ctor = proto.constructor;
+        if (Object.prototype.hasOwnProperty.call(ctor, "shapeId")) {
+          return !String(ctor.shapeId).startsWith(SYNTHETIC_SHAPE_ID_PREFIX);
+        }
+        proto = Object.getPrototypeOf(proto);
+      }
+      return false;
+    };
+    invalidateRejectedCredentials = (error3, credentials, signingAccessKeyId) => {
+      if (!INVALID_CREDENTIAL_ERROR_CODES.includes(error3?.name ?? "") || isModeledError(error3)) {
+        return;
+      }
+      const invalidate = credentials?.invalidate;
+      if (typeof invalidate !== "function" || signingAccessKeyId === void 0) {
+        return;
+      }
+      invalidate({ accessKeyId: signingAccessKeyId });
+      if (error3.$metadata) {
+        error3.$metadata.credentialsInvalidated = true;
+      }
+    };
+  }
+});
+
 // node_modules/@aws-sdk/core/dist-es/submodules/httpAuthSchemes/aws_sdk/AwsSdkSigV4Signer.js
 var import_types29, throwSigningPropertyError, hasEventStreamOutput, validateSigningProperties, AwsSdkSigV4Signer, AWSSDKSigV4Signer;
 var init_AwsSdkSigV4Signer = __esm({
@@ -201684,6 +203639,7 @@ var init_AwsSdkSigV4Signer = __esm({
     init_protocols();
     import_types29 = __toESM(require_dist_cjs());
     init_utils5();
+    init_invalidateRejectedCredentials();
     throwSigningPropertyError = (name, property) => {
       if (!property) {
         throw new Error(`Property \`${name}\` is not resolved for AWS SDK SigV4Auth`);
@@ -201741,6 +203697,7 @@ var init_AwsSdkSigV4Signer = __esm({
           signingRegion,
           signingService: signingName
         });
+        signingProperties._signingAccessKeyId = getSigningAccessKeyId(signedRequest);
         return signedRequest;
       }
       errorHandler(signingProperties) {
@@ -201763,6 +203720,7 @@ var init_AwsSdkSigV4Signer = __esm({
               }
             }
           }
+          invalidateRejectedCredentials(errorException, signingProperties.config?.credentials, signingProperties._signingAccessKeyId);
           throw error3;
         };
       }
@@ -201790,6 +203748,7 @@ var init_AwsSdkSigV4ASigner = __esm({
     init_protocols();
     init_utils5();
     init_AwsSdkSigV4Signer();
+    init_invalidateRejectedCredentials();
     AwsSdkSigV4ASigner = class extends AwsSdkSigV4Signer {
       async sign(httpRequest, identity, signingProperties) {
         if (!HttpRequest.isInstance(httpRequest)) {
@@ -201809,6 +203768,7 @@ var init_AwsSdkSigV4ASigner = __esm({
           signingRegion: multiRegionOverride,
           signingService: signingName
         });
+        signingProperties._signingAccessKeyId = getSigningAccessKeyId(signedRequest);
         return signedRequest;
       }
     };
@@ -202488,7 +204448,16 @@ function bindCallerConfig(config, credentialsProvider) {
   const fn = async (options) => credentialsProvider({ ...options, callerClientConfig: config });
   fn.memoized = credentialsProvider.memoized;
   fn.configBound = true;
+  forwardInvalidate(fn, credentialsProvider);
   return fn;
+}
+function forwardInvalidate(wrapper, inner) {
+  Object.defineProperty(wrapper, "invalidate", {
+    get: () => {
+      const invalidate = inner.invalidate;
+      return typeof invalidate === "function" ? invalidate.bind(inner) : void 0;
+    }
+  });
 }
 var import_signature_v4, bindResolveAwsSdkSigV4Config;
 var init_resolveAwsSdkSigV4Config = __esm({
@@ -202523,6 +204492,7 @@ var init_resolveAwsSdkSigV4Config = __esm({
             };
             resolvedCredentials.memoized = boundProvider.memoized;
             resolvedCredentials.configBound = boundProvider.configBound;
+            forwardInvalidate(resolvedCredentials, boundProvider);
             resolvedCredentials.attributed = true;
           } else {
             resolvedCredentials = boundProvider;
@@ -203925,7 +205895,7 @@ or increase socketAcquisitionWarningTimeout=(millis) in the NodeHttpHandler conf
 // node_modules/@aws-sdk/credential-provider-http/dist-cjs/index.js
 var require_dist_cjs6 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-http/dist-cjs/index.js"(exports2) {
-    var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { setCredentialFeature: setCredentialFeature2, createCredentialRefreshProvider: createCredentialRefreshProvider2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2 } = (init_config2(), __toCommonJS(config_exports));
     var { NodeHttpHandler } = require_dist_cjs5();
     var fs4 = require("node:fs/promises");
@@ -204066,13 +206036,14 @@ Set AWS_CONTAINER_CREDENTIALS_FULL_URI or AWS_CONTAINER_CREDENTIALS_RELATIVE_URI
           throw new CredentialsProviderError2(String(e6), { logger: options.logger });
         }
       }, options.maxRetries ?? 3, options.timeout ?? 1e3);
-      return async () => {
+      const source = async () => {
         try {
           return await provider();
         } finally {
           requestHandler.destroy?.();
         }
       };
+      return createCredentialRefreshProvider2(source, { logger: options.logger });
     };
     var validateToken = (token) => {
       if (token.includes("\r\n")) {
@@ -204168,7 +206139,7 @@ var init_package = __esm({
   "node_modules/@aws-sdk/nested-clients/package.json"() {
     package_default = {
       name: "@aws-sdk/nested-clients",
-      version: "3.998.7",
+      version: "3.998.10",
       description: "Nested clients for AWS SDK packages.",
       homepage: "https://github.com/aws/aws-sdk-js-v3/tree/main/packages/nested-clients",
       license: "Apache-2.0",
@@ -204268,10 +206239,10 @@ var init_package = __esm({
         "test:watch": "yarn g:vitest watch"
       },
       dependencies: {
-        "@aws-sdk/core": "^3.981.4",
+        "@aws-sdk/core": "^3.982.2",
         "@aws-sdk/signature-v4-multi-region": "^3.996.53",
         "@aws-sdk/types": "^3.975.2",
-        "@smithy/core": "^3.42.0",
+        "@smithy/core": "^3.43.2",
         "@smithy/fetch-http-handler": "^5.8.1",
         "@smithy/node-http-handler": "^4.14.2",
         "@smithy/types": "^4.21.0",
@@ -208278,11 +210249,11 @@ var init_runtimeConfig = __esm({
     import_node_http_handler = __toESM(require_dist_cjs5());
     init_runtimeConfig_shared();
     getRuntimeConfig2 = (config) => {
-      emitWarningIfUnsupportedVersion2(process.version);
+      emitWarningIfUnsupportedVersion(process.version);
       const defaultsMode = resolveDefaultsModeConfig(config);
       const defaultConfigProvider = () => defaultsMode().then(loadConfigsForDefaultMode);
       const clientSharedValues = getRuntimeConfig(config);
-      emitWarningIfUnsupportedVersion(process.version);
+      emitWarningIfUnsupportedVersion2(process.version);
       const loaderConfig = {
         profile: config?.profile,
         logger: clientSharedValues.logger
@@ -208298,7 +210269,7 @@ var init_runtimeConfig = __esm({
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: package_default.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: import_node_http_handler.NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: import_node_http_handler.NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ?? loadConfig({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE
@@ -209168,11 +211139,11 @@ var init_runtimeConfig2 = __esm({
     import_node_http_handler2 = __toESM(require_dist_cjs5());
     init_runtimeConfig_shared2();
     getRuntimeConfig4 = (config) => {
-      emitWarningIfUnsupportedVersion2(process.version);
+      emitWarningIfUnsupportedVersion(process.version);
       const defaultsMode = resolveDefaultsModeConfig(config);
       const defaultConfigProvider = () => defaultsMode().then(loadConfigsForDefaultMode);
       const clientSharedValues = getRuntimeConfig3(config);
-      emitWarningIfUnsupportedVersion(process.version);
+      emitWarningIfUnsupportedVersion2(process.version);
       const loaderConfig = {
         profile: config?.profile,
         logger: clientSharedValues.logger
@@ -209188,7 +211159,7 @@ var init_runtimeConfig2 = __esm({
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: package_default.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: import_node_http_handler2.NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: import_node_http_handler2.NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ?? loadConfig({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE
@@ -209417,12 +211388,12 @@ var require_loadSso_BGYXHf8s = __commonJS({
 // node_modules/@aws-sdk/credential-provider-sso/dist-cjs/index.js
 var require_dist_cjs9 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-sso/dist-cjs/index.js"(exports2) {
+    var { markUnrecoverable: markUnrecoverable2, setCredentialFeature: setCredentialFeature2, createProfileKeyedRefreshProvider: createProfileKeyedRefreshProvider2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2, getSSOTokenFromFile: getSSOTokenFromFile2, getProfileName: getProfileName2, parseKnownFiles: parseKnownFiles2, loadSsoSessionData: loadSsoSessionData2 } = (init_config2(), __toCommonJS(config_exports));
-    var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { fromSso } = require_dist_cjs8();
     var isSsoProfile = (arg) => arg && (typeof arg.sso_start_url === "string" || typeof arg.sso_account_id === "string" || typeof arg.sso_session === "string" || typeof arg.sso_region === "string" || typeof arg.sso_role_name === "string");
     var SHOULD_FAIL_CREDENTIAL_CHAIN = false;
-    var resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ssoRegion, ssoRoleName, ssoClient, clientConfig, parentClientConfig, callerClientConfig, profile, filepath, configFilepath, ignoreCache, logger: logger2 }) => {
+    var resolveSSOCredentials = async ({ ssoStartUrl, ssoSession, ssoAccountId, ssoRegion, ssoRoleName, ssoClient, clientConfig, parentClientConfig, callerClientConfig, profile, filepath, configFilepath, ignoreCache, logger: logger2, cachedCredentialsValid }) => {
       let token;
       const refreshMessage = `To refresh this SSO session run aws sso login with the corresponding profile.`;
       if (ssoSession) {
@@ -209441,26 +211412,38 @@ var require_dist_cjs9 = __commonJS({
             expiresAt: new Date(_token.expiration).toISOString()
           };
         } catch (e6) {
-          throw new CredentialsProviderError2(e6.message, {
-            tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
-            logger: logger2
-          });
+          const failure = e6?.name === "TokenProviderError" ? await classifyTokenFailure(ssoSession, cachedCredentialsValid) : "recoverable";
+          const message = failure === "expired" ? `${TOKEN_NOT_REFRESHED} ${e6.message}` : e6.message;
+          const error3 = new CredentialsProviderError2(message, { tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN, logger: logger2 });
+          throw failure === "unrecoverable" ? markUnrecoverable2(error3) : error3;
         }
       } else {
         try {
           token = await getSSOTokenFromFile2(ssoStartUrl);
         } catch (e6) {
-          throw new CredentialsProviderError2(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+          throw markUnrecoverable2(new CredentialsProviderError2(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+            tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
+            logger: logger2
+          }));
+        }
+        if (!token?.accessToken || Number.isNaN(new Date(token.expiresAt).getTime())) {
+          throw markUnrecoverable2(new CredentialsProviderError2(`The SSO session associated with this profile is invalid. ${refreshMessage}`, {
+            tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
+            logger: logger2
+          }));
+        }
+      }
+      if (new Date(token.expiresAt).getTime() - Date.now() <= 0) {
+        if (cachedCredentialsValid) {
+          throw new CredentialsProviderError2(`${TOKEN_NOT_REFRESHED} ${refreshMessage}`, {
             tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
             logger: logger2
           });
         }
-      }
-      if (new Date(token.expiresAt).getTime() - Date.now() <= 0) {
-        throw new CredentialsProviderError2(`The SSO session associated with this profile has expired. ${refreshMessage}`, {
+        throw markUnrecoverable2(new CredentialsProviderError2(`The SSO session associated with this profile has expired. ${refreshMessage}`, {
           tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
           logger: logger2
-        });
+        }));
       }
       const { accessToken } = token;
       const { SSOClient: SSOClient2, GetRoleCredentialsCommand: GetRoleCredentialsCommand2 } = require_loadSso_BGYXHf8s();
@@ -209477,10 +211460,11 @@ var require_dist_cjs9 = __commonJS({
           accessToken
         }));
       } catch (e6) {
-        throw new CredentialsProviderError2(e6, {
+        const error3 = new CredentialsProviderError2(e6, {
           tryNextLink: SHOULD_FAIL_CREDENTIAL_CHAIN,
           logger: logger2
         });
+        throw e6?.name === "UnauthorizedException" ? markUnrecoverable2(error3) : error3;
       }
       const { roleCredentials: { accessKeyId, secretAccessKey, sessionToken, expiration, credentialScope, accountId } = {} } = ssoResp;
       if (!accessKeyId || !secretAccessKey || !sessionToken || !expiration) {
@@ -209504,6 +211488,23 @@ var require_dist_cjs9 = __commonJS({
       }
       return credentials;
     };
+    var classifyTokenFailure = async (ssoSession, cachedCredentialsValid) => {
+      let token;
+      try {
+        token = await getSSOTokenFromFile2(ssoSession);
+      } catch {
+        return "unrecoverable";
+      }
+      const expiresAtMs = new Date(token?.expiresAt).getTime();
+      if (!token?.accessToken || Number.isNaN(expiresAtMs)) {
+        return "unrecoverable";
+      }
+      if (expiresAtMs > Date.now()) {
+        return "recoverable";
+      }
+      return cachedCredentialsValid ? "expired" : "unrecoverable";
+    };
+    var TOKEN_NOT_REFRESHED = "The SSO token has expired and could not be refreshed.";
     var validateSsoProfile = (profile, logger2) => {
       const { sso_start_url, sso_account_id, sso_region, sso_role_name } = profile;
       if (!sso_start_url || !sso_account_id || !sso_region || !sso_role_name) {
@@ -209512,7 +211513,7 @@ Reference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.ht
       }
       return profile;
     };
-    var fromSSO = (init = {}) => async ({ callerClientConfig } = {}) => {
+    var fromSSO = (init = {}) => createProfileKeyedRefreshProvider2(({ callerClientConfig } = {}) => getProfileName2({ profile: init.profile ?? callerClientConfig?.profile }), async ({ callerClientConfig, cachedCredentialsValid } = {}) => {
       init.logger?.debug("@aws-sdk/credential-provider-sso - fromSSO");
       const { ssoStartUrl, ssoAccountId, ssoRegion, ssoRoleName, ssoSession } = init;
       const { ssoClient } = init;
@@ -209564,7 +211565,8 @@ Reference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.ht
           filepath: init.filepath,
           configFilepath: init.configFilepath,
           ignoreCache: init.ignoreCache,
-          logger: init.logger
+          logger: init.logger,
+          cachedCredentialsValid
         });
       } else if (!ssoStartUrl || !ssoAccountId || !ssoRegion || !ssoRoleName) {
         throw new CredentialsProviderError2('Incomplete configuration. The fromSSO() argument hash must include "ssoStartUrl", "ssoAccountId", "ssoRegion", "ssoRoleName"', { tryNextLink: false, logger: init.logger });
@@ -209583,10 +211585,11 @@ Reference: https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sso.ht
           filepath: init.filepath,
           configFilepath: init.configFilepath,
           ignoreCache: init.ignoreCache,
-          logger: init.logger
+          logger: init.logger,
+          cachedCredentialsValid
         });
       }
-    };
+    }, { logger: init.logger });
     exports2.fromSSO = fromSSO;
     exports2.isSsoProfile = isSsoProfile;
     exports2.validateSsoProfile = validateSsoProfile;
@@ -210402,9 +212405,9 @@ var init_schemas_03 = __esm({
       n03,
       _ARWWIR,
       0,
-      [_RA, _RSN, _WIT, _PI, _PA, _P, _DS, _MSTS],
-      [0, 0, [() => clientTokenType, 0], 0, () => policyDescriptorListType, 0, 1, 1],
-      3
+      [_RA, _WIT, _RSN, _PI, _PA, _P, _DS, _MSTS],
+      [0, [() => clientTokenType, 0], 0, 0, () => policyDescriptorListType, 0, 1, 1],
+      2
     ];
     AssumeRoleWithWebIdentityResponse$ = [
       3,
@@ -210603,11 +212606,11 @@ var init_runtimeConfig3 = __esm({
     import_node_http_handler3 = __toESM(require_dist_cjs5());
     init_runtimeConfig_shared3();
     getRuntimeConfig6 = (config) => {
-      emitWarningIfUnsupportedVersion2(process.version);
+      emitWarningIfUnsupportedVersion(process.version);
       const defaultsMode = resolveDefaultsModeConfig(config);
       const defaultConfigProvider = () => defaultsMode().then(loadConfigsForDefaultMode);
       const clientSharedValues = getRuntimeConfig5(config);
-      emitWarningIfUnsupportedVersion(process.version);
+      emitWarningIfUnsupportedVersion2(process.version);
       const loaderConfig = {
         profile: config?.profile,
         logger: clientSharedValues.logger
@@ -210640,7 +212643,7 @@ var init_runtimeConfig3 = __esm({
         ],
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: import_node_http_handler3.NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: import_node_http_handler3.NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ?? loadConfig({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE
@@ -210882,7 +212885,7 @@ var init_defaultStsRoleAssumers = __esm({
             logger: logger2
           });
         }
-        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleCommand(params));
+        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleCommand(params), getCredentialRequestOptions());
         if (!Credentials || !Credentials.AccessKeyId || !Credentials.SecretAccessKey) {
           throw new Error(`Invalid response from STS.assumeRole call with role ${params.RoleArn}`);
         }
@@ -210918,7 +212921,7 @@ var init_defaultStsRoleAssumers = __esm({
             logger: logger2
           });
         }
-        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleWithWebIdentityCommand(params));
+        const { Credentials, AssumedRoleUser } = await stsClient.send(new AssumeRoleWithWebIdentityCommand(params), getCredentialRequestOptions());
         if (!Credentials || !Credentials.AccessKeyId || !Credentials.SecretAccessKey) {
           throw new Error(`Invalid response from STS.assumeRoleWithWebIdentity call with role ${params.RoleArn}`);
         }
@@ -211668,11 +213671,11 @@ var init_runtimeConfig4 = __esm({
     import_node_http_handler4 = __toESM(require_dist_cjs5());
     init_runtimeConfig_shared4();
     getRuntimeConfig8 = (config) => {
-      emitWarningIfUnsupportedVersion2(process.version);
+      emitWarningIfUnsupportedVersion(process.version);
       const defaultsMode = resolveDefaultsModeConfig(config);
       const defaultConfigProvider = () => defaultsMode().then(loadConfigsForDefaultMode);
       const clientSharedValues = getRuntimeConfig7(config);
-      emitWarningIfUnsupportedVersion(process.version);
+      emitWarningIfUnsupportedVersion2(process.version);
       const loaderConfig = {
         profile: config?.profile,
         logger: clientSharedValues.logger
@@ -211688,7 +213691,7 @@ var init_runtimeConfig4 = __esm({
         defaultUserAgentProvider: config?.defaultUserAgentProvider ?? createDefaultUserAgentProvider({ serviceId: clientSharedValues.serviceId, clientVersion: package_default.version }),
         maxAttempts: config?.maxAttempts ?? loadConfig(NODE_MAX_ATTEMPT_CONFIG_OPTIONS, config),
         region: config?.region ?? loadConfig(NODE_REGION_CONFIG_OPTIONS, { ...NODE_REGION_CONFIG_FILE_OPTIONS, ...loaderConfig }),
-        requestHandler: import_node_http_handler4.NodeHttpHandler.create(config?.requestHandler ?? defaultConfigProvider),
+        requestHandler: import_node_http_handler4.NodeHttpHandler.create(config?.requestHandler ?? ncDefaultConfigProvider(defaultConfigProvider)),
         retryMode: config?.retryMode ?? loadConfig({
           ...NODE_RETRY_MODE_CONFIG_OPTIONS,
           default: async () => (await defaultConfigProvider()).retryMode || DEFAULT_RETRY_MODE
@@ -211961,8 +213964,8 @@ var init_signin = __esm({
 // node_modules/@aws-sdk/credential-provider-login/dist-cjs/index.js
 var require_dist_cjs11 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-login/dist-cjs/index.js"(exports2) {
-    var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
-    var { CredentialsProviderError: CredentialsProviderError2, parseKnownFiles: parseKnownFiles2, getProfileName: getProfileName2 } = (init_config2(), __toCommonJS(config_exports));
+    var { markUnrecoverable: markUnrecoverable2, getCredentialRequestOptions: getCredentialRequestOptions2, createProfileKeyedRefreshProvider: createProfileKeyedRefreshProvider2, setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { CredentialsProviderError: CredentialsProviderError2, getProfileName: getProfileName2, parseKnownFiles: parseKnownFiles2 } = (init_config2(), __toCommonJS(config_exports));
     var { HttpRequest: HttpRequest2 } = (init_protocols(), __toCommonJS(protocols_exports));
     var { createHash: createHash8, createPrivateKey, createPublicKey, sign: sign4 } = require("node:crypto");
     var { promises: promises3 } = require("node:fs");
@@ -211978,17 +213981,20 @@ var require_dist_cjs11 = __commonJS({
         this.init = init;
         this.callerClientConfig = callerClientConfig;
       }
-      async loadCredentials() {
+      async loadCredentials(rejectedAccessKeyId, cachedCredentialsValid) {
         const token = await this.loadToken();
         if (!token) {
-          throw new CredentialsProviderError2(`Failed to load a token for session ${this.loginSession}, please re-authenticate using aws login`, { tryNextLink: false, logger: this.logger });
+          throw markUnrecoverable2(new CredentialsProviderError2(`Failed to load a token for session ${this.loginSession}, please re-authenticate using aws login`, { tryNextLink: false, logger: this.logger }));
         }
         const accessToken = token.accessToken;
+        if (rejectedAccessKeyId !== void 0 && accessToken.accessKeyId === rejectedAccessKeyId) {
+          return this.refresh(token, rejectedAccessKeyId);
+        }
         const now = Date.now();
         const expiryTime = new Date(accessToken.expiresAt).getTime();
         const timeUntilExpiry = expiryTime - now;
         if (timeUntilExpiry <= _LoginCredentialsFetcher.REFRESH_THRESHOLD) {
-          return this.refresh(token);
+          return this.refresh(token, void 0, cachedCredentialsValid);
         }
         return this.toCredentials(token.accessToken);
       }
@@ -212007,14 +214013,15 @@ var require_dist_cjs11 = __commonJS({
           expiration: new Date(token.expiresAt)
         };
       }
-      async refresh(token) {
+      async refresh(token, rejectedAccessKeyId, cachedCredentialsValid) {
         const diskToken = await this.loadToken().catch(() => token);
         const now = Date.now();
         const diskExpiry = new Date(diskToken.accessToken.expiresAt).getTime();
         const tokenExpiry = new Date(token.accessToken.expiresAt).getTime();
         const freshToken = diskExpiry <= now && tokenExpiry > now ? token : diskToken;
         const freshExpiry = new Date(freshToken.accessToken.expiresAt).getTime();
-        if (freshExpiry - Date.now() > _LoginCredentialsFetcher.REFRESH_THRESHOLD) {
+        const rejected = rejectedAccessKeyId !== void 0 && freshToken.accessToken.accessKeyId === rejectedAccessKeyId;
+        if (!rejected && freshExpiry - Date.now() > _LoginCredentialsFetcher.REFRESH_THRESHOLD) {
           return this.toCredentials(freshToken.accessToken);
         }
         const { SigninClient: SigninClient2, CreateOAuth2TokenCommand: CreateOAuth2TokenCommand2 } = (init_signin(), __toCommonJS(signin_exports));
@@ -212046,7 +214053,7 @@ var require_dist_cjs11 = __commonJS({
           }
         };
         try {
-          const response = await client.send(new CreateOAuth2TokenCommand2(commandInput));
+          const response = await client.send(new CreateOAuth2TokenCommand2(commandInput), getCredentialRequestOptions2());
           const { accessKeyId, secretAccessKey, sessionToken } = response.tokenOutput?.accessToken ?? {};
           const { refreshToken, expiresIn } = response.tokenOutput ?? {};
           if (!accessKeyId || !secretAccessKey || !sessionToken || !refreshToken) {
@@ -212074,6 +214081,7 @@ var require_dist_cjs11 = __commonJS({
           if (error3.name === "AccessDeniedException") {
             const errorType = error3.error;
             let message;
+            let needsExternalAction = true;
             switch (errorType) {
               case "TOKEN_EXPIRED":
                 message = "Your session has expired. Please reauthenticate.";
@@ -212086,14 +214094,28 @@ var require_dist_cjs11 = __commonJS({
                 break;
               default:
                 message = `Failed to refresh token: ${String(error3)}. Please re-authenticate using \`aws login\``;
+                needsExternalAction = false;
             }
-            throw new CredentialsProviderError2(message, {
+            const accessDenied = new CredentialsProviderError2(message, {
               logger: this.logger,
               tryNextLink: false
             });
+            throw needsExternalAction ? markUnrecoverable2(accessDenied) : accessDenied;
+          }
+          if (error3.name === "ValidationException") {
+            throw markUnrecoverable2(new CredentialsProviderError2(`Failed to refresh token: ${String(error3)}. Please re-authenticate using \`aws login\``, { logger: this.logger, tryNextLink: false }));
+          }
+          if (rejected) {
+            throw new CredentialsProviderError2(`Failed to refresh token after the current credentials were rejected: ${String(error3)}`, { logger: this.logger, tryNextLink: false });
           }
           const tokenExpiry2 = new Date(freshToken.accessToken.expiresAt).getTime();
           if (tokenExpiry2 > Date.now()) {
+            if (cachedCredentialsValid) {
+              throw new CredentialsProviderError2(`Failed to refresh token: ${String(error3)}`, {
+                logger: this.logger,
+                tryNextLink: false
+              });
+            }
             this.logger?.warn?.(`Failed to refresh token: ${String(error3)}. Using existing token until expiry.`);
             return this.toCredentials(freshToken.accessToken);
           }
@@ -212106,21 +214128,23 @@ var require_dist_cjs11 = __commonJS({
           const tokenData = await promises3.readFile(tokenFilePath, "utf8");
           const token = JSON.parse(tokenData);
           const missingFields = ["accessToken", "clientId", "refreshToken", "dpopKey"].filter((k5) => !token[k5]);
-          if (!token.accessToken?.accountId) {
-            missingFields.push("accountId");
+          const accessToken = token.accessToken ?? {};
+          missingFields.push(...["accessKeyId", "secretAccessKey", "sessionToken", "accountId"].filter((k5) => !accessToken[k5]));
+          if (Number.isNaN(new Date(accessToken.expiresAt).getTime())) {
+            missingFields.push("expiresAt");
           }
           if (missingFields.length > 0) {
-            throw new CredentialsProviderError2(`Token validation failed, missing fields: ${missingFields.join(", ")}`, {
+            throw new CredentialsProviderError2(`Token validation failed, missing or invalid fields: ${missingFields.join(", ")}`, {
               logger: this.logger,
               tryNextLink: false
             });
           }
           return token;
         } catch (error3) {
-          throw new CredentialsProviderError2(`Failed to load token from ${tokenFilePath}: ${String(error3)}`, {
+          throw markUnrecoverable2(new CredentialsProviderError2(`Failed to load token from ${tokenFilePath}: ${String(error3)}`, {
             logger: this.logger,
             tryNextLink: false
-          });
+          }));
         }
       }
       async saveToken(token) {
@@ -212224,7 +214248,7 @@ var require_dist_cjs11 = __commonJS({
         }
       }
     };
-    var fromLoginCredentials = (init) => async ({ callerClientConfig } = {}) => {
+    var fromLoginCredentials = (init) => createProfileKeyedRefreshProvider2(({ callerClientConfig } = {}) => getProfileName2({ profile: init?.profile ?? callerClientConfig?.profile }), async ({ callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid } = {}) => {
       init?.logger?.debug?.("@aws-sdk/credential-providers - fromLoginCredentials");
       const profiles = await parseKnownFiles2(init || {});
       const profileName = getProfileName2({
@@ -212238,9 +214262,9 @@ var require_dist_cjs11 = __commonJS({
         });
       }
       const fetcher = new LoginCredentialsFetcher(profile, init, callerClientConfig);
-      const credentials = await fetcher.loadCredentials();
+      const credentials = await fetcher.loadCredentials(rejectedAccessKeyId, cachedCredentialsValid);
       return setCredentialFeature2(credentials, "CREDENTIALS_LOGIN", "AD");
-    };
+    }, { logger: init?.logger });
     exports2.fromLoginCredentials = fromLoginCredentials;
   }
 });
@@ -212322,10 +214346,10 @@ var require_dist_cjs12 = __commonJS({
 // node_modules/@aws-sdk/credential-provider-web-identity/dist-cjs/index.js
 var require_dist_cjs13 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-web-identity/dist-cjs/index.js"(exports2) {
-    var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { createCredentialRefreshProvider: createCredentialRefreshProvider2, markUnrecoverableStsError: markUnrecoverableStsError2, setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var { CredentialsProviderError: CredentialsProviderError2, externalDataInterceptor: externalDataInterceptor2 } = (init_config2(), __toCommonJS(config_exports));
     var { readFileSync } = require("node:fs");
-    var fromWebToken = (init) => async (awsIdentityProperties) => {
+    var fromWebToken = (init) => createCredentialRefreshProvider2(async (awsIdentityProperties) => {
       init.logger?.debug("@aws-sdk/credential-provider-web-identity - fromWebToken");
       const { roleArn, roleSessionName, webIdentityToken, providerId, policyArns, policy, durationSeconds } = init;
       let { roleAssumerWithWebIdentity } = init;
@@ -212340,20 +214364,24 @@ var require_dist_cjs13 = __commonJS({
           }
         }, init.clientPlugins);
       }
-      return roleAssumerWithWebIdentity({
-        RoleArn: roleArn,
-        RoleSessionName: roleSessionName ?? `aws-sdk-js-session-${Date.now()}`,
-        WebIdentityToken: webIdentityToken,
-        ProviderId: providerId,
-        PolicyArns: policyArns,
-        Policy: policy,
-        DurationSeconds: durationSeconds
-      });
-    };
+      try {
+        return await roleAssumerWithWebIdentity({
+          RoleArn: roleArn,
+          RoleSessionName: roleSessionName ?? `aws-sdk-js-session-${Date.now()}`,
+          WebIdentityToken: webIdentityToken,
+          ProviderId: providerId,
+          PolicyArns: policyArns,
+          Policy: policy,
+          DurationSeconds: durationSeconds
+        });
+      } catch (error3) {
+        throw markUnrecoverableStsError2(error3);
+      }
+    }, { logger: init.logger });
     var ENV_TOKEN_FILE = "AWS_WEB_IDENTITY_TOKEN_FILE";
     var ENV_ROLE_ARN = "AWS_ROLE_ARN";
     var ENV_ROLE_SESSION_NAME = "AWS_ROLE_SESSION_NAME";
-    var fromTokenFile = (init = {}) => async (awsIdentityProperties) => {
+    var fromTokenFile = (init = {}) => createCredentialRefreshProvider2(async (awsIdentityProperties) => {
       init.logger?.debug("@aws-sdk/credential-provider-web-identity - fromTokenFile");
       const webIdentityTokenFile = init?.webIdentityTokenFile ?? process.env[ENV_TOKEN_FILE];
       const roleArn = init?.roleArn ?? process.env[ENV_ROLE_ARN];
@@ -212373,7 +214401,7 @@ var require_dist_cjs13 = __commonJS({
         setCredentialFeature2(credentials, "CREDENTIALS_ENV_VARS_STS_WEB_ID_TOKEN", "h");
       }
       return credentials;
-    };
+    }, { logger: init.logger });
     exports2.fromTokenFile = fromTokenFile;
     exports2.fromWebToken = fromWebToken;
   }
@@ -212382,8 +214410,9 @@ var require_dist_cjs13 = __commonJS({
 // node_modules/@aws-sdk/credential-provider-ini/dist-cjs/index.js
 var require_dist_cjs14 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-ini/dist-cjs/index.js"(exports2) {
+    var { setCredentialFeature: setCredentialFeature2, markUnrecoverableStsError: markUnrecoverableStsError2, createCredentialRefreshProvider: createCredentialRefreshProvider2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { memoizeIdentityProvider: memoizeIdentityProvider2, isIdentityExpired: isIdentityExpired2, doesIdentityRequireRefresh: doesIdentityRequireRefresh2 } = (init_dist_es(), __toCommonJS(dist_es_exports));
     var { CredentialsProviderError: CredentialsProviderError2, chain: chain2, getProfileName: getProfileName2, parseKnownFiles: parseKnownFiles2 } = (init_config2(), __toCommonJS(config_exports));
-    var { setCredentialFeature: setCredentialFeature2 } = (init_client3(), __toCommonJS(client_exports2));
     var resolveCredentialSource = (credentialSource, profileName, logger2) => {
       const sourceProvidersMap = {
         EcsContainer: async (options) => {
@@ -212394,8 +214423,8 @@ var require_dist_cjs14 = __commonJS({
         },
         Ec2InstanceMetadata: async (options) => {
           logger2?.debug("@aws-sdk/credential-provider-ini - credential_source is Ec2InstanceMetadata");
-          const { fromInstanceMetadata } = require_dist_cjs4();
-          return async () => fromInstanceMetadata(options)().then(setNamedProvider);
+          const { fromInstanceMetadataSource } = require_dist_cjs4();
+          return async () => fromInstanceMetadataSource(options)().then(setNamedProvider);
         },
         Environment: async (options) => {
           logger2?.debug("@aws-sdk/credential-provider-ini - credential_source is Environment");
@@ -212469,7 +214498,9 @@ var require_dist_cjs14 = __commonJS({
           params.TokenCode = await options.mfaCodeProvider(mfa_serial);
         }
         const sourceCreds = await sourceCredsProvider;
-        return options.roleAssumer(sourceCreds, params).then((creds) => setCredentialFeature2(creds, "CREDENTIALS_PROFILE_SOURCE_PROFILE", "o"));
+        return options.roleAssumer(sourceCreds, params).then((creds) => setCredentialFeature2(creds, "CREDENTIALS_PROFILE_SOURCE_PROFILE", "o")).catch((error3) => {
+          throw markUnrecoverableStsError2(error3);
+        });
       }
     };
     var isCredentialSourceWithoutRoleArn = (section) => {
@@ -212478,12 +214509,17 @@ var require_dist_cjs14 = __commonJS({
     var isLoginProfile = (data) => {
       return Boolean(data && data.login_session);
     };
-    var resolveLoginCredentials = async (profileName, options, callerClientConfig) => {
+    var resolveLoginCredentials = async (profileName, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid) => {
       const { fromLoginCredentials } = require_dist_cjs11();
+      const properties = {
+        callerClientConfig,
+        rejectedAccessKeyId,
+        cachedCredentialsValid
+      };
       const credentials = await fromLoginCredentials({
         ...options,
         profile: profileName
-      })({ callerClientConfig });
+      })(properties);
       return setCredentialFeature2(credentials, "CREDENTIALS_PROFILE_LOGIN", "AC");
     };
     var isProcessProfile = (arg) => Boolean(arg) && typeof arg === "object" && typeof arg.credential_process === "string";
@@ -212495,16 +214531,15 @@ var require_dist_cjs14 = __commonJS({
       })();
       return setCredentialFeature2(credentials, "CREDENTIALS_PROFILE_PROCESS", "v");
     };
-    var resolveSsoCredentials = async (profile, profileData, options = {}, callerClientConfig) => {
+    var resolveSsoCredentials = async (profile, profileData, options = {}, callerClientConfig, cachedCredentialsValid) => {
       const { fromSSO } = require_dist_cjs9();
+      const properties = { callerClientConfig, cachedCredentialsValid };
       return fromSSO({
         profile,
         logger: options.logger,
         parentClientConfig: options.parentClientConfig,
         clientConfig: options.clientConfig
-      })({
-        callerClientConfig
-      }).then((creds) => {
+      })(properties).then((creds) => {
         if (profileData.sso_session) {
           return setCredentialFeature2(creds, "CREDENTIALS_PROFILE_SSO", "r");
         } else {
@@ -212540,37 +214575,144 @@ var require_dist_cjs14 = __commonJS({
       });
       return setCredentialFeature2(credentials, "CREDENTIALS_PROFILE_STS_WEB_ID_TOKEN", "q");
     };
+    var getProfileCredentialSource = (data, profileName, logger2) => {
+      if (!data) {
+        return "unknown";
+      }
+      if (isAssumeRoleProfile(data, { profile: profileName, logger: logger2 })) {
+        return "assumeRole";
+      }
+      if (isStaticCredsProfile(data)) {
+        return "static";
+      }
+      if (isWebIdentityProfile(data)) {
+        return "webIdentity";
+      }
+      if (isProcessProfile(data)) {
+        return "process";
+      }
+      if (isSsoProfile(data)) {
+        return "sso";
+      }
+      if (isLoginProfile(data)) {
+        return "login";
+      }
+      return "unknown";
+    };
+    var CREDENTIAL_REFRESH_SOURCES = /* @__PURE__ */ new Set([
+      "assumeRole",
+      "webIdentity",
+      "sso",
+      "login"
+    ]);
+    var resolveProfileDataForSource = (source, profileName, profiles, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid) => resolveCredentialsForSource({
+      source: profiles[profileName] ? source : "unknown",
+      profileName,
+      profiles,
+      options,
+      callerClientConfig,
+      rejectedAccessKeyId,
+      cachedCredentialsValid
+    });
     var resolveProfileData = async (profileName, profiles, options, callerClientConfig, visitedProfiles = {}, isAssumeRoleRecursiveCall = false) => {
       const data = profiles[profileName];
       if (Object.keys(visitedProfiles).length > 0 && isStaticCredsProfile(data)) {
         return resolveStaticCredentials(data, options);
       }
-      if (isAssumeRoleRecursiveCall || isAssumeRoleProfile(data, { profile: profileName, logger: options.logger })) {
-        return resolveAssumeRoleCredentials(profileName, profiles, options, callerClientConfig, visitedProfiles, resolveProfileData);
-      }
-      if (isStaticCredsProfile(data)) {
-        return resolveStaticCredentials(data, options);
-      }
-      if (isWebIdentityProfile(data)) {
-        return resolveWebIdentityCredentials(data, options, callerClientConfig);
-      }
-      if (isProcessProfile(data)) {
-        return resolveProcessCredentials(options, profileName);
-      }
-      if (isSsoProfile(data)) {
-        return await resolveSsoCredentials(profileName, data, options, callerClientConfig);
-      }
-      if (isLoginProfile(data)) {
-        return resolveLoginCredentials(profileName, options, callerClientConfig);
-      }
-      throw new CredentialsProviderError2(`Could not resolve credentials using profile: [${profileName}] in configuration/credentials file(s).`, { logger: options.logger });
+      return resolveCredentialsForSource({
+        source: isAssumeRoleRecursiveCall ? "assumeRole" : getProfileCredentialSource(data, profileName, options.logger),
+        profileName,
+        profiles,
+        options,
+        callerClientConfig,
+        visitedProfiles
+      });
     };
-    var fromIni = (init = {}) => async ({ callerClientConfig } = {}) => {
-      init.logger?.debug("@aws-sdk/credential-provider-ini - fromIni");
-      const profiles = await parseKnownFiles2(init);
-      return resolveProfileData(getProfileName2({
-        profile: init.profile ?? callerClientConfig?.profile
-      }), profiles, init, callerClientConfig);
+    var resolveCredentialsForSource = async ({ source, profileName, profiles, options, callerClientConfig, visitedProfiles = {}, rejectedAccessKeyId, cachedCredentialsValid }) => {
+      const data = profiles[profileName];
+      switch (source) {
+        case "assumeRole":
+          return resolveAssumeRoleCredentials(profileName, profiles, options, callerClientConfig, visitedProfiles, resolveProfileData);
+        case "static":
+          return resolveStaticCredentials(data, options);
+        case "webIdentity":
+          return resolveWebIdentityCredentials(data, options, callerClientConfig);
+        case "process":
+          return resolveProcessCredentials(options, profileName);
+        case "sso":
+          return resolveSsoCredentials(profileName, data, options, callerClientConfig, cachedCredentialsValid);
+        case "login":
+          return resolveLoginCredentials(profileName, options, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid);
+        default:
+          throw new CredentialsProviderError2(`Could not resolve credentials using profile: [${profileName}] in configuration/credentials file(s).`, { logger: options.logger });
+      }
+    };
+    var fromIni = (init = {}) => {
+      const selectedProviders = /* @__PURE__ */ new Map();
+      const initializing = /* @__PURE__ */ new Map();
+      const createSelectedProvider = async (profileName, providedProfiles) => {
+        const initialProfiles = await parseKnownFiles2(init);
+        const sourceType = getProfileCredentialSource(initialProfiles[profileName], profileName, init.logger);
+        let firstProfiles = initialProfiles;
+        let selected;
+        const source = async ({ callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid } = {}) => {
+          init.logger?.debug("@aws-sdk/credential-provider-ini - fromIni");
+          const profiles = firstProfiles ?? await parseKnownFiles2(init);
+          firstProfiles = void 0;
+          const currentType = getProfileCredentialSource(profiles[profileName], profileName, init.logger);
+          if (currentType !== sourceType && currentType !== "unknown") {
+            const credentials = await resolveProfileDataForSource(currentType, profileName, profiles, init, callerClientConfig);
+            if (selectedProviders.get(profileName) === selected) {
+              selectedProviders.delete(profileName);
+            }
+            return credentials;
+          }
+          return resolveProfileDataForSource(sourceType, profileName, profiles, init, callerClientConfig, rejectedAccessKeyId, cachedCredentialsValid);
+        };
+        selected = CREDENTIAL_REFRESH_SOURCES.has(sourceType) ? createCredentialRefreshProvider2(source, { logger: init.logger }) : memoizeIdentityProvider2(source, isIdentityExpired2, doesIdentityRequireRefresh2);
+        return Object.assign(selected, { sourceType });
+      };
+      const getSelectedProvider = async (profileName) => {
+        const selected = selectedProviders.get(profileName);
+        if (selected) {
+          return selected;
+        }
+        let pending = initializing.get(profileName);
+        if (!pending) {
+          pending = createSelectedProvider(profileName).then((created) => {
+            if (created.sourceType !== "unknown") {
+              selectedProviders.set(profileName, created);
+            }
+            return created;
+          });
+          initializing.set(profileName, pending);
+        }
+        try {
+          return await pending;
+        } finally {
+          if (initializing.get(profileName) === pending) {
+            initializing.delete(profileName);
+          }
+        }
+      };
+      const provider = async (awsIdentityProperties = {}) => {
+        const profileName = getProfileName2({
+          profile: init.profile ?? awsIdentityProperties.callerClientConfig?.profile
+        });
+        return (await getSelectedProvider(profileName))(awsIdentityProperties);
+      };
+      provider.memoized = true;
+      Object.defineProperty(provider, "invalidate", {
+        get: () => {
+          const refreshProviders = [...selectedProviders.values()].filter((selected) => typeof selected.invalidate === "function");
+          return refreshProviders.length === 0 ? void 0 : (rejectedIdentity) => {
+            for (const selected of refreshProviders) {
+              selected.invalidate(rejectedIdentity);
+            }
+          };
+        }
+      });
+      return provider;
     };
     exports2.fromIni = fromIni;
   }
@@ -212580,76 +214722,64 @@ var require_dist_cjs14 = __commonJS({
 var require_dist_cjs15 = __commonJS({
   "node_modules/@aws-sdk/credential-provider-node/dist-cjs/index.js"(exports2) {
     var { ENV_KEY, ENV_SECRET, fromEnv: fromEnv2 } = require_dist_cjs3();
-    var { chain: chain2, CredentialsProviderError: CredentialsProviderError2, ENV_PROFILE: ENV_PROFILE2 } = (init_config2(), __toCommonJS(config_exports));
-    var ENV_IMDS_DISABLED2 = "AWS_EC2_METADATA_DISABLED";
-    var remoteProvider = async (init) => {
-      const { ENV_CMDS_FULL_URI, ENV_CMDS_RELATIVE_URI, fromContainerMetadata, fromInstanceMetadata } = require_dist_cjs4();
-      if (process.env[ENV_CMDS_RELATIVE_URI] || process.env[ENV_CMDS_FULL_URI]) {
-        init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromHttp/fromContainerMetadata");
-        const { fromHttp } = require_dist_cjs6();
-        return chain2(fromHttp(init), fromContainerMetadata(init));
-      }
-      if (process.env[ENV_IMDS_DISABLED2] && process.env[ENV_IMDS_DISABLED2] !== "false") {
-        return async () => {
-          throw new CredentialsProviderError2("EC2 Instance Metadata Service access disabled", { logger: init.logger });
-        };
-      }
-      init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromInstanceMetadata");
-      return fromInstanceMetadata(init);
-    };
+    var { createCredentialRefreshProvider: createCredentialRefreshProvider2, memoizeFactory: memoizeFactory2 } = (init_client3(), __toCommonJS(client_exports2));
+    var { CredentialsProviderError: CredentialsProviderError2, ENV_PROFILE: ENV_PROFILE2 } = (init_config2(), __toCommonJS(config_exports));
     function memoizeChain(providers, treatAsExpired) {
-      const chain3 = internalCreateChain(providers);
-      let activeLock;
-      let passiveLock;
-      let credentials;
-      let forceRefreshLock;
-      const provider = async (options) => {
-        if (options?.forceRefresh) {
-          if (!forceRefreshLock) {
-            forceRefreshLock = chain3(options).then((c5) => {
-              credentials = c5;
-            }).finally(() => {
-              forceRefreshLock = void 0;
-            });
-          }
-          await forceRefreshLock;
-          return credentials;
-        }
-        if (credentials?.expiration) {
-          if (credentials?.expiration?.getTime() < Date.now()) {
-            credentials = void 0;
-          }
-        }
-        if (activeLock) {
-          await activeLock;
-        } else if (!credentials || treatAsExpired?.(credentials)) {
-          if (credentials) {
-            if (!passiveLock) {
-              passiveLock = chain3(options).then((c5) => {
-                credentials = c5;
-              }).catch(() => {
-              }).finally(() => {
-                passiveLock = void 0;
-              });
+      let selected;
+      let selecting;
+      const select = async (options) => {
+        const result = await selectCredentialProvider(providers, options);
+        if (typeof result.provider.invalidate === "function") {
+          selected = result.provider;
+        } else if (!selected) {
+          const legacySource = async (refreshOptions) => {
+            const next = await selectCredentialProvider(providers, refreshOptions);
+            if (typeof next.provider.invalidate === "function") {
+              selected = next.provider;
             }
-          } else {
-            activeLock = chain3(options).then((c5) => {
-              credentials = c5;
-            }).finally(() => {
-              activeLock = void 0;
-            });
-            return provider(options);
+            return next.credentials;
+          };
+          selected = memoizeLegacyProvider(legacySource, treatAsExpired, result.credentials);
+        }
+        return result.credentials;
+      };
+      const provider = async (options) => {
+        const pinned = selected;
+        if (pinned) {
+          try {
+            return await pinned(options);
+          } catch (err2) {
+            if (!err2?.tryNextLink || typeof pinned.invalidate !== "function") {
+              throw err2;
+            }
+            if (selected === pinned) {
+              selected = void 0;
+            }
           }
         }
-        return credentials;
+        if (selected) {
+          return selected(options);
+        }
+        const attempt = selecting ??= select(options);
+        try {
+          return await attempt;
+        } finally {
+          if (selecting === attempt) {
+            selecting = void 0;
+          }
+        }
       };
+      provider.memoized = true;
+      Object.defineProperty(provider, "invalidate", {
+        get: () => selected?.invalidate?.bind(selected)
+      });
       return provider;
     }
-    var internalCreateChain = (providers) => async (awsIdentityProperties) => {
+    var selectCredentialProvider = async (providers, options) => {
       let lastProviderError;
       for (const provider of providers) {
         try {
-          return await provider(awsIdentityProperties);
+          return { credentials: await provider(options), provider };
         } catch (err2) {
           lastProviderError = err2;
           if (err2?.tryNextLink) {
@@ -212659,6 +214789,66 @@ var require_dist_cjs15 = __commonJS({
         }
       }
       throw lastProviderError;
+    };
+    var memoizeLegacyProvider = (source, treatAsExpired, initialCredentials) => {
+      let activeLock;
+      let passiveLock;
+      let forceRefreshLock;
+      let credentials = initialCredentials;
+      const provider = async (options) => {
+        if (options?.forceRefresh) {
+          if (!forceRefreshLock) {
+            forceRefreshLock = source(options).then((resolved) => {
+              credentials = resolved;
+            }).finally(() => {
+              forceRefreshLock = void 0;
+            });
+          }
+          await forceRefreshLock;
+          return credentials;
+        }
+        if (credentials?.expiration && credentials.expiration.getTime() < Date.now()) {
+          credentials = void 0;
+        }
+        if (activeLock) {
+          await activeLock;
+        } else if (!credentials || treatAsExpired(credentials)) {
+          if (credentials) {
+            passiveLock ??= source(options).then((resolved) => {
+              credentials = resolved;
+            }).catch(() => {
+            }).finally(() => {
+              passiveLock = void 0;
+            });
+          } else {
+            activeLock = source(options).then((resolved) => {
+              credentials = resolved;
+            }).finally(() => {
+              activeLock = void 0;
+            });
+            return provider(options);
+          }
+        }
+        return credentials;
+      };
+      return provider;
+    };
+    var ENV_IMDS_DISABLED2 = "AWS_EC2_METADATA_DISABLED";
+    var remoteProvider = async (init) => {
+      const { ENV_CMDS_FULL_URI, ENV_CMDS_RELATIVE_URI, fromContainerMetadata, fromInstanceMetadataSource } = require_dist_cjs4();
+      if (process.env[ENV_CMDS_RELATIVE_URI] || process.env[ENV_CMDS_FULL_URI]) {
+        init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromHttp/fromContainerMetadata");
+        const { fromHttp } = require_dist_cjs6();
+        const container = createCredentialRefreshProvider2(fromContainerMetadata(init), { logger: init.logger });
+        return memoizeChain([fromHttp(init), container], () => false);
+      }
+      if (process.env[ENV_IMDS_DISABLED2] && process.env[ENV_IMDS_DISABLED2] !== "false") {
+        return async () => {
+          throw new CredentialsProviderError2("EC2 Instance Metadata Service access disabled", { logger: init.logger });
+        };
+      }
+      init.logger?.debug("@aws-sdk/credential-provider-node - remoteProvider::fromInstanceMetadata");
+      return createCredentialRefreshProvider2(fromInstanceMetadataSource(init), { logger: init.logger });
     };
     var multipleCredentialSourceWarningEmitted = false;
     var defaultProvider = (init = {}) => memoizeChain([
@@ -212689,34 +214879,36 @@ var require_dist_cjs15 = __commonJS({
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromEnv");
         return fromEnv2(init)();
       },
-      async (awsIdentityProperties) => {
+      memoizeFactory2(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromSSO");
         const { ssoStartUrl, ssoAccountId, ssoRegion, ssoRoleName, ssoSession } = init;
         if (!ssoStartUrl && !ssoAccountId && !ssoRegion && !ssoRoleName && !ssoSession) {
-          throw new CredentialsProviderError2("Skipping SSO provider in default chain (inputs do not include SSO fields).", { logger: init.logger });
+          return async () => {
+            throw new CredentialsProviderError2("Skipping SSO provider in default chain (inputs do not include SSO fields).", { logger: init.logger });
+          };
         }
         const { fromSSO } = require_dist_cjs9();
-        return fromSSO(init)(awsIdentityProperties);
-      },
-      async (awsIdentityProperties) => {
+        return fromSSO(init);
+      }),
+      memoizeFactory2(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromIni");
         const { fromIni } = require_dist_cjs14();
-        return fromIni(init)(awsIdentityProperties);
-      },
-      async (awsIdentityProperties) => {
+        return fromIni(init);
+      }),
+      memoizeFactory2(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromProcess");
         const { fromProcess } = require_dist_cjs12();
-        return fromProcess(init)(awsIdentityProperties);
-      },
-      async (awsIdentityProperties) => {
+        return fromProcess(init);
+      }),
+      memoizeFactory2(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::fromTokenFile");
         const { fromTokenFile } = require_dist_cjs13();
-        return fromTokenFile(init)(awsIdentityProperties);
-      },
-      async () => {
+        return fromTokenFile(init);
+      }),
+      memoizeFactory2(async () => {
         init.logger?.debug("@aws-sdk/credential-provider-node - defaultProvider::remoteProvider");
-        return (await remoteProvider(init))();
-      },
+        return remoteProvider(init);
+      }),
       async () => {
         throw new CredentialsProviderError2("Could not load credentials from any providers", {
           tryNextLink: false,
@@ -212803,7 +214995,7 @@ var require_dist_cjs16 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -214560,6 +216752,7 @@ var require_dist_cjs16 = __commonJS({
     var _tLRA = "testListenerRuleArn";
     var _tLRAe = "testListenerRuleArns";
     var _tLSGB = "totalLocalStorageGB";
+    var _tMB = "throughputMiBps";
     var _tMIMB = "totalMemoryInMiB";
     var _tP = "terminationPolicy";
     var _tR = "totalResources";
@@ -217039,8 +219232,8 @@ var require_dist_cjs16 = __commonJS({
       n05,
       _MISC,
       0,
-      [_sSGB],
-      [1]
+      [_sSGB, _vT, _io, _tMB],
+      [1, 0, 1, 1]
     ];
     var ManagedListener$ = [
       3,
@@ -222354,7 +224547,7 @@ var require_dist_cjs17 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -242605,7 +244798,7 @@ var require_dist_cjs21 = __commonJS({
     ];
     var DescribeEndpointsCommand = class extends command5(_ep05, _mw05, "DescribeEndpoints", DescribeEndpoints$) {
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -244768,7 +246961,7 @@ var require_dist_cjs22 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -248522,7 +250715,7 @@ var require_dist_cjs23 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -253743,7 +255936,7 @@ var require_dist_cjs24 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -254069,6 +256262,23 @@ var require_dist_cjs24 = __commonJS({
           ...opts
         });
         Object.setPrototypeOf(this, _KMSNotFoundException.prototype);
+        this.Type = opts.Type;
+        this.Message = opts.Message;
+      }
+    };
+    var ServiceQuotaExceededException = class _ServiceQuotaExceededException extends LambdaServiceException {
+      static shapeId = "com.amazonaws.lambda#ServiceQuotaExceededException";
+      name = "ServiceQuotaExceededException";
+      $fault = "client";
+      Type;
+      Message;
+      constructor(opts) {
+        super({
+          name: "ServiceQuotaExceededException",
+          $fault: "client",
+          ...opts
+        });
+        Object.setPrototypeOf(this, _ServiceQuotaExceededException.prototype);
         this.Type = opts.Type;
         this.Message = opts.Message;
       }
@@ -254646,23 +256856,6 @@ var require_dist_cjs24 = __commonJS({
         this.Type = opts.Type;
       }
     };
-    var ServiceQuotaExceededException = class _ServiceQuotaExceededException extends LambdaServiceException {
-      static shapeId = "com.amazonaws.lambda#ServiceQuotaExceededException";
-      name = "ServiceQuotaExceededException";
-      $fault = "client";
-      Type;
-      Message;
-      constructor(opts) {
-        super({
-          name: "ServiceQuotaExceededException",
-          $fault: "client",
-          ...opts
-        });
-        Object.setPrototypeOf(this, _ServiceQuotaExceededException.prototype);
-        this.Type = opts.Type;
-        this.Message = opts.Message;
-      }
-    };
     var SnapStartException = class _SnapStartException extends LambdaServiceException {
       static shapeId = "com.amazonaws.lambda#SnapStartException";
       name = "SnapStartException";
@@ -254801,6 +256994,7 @@ var require_dist_cjs24 = __commonJS({
     var _ACc = "AccessConfigs";
     var _ACl = "AliasConfiguration";
     var _ACll = "AllowCredentials";
+    var _AETSC = "ApproximateExecutionsToStopCount";
     var _AFSC = "AppliedFunctionScalingConfig";
     var _AH = "AllowHeaders";
     var _AIT = "AllowedInstanceTypes";
@@ -254854,6 +257048,9 @@ var require_dist_cjs24 = __commonJS({
     var _CCSCRr = "CreateCodeSigningConfigResponse";
     var _CD = "CallbackDetails";
     var _CDE = "CheckpointDurableExecution";
+    var _CDEJ = "CancelDurableExecutionJob";
+    var _CDEJR = "CancelDurableExecutionJobRequest";
+    var _CDEJRa = "CancelDurableExecutionJobResponse";
     var _CDER = "CheckpointDurableExecutionRequest";
     var _CDERh = "CheckpointDurableExecutionResponse";
     var _CDo = "ContextDetails";
@@ -254948,6 +257145,8 @@ var require_dist_cjs24 = __commonJS({
     var _DE = "DurableExecutions";
     var _DEA = "DurableExecutionArn";
     var _DEASE = "DurableExecutionAlreadyStartedException";
+    var _DEJ = "DurableExecutionJob";
+    var _DEJL = "DurableExecutionJobList";
     var _DEN = "DurableExecutionName";
     var _DESM = "DeleteEventSourceMapping";
     var _DESMR = "DeleteEventSourceMappingRequest";
@@ -255026,6 +257225,7 @@ var require_dist_cjs24 = __commonJS({
     var _ESMMC = "EventSourceMappingMetricsConfig";
     var _EST = "EventSourceToken";
     var _ESv = "EventStream";
+    var _ESx = "ExecutionStatuses";
     var _ET = "ErrorType";
     var _ETOD = "ExecutionTimedOutDetails";
     var _ETP = "ExecutionTimeoutPaused";
@@ -255062,6 +257262,7 @@ var require_dist_cjs24 = __commonJS({
     var _FL = "FilterList";
     var _FLu = "FunctionList";
     var _FN = "FunctionName";
+    var _FR = "FailureReason";
     var _FRC = "FunctionRuntimeConfig";
     var _FRT = "FunctionResponseTypes";
     var _FS = "FunctionState";
@@ -255096,6 +257297,9 @@ var require_dist_cjs24 = __commonJS({
     var _GDEH = "GetDurableExecutionHistory";
     var _GDEHR = "GetDurableExecutionHistoryRequest";
     var _GDEHRe = "GetDurableExecutionHistoryResponse";
+    var _GDEJ = "GetDurableExecutionJob";
+    var _GDEJR = "GetDurableExecutionJobRequest";
+    var _GDEJRe = "GetDurableExecutionJobResponse";
     var _GDER = "GetDurableExecutionRequest";
     var _GDERe = "GetDurableExecutionResponse";
     var _GDES = "GetDurableExecutionState";
@@ -255186,6 +257390,11 @@ var require_dist_cjs24 = __commonJS({
     var _IZFE = "InvalidZipFileException";
     var _Id = "Id";
     var _In = "Invoke";
+    var _J = "Jobs";
+    var _JI = "JobId";
+    var _JS = "JobStatus";
+    var _JSo = "JobStatuses";
+    var _JT = "JobType";
     var _K2 = "Key";
     var _KKA = "KmsKeyArn";
     var _KMSADE = "KMSAccessDeniedException";
@@ -255213,6 +257422,9 @@ var require_dist_cjs24 = __commonJS({
     var _LDEBF = "ListDurableExecutionsByFunction";
     var _LDEBFR = "ListDurableExecutionsByFunctionRequest";
     var _LDEBFRi = "ListDurableExecutionsByFunctionResponse";
+    var _LDEJ = "ListDurableExecutionJobs";
+    var _LDEJR = "ListDurableExecutionJobsRequest";
+    var _LDEJRi = "ListDurableExecutionJobsResponse";
     var _LESM = "ListEventSourceMappings";
     var _LESMR = "ListEventSourceMappingsRequest";
     var _LESMRi = "ListEventSourceMappingsResponse";
@@ -255426,6 +257638,10 @@ var require_dist_cjs24 = __commonJS({
     var _SCt = "StatusCode";
     var _SD = "StepDetails";
     var _SDE2 = "StopDurableExecution";
+    var _SDEBF = "StopDurableExecutionsByFunction";
+    var _SDEBFD = "StopDurableExecutionsByFunctionDetails";
+    var _SDEBFR = "StopDurableExecutionsByFunctionRequest";
+    var _SDEBFRt = "StopDurableExecutionsByFunctionResponse";
     var _SDECF = "SendDurableExecutionCallbackFailure";
     var _SDECFR = "SendDurableExecutionCallbackFailureRequest";
     var _SDECFRe = "SendDurableExecutionCallbackFailureResponse";
@@ -255438,6 +257654,7 @@ var require_dist_cjs24 = __commonJS({
     var _SDER = "StopDurableExecutionRequest";
     var _SDERt = "StopDurableExecutionResponse";
     var _SE = "ServiceException";
+    var _SEC = "StoppedExecutionCount";
     var _SET = "ScheduledEndTimestamp";
     var _SFC = "S3FilesConfig";
     var _SFD = "StepFailedDetails";
@@ -255470,6 +257687,7 @@ var require_dist_cjs24 = __commonJS({
     var _SRETLE = "SerializedRequestEntityTooLargeException";
     var _SRURI = "SchemaRegistryURI";
     var _SRt = "StatusReason";
+    var _SRto = "StopReason";
     var _SS = "SensitiveString";
     var _SSD = "StepStartedDetails";
     var _SSDt = "StepSucceededDetails";
@@ -255479,11 +257697,11 @@ var require_dist_cjs24 = __commonJS({
     var _SSRFE = "SnapStartRegenerationFailureException";
     var _SSTE = "SnapStartTimeoutException";
     var _SSn = "SnapStart";
-    var _ST2 = "StackTrace";
+    var _ST2 = "StartTimestamp";
     var _STE = "StackTraceEntry";
     var _STEt = "StackTraceEntries";
     var _STR = "StateTransitionReason";
-    var _STt = "StartTimestamp";
+    var _STt = "StackTrace";
     var _STto = "StopTimestamp";
     var _STu2 = "SubType";
     var _SVC = "SchemaValidationConfigs";
@@ -256276,6 +258494,24 @@ var require_dist_cjs24 = __commonJS({
       [[() => EventError$, 0]],
       1
     ];
+    var CancelDurableExecutionJobRequest$ = [
+      3,
+      n05,
+      _CDEJR,
+      0,
+      [_FN, _JI],
+      [[0, 1], [0, { [_hQ2]: _JI }]],
+      2
+    ];
+    var CancelDurableExecutionJobResponse$ = [
+      3,
+      n05,
+      _CDEJRa,
+      0,
+      [_JI, _JS, _JT],
+      [0, 0, 0],
+      3
+    ];
     var CapacityProvider$ = [
       3,
       n05,
@@ -256358,8 +258594,8 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _CIO,
       0,
-      [_FN, _TI, _XATI],
-      [0, 0, 0],
+      [_FN, _TI, _CC, _XATI],
+      [0, 0, 0, 0],
       1
     ];
     var ChainedInvokeStartedDetails$ = [
@@ -256797,6 +259033,15 @@ var require_dist_cjs24 = __commonJS({
       [_KMSKA, _RPID, _ETx],
       [0, 1, 1]
     ];
+    var DurableExecutionJob$ = [
+      3,
+      n05,
+      _DEJ,
+      0,
+      [_JI, _JS, _JT, _ST2, _ETn, _Q, _DR],
+      [0, 0, 0, 4, 4, 0, 2],
+      4
+    ];
     var Environment$ = [
       3,
       n05,
@@ -256835,7 +259080,7 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _EO,
       0,
-      [_EM, _ET, _ED, _ST2],
+      [_EM, _ET, _ED, _STt],
       [[() => ErrorMessage, 0], [() => ErrorType, 0], [() => ErrorData, 0], [() => StackTraceEntries, 0]]
     ];
     var Event$ = [
@@ -256915,7 +259160,7 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _Ex,
       0,
-      [_DEA, _DEN, _FA, _Sta, _STt, _ETn, _KMSKA],
+      [_DEA, _DEN, _FA, _Sta, _ST2, _ETn, _KMSKA],
       [0, 0, 0, 0, 4, 4, 0],
       5
     ];
@@ -257176,6 +259421,24 @@ var require_dist_cjs24 = __commonJS({
       [[() => Events, 0], 0],
       1
     ];
+    var GetDurableExecutionJobRequest$ = [
+      3,
+      n05,
+      _GDEJR,
+      0,
+      [_FN, _JI],
+      [[0, 1], [0, { [_hQ2]: _JI }]],
+      2
+    ];
+    var GetDurableExecutionJobResponse$ = [
+      3,
+      n05,
+      _GDEJRe,
+      0,
+      [_JI, _JS, _JT, _ST2, _ETn, _FR, _SDEBFD],
+      [0, 0, 0, 4, 4, 0, () => StopDurableExecutionsByFunctionDetails$],
+      4
+    ];
     var GetDurableExecutionRequest$ = [
       3,
       n05,
@@ -257190,7 +259453,7 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _GDERe,
       0,
-      [_DEA, _DEN, _FA, _STt, _Sta, _IP2, _Re, _E2, _ETn, _Ve, _TH, _EDI, _DCu, _PD, _EETT],
+      [_DEA, _DEN, _FA, _ST2, _Sta, _IP2, _Re, _E2, _ETn, _Ve, _TH, _EDI, _DCu, _PD, _EETT],
       [0, 0, 0, 4, 0, [() => InputPayload, 0], [() => OutputPayload, 0], [() => ErrorObject$, 0], 4, 0, () => TraceHeader$, 2, () => DurableConfig$, [() => PauseDetails$, 0], 4],
       5
     ];
@@ -257508,7 +259771,7 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _ICD,
       0,
-      [_STt, _ETn, _RIe, _E2],
+      [_ST2, _ETn, _RIe, _E2],
       [4, 4, 0, [() => EventError$, 0]],
       3
     ];
@@ -257701,6 +259964,24 @@ var require_dist_cjs24 = __commonJS({
       0,
       [_NM, _CSCo],
       [0, () => CodeSigningConfigList]
+    ];
+    var ListDurableExecutionJobsRequest$ = [
+      3,
+      n05,
+      _LDEJR,
+      0,
+      [_FN, _Q, _JSo, _JT, _DR, _Ma, _MI],
+      [[0, 1], [0, { [_hQ2]: _Q }], [64 | 0, { [_hQ2]: _JSo }], [0, { [_hQ2]: _JT }], [2, { [_hQ2]: _DR }], [0, { [_hQ2]: _Ma }], [1, { [_hQ2]: _MI }]],
+      1
+    ];
+    var ListDurableExecutionJobsResponse$ = [
+      3,
+      n05,
+      _LDEJRi,
+      0,
+      [_J, _NM],
+      [() => DurableExecutionJobList, 0],
+      1
     ];
     var ListDurableExecutionsByFunctionRequest$ = [
       3,
@@ -257934,7 +260215,7 @@ var require_dist_cjs24 = __commonJS({
       n05,
       _Op,
       0,
-      [_Id, _T2, _STt, _Sta, _PI2, _N, _STu2, _ETn, _EDx, _CDo, _SD, _WDa, _CD, _CID],
+      [_Id, _T2, _ST2, _Sta, _PI2, _N, _STu2, _ETn, _EDx, _CDo, _SD, _WDa, _CD, _CID],
       [0, 0, 4, 0, 0, 0, 0, 4, [() => ExecutionDetails$, 0], [() => ContextDetails$, 0], [() => StepDetails$, 0], () => WaitDetails$, [() => CallbackDetails$, 0], [() => ChainedInvokeDetails$, 0]],
       4
     ];
@@ -258379,6 +260660,32 @@ var require_dist_cjs24 = __commonJS({
       [4],
       1
     ];
+    var StopDurableExecutionsByFunctionDetails$ = [
+      3,
+      n05,
+      _SDEBFD,
+      0,
+      [_Q, _ESx, _SBt, _DR, _AETSC, _SEC, _SRto],
+      [0, 64 | 0, 4, 2, 1, 1, 0]
+    ];
+    var StopDurableExecutionsByFunctionRequest$ = [
+      3,
+      n05,
+      _SDEBFR,
+      0,
+      [_FN, _ESx, _Q, _SBt, _SRto, _DR],
+      [[0, 1], 64 | 0, [0, { [_hQ2]: _Q }], 4, 0, 2],
+      2
+    ];
+    var StopDurableExecutionsByFunctionResponse$ = [
+      3,
+      n05,
+      _SDEBFRt,
+      0,
+      [_JI, _JS, _JT, _ST2],
+      [0, 0, 0, 4],
+      4
+    ];
     var TagResourceRequest$ = [
       3,
       n05,
@@ -258650,6 +260957,13 @@ var require_dist_cjs24 = __commonJS({
       0,
       () => CodeSigningConfig$
     ];
+    var DurableExecutionJobList = [
+      1,
+      n05,
+      _DEJL,
+      0,
+      () => DurableExecutionJob$
+    ];
     var DurableExecutions = [
       1,
       n05,
@@ -258845,6 +261159,14 @@ var require_dist_cjs24 = __commonJS({
       { [_h4]: ["POST", "/2015-03-31/functions/{FunctionName}/policy", 201] },
       () => AddPermissionRequest$,
       () => AddPermissionResponse$
+    ];
+    var CancelDurableExecutionJob$ = [
+      9,
+      n05,
+      _CDEJ,
+      { [_h4]: ["POST", "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/cancel", 200] },
+      () => CancelDurableExecutionJobRequest$,
+      () => CancelDurableExecutionJobResponse$
     ];
     var CheckpointDurableExecution$ = [
       9,
@@ -259070,6 +261392,14 @@ var require_dist_cjs24 = __commonJS({
       () => GetDurableExecutionHistoryRequest$,
       () => GetDurableExecutionHistoryResponse$
     ];
+    var GetDurableExecutionJob$ = [
+      9,
+      n05,
+      _GDEJ,
+      { [_h4]: ["GET", "/2025-12-01/functions/{FunctionName}/durable-execution-jobs/job", 200] },
+      () => GetDurableExecutionJobRequest$,
+      () => GetDurableExecutionJobResponse$
+    ];
     var GetDurableExecutionState$ = [
       9,
       n05,
@@ -259261,6 +261591,14 @@ var require_dist_cjs24 = __commonJS({
       { [_h4]: ["GET", "/2020-04-22/code-signing-configs", 200] },
       () => ListCodeSigningConfigsRequest$,
       () => ListCodeSigningConfigsResponse$
+    ];
+    var ListDurableExecutionJobs$ = [
+      9,
+      n05,
+      _LDEJ,
+      { [_h4]: ["GET", "/2025-12-01/functions/{FunctionName}/durable-execution-jobs", 200] },
+      () => ListDurableExecutionJobsRequest$,
+      () => ListDurableExecutionJobsResponse$
     ];
     var ListDurableExecutionsByFunction$ = [
       9,
@@ -259502,6 +261840,14 @@ var require_dist_cjs24 = __commonJS({
       () => StopDurableExecutionRequest$,
       () => StopDurableExecutionResponse$
     ];
+    var StopDurableExecutionsByFunction$ = [
+      9,
+      n05,
+      _SDEBF,
+      { [_h4]: ["POST", "/2025-12-01/functions/{FunctionName}/durable-executions/stop", 200] },
+      () => StopDurableExecutionsByFunctionRequest$,
+      () => StopDurableExecutionsByFunctionResponse$
+    ];
     var TagResource$ = [
       9,
       n05,
@@ -259738,6 +262084,8 @@ var require_dist_cjs24 = __commonJS({
     };
     var AddPermissionCommand = class extends command5(_ep05, _mw05, "AddPermission", AddPermission$) {
     };
+    var CancelDurableExecutionJobCommand = class extends command5(_ep05, _mw05, "CancelDurableExecutionJob", CancelDurableExecutionJob$) {
+    };
     var CheckpointDurableExecutionCommand = class extends command5(_ep05, _mw05, "CheckpointDurableExecution", CheckpointDurableExecution$) {
     };
     var CreateAliasCommand = class extends command5(_ep05, _mw05, "CreateAlias", CreateAlias$) {
@@ -259794,6 +262142,8 @@ var require_dist_cjs24 = __commonJS({
     };
     var GetDurableExecutionHistoryCommand = class extends command5(_ep05, _mw05, "GetDurableExecutionHistory", GetDurableExecutionHistory$) {
     };
+    var GetDurableExecutionJobCommand = class extends command5(_ep05, _mw05, "GetDurableExecutionJob", GetDurableExecutionJob$) {
+    };
     var GetDurableExecutionStateCommand = class extends command5(_ep05, _mw05, "GetDurableExecutionState", GetDurableExecutionState$) {
     };
     var GetEventSourceMappingCommand = class extends command5(_ep05, _mw05, "GetEventSourceMapping", GetEventSourceMapping$) {
@@ -259841,6 +262191,8 @@ var require_dist_cjs24 = __commonJS({
     var ListCapacityProvidersCommand = class extends command5(_ep05, _mw05, "ListCapacityProviders", ListCapacityProviders$) {
     };
     var ListCodeSigningConfigsCommand = class extends command5(_ep05, _mw05, "ListCodeSigningConfigs", ListCodeSigningConfigs$) {
+    };
+    var ListDurableExecutionJobsCommand = class extends command5(_ep05, _mw05, "ListDurableExecutionJobs", ListDurableExecutionJobs$) {
     };
     var ListDurableExecutionsByFunctionCommand = class extends command5(_ep05, _mw05, "ListDurableExecutionsByFunction", ListDurableExecutionsByFunction$) {
     };
@@ -259902,6 +262254,8 @@ var require_dist_cjs24 = __commonJS({
     };
     var StopDurableExecutionCommand = class extends command5(_ep05, _mw05, "StopDurableExecution", StopDurableExecution$) {
     };
+    var StopDurableExecutionsByFunctionCommand = class extends command5(_ep05, _mw05, "StopDurableExecutionsByFunction", StopDurableExecutionsByFunction$) {
+    };
     var TagResourceCommand = class extends command5(_ep05, _mw05, "TagResource", TagResource$) {
     };
     var UntagResourceCommand = class extends command5(_ep05, _mw05, "UntagResource", UntagResource$) {
@@ -259929,6 +262283,7 @@ var require_dist_cjs24 = __commonJS({
     var paginateListAliases = createPaginator2(LambdaClient2, ListAliasesCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListCapacityProviders = createPaginator2(LambdaClient2, ListCapacityProvidersCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListCodeSigningConfigs = createPaginator2(LambdaClient2, ListCodeSigningConfigsCommand, "Marker", "NextMarker", "MaxItems");
+    var paginateListDurableExecutionJobs = createPaginator2(LambdaClient2, ListDurableExecutionJobsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListDurableExecutionsByFunction = createPaginator2(LambdaClient2, ListDurableExecutionsByFunctionCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListEventSourceMappings = createPaginator2(LambdaClient2, ListEventSourceMappingsCommand, "Marker", "NextMarker", "MaxItems");
     var paginateListFunctionEventInvokeConfigs = createPaginator2(LambdaClient2, ListFunctionEventInvokeConfigsCommand, "Marker", "NextMarker", "MaxItems");
@@ -260288,6 +262643,7 @@ var require_dist_cjs24 = __commonJS({
     var commands5 = {
       AddLayerVersionPermissionCommand,
       AddPermissionCommand,
+      CancelDurableExecutionJobCommand,
       CheckpointDurableExecutionCommand,
       CreateAliasCommand,
       CreateCapacityProviderCommand,
@@ -260316,6 +262672,7 @@ var require_dist_cjs24 = __commonJS({
       GetCodeSigningConfigCommand,
       GetDurableExecutionCommand,
       GetDurableExecutionHistoryCommand,
+      GetDurableExecutionJobCommand,
       GetDurableExecutionStateCommand,
       GetEventSourceMappingCommand,
       GetFunctionCommand: GetFunctionCommand2,
@@ -260340,6 +262697,7 @@ var require_dist_cjs24 = __commonJS({
       ListAliasesCommand,
       ListCapacityProvidersCommand,
       ListCodeSigningConfigsCommand,
+      ListDurableExecutionJobsCommand,
       ListDurableExecutionsByFunctionCommand,
       ListEventSourceMappingsCommand,
       ListFunctionEventInvokeConfigsCommand,
@@ -260370,6 +262728,7 @@ var require_dist_cjs24 = __commonJS({
       SendDurableExecutionCallbackHeartbeatCommand,
       SendDurableExecutionCallbackSuccessCommand,
       StopDurableExecutionCommand,
+      StopDurableExecutionsByFunctionCommand,
       TagResourceCommand,
       UntagResourceCommand,
       UpdateAliasCommand: UpdateAliasCommand2,
@@ -260388,6 +262747,7 @@ var require_dist_cjs24 = __commonJS({
       paginateListAliases,
       paginateListCapacityProviders,
       paginateListCodeSigningConfigs,
+      paginateListDurableExecutionJobs,
       paginateListDurableExecutionsByFunction,
       paginateListEventSourceMappings,
       paginateListFunctionEventInvokeConfigs,
@@ -260425,6 +262785,7 @@ var require_dist_cjs24 = __commonJS({
     var ThrottleReason = {
       CallerRateLimitExceeded: "CallerRateLimitExceeded",
       ConcurrentInvocationLimitExceeded: "ConcurrentInvocationLimitExceeded",
+      ConcurrentJobLimitExceeded: "ConcurrentJobLimitExceeded",
       ConcurrentSnapshotCreateLimitExceeded: "ConcurrentSnapshotCreateLimitExceeded",
       FunctionInvocationRateLimitExceeded: "FunctionInvocationRateLimitExceeded",
       ReservedFunctionConcurrentInvocationLimitExceeded: "ReservedFunctionConcurrentInvocationLimitExceeded",
@@ -260606,6 +262967,17 @@ var require_dist_cjs24 = __commonJS({
       LATEST: "LATEST",
       TRIM_HORIZON: "TRIM_HORIZON"
     };
+    var DurableExecutionJobStatus = {
+      CANCELLED: "CANCELLED",
+      CANCELLING: "CANCELLING",
+      COMPLETED: "COMPLETED",
+      FAILED: "FAILED",
+      IN_PROGRESS: "IN_PROGRESS",
+      TIMED_OUT: "TIMED_OUT"
+    };
+    var DurableExecutionJobType = {
+      STOP_DURABLE_EXECUTIONS_BY_FUNCTION: "StopDurableExecutionsByFunction"
+    };
     var S3ObjectStorageMode = {
       Copy: "COPY",
       Reference: "REFERENCE"
@@ -260786,6 +263158,10 @@ var require_dist_cjs24 = __commonJS({
       BUFFERED: "BUFFERED",
       RESPONSE_STREAM: "RESPONSE_STREAM"
     };
+    var StopDurableExecutionsByFunctionStatusFilter = {
+      PAUSED: "PAUSED",
+      RUNNING: "RUNNING"
+    };
     var RecursiveLoop = {
       Allow: "Allow",
       Terminate: "Terminate"
@@ -260863,6 +263239,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.CallbackTimedOutDetails$ = CallbackTimedOutDetails$;
     exports2.CallbackTimeoutException = CallbackTimeoutException;
     exports2.CallbackTimeoutException$ = CallbackTimeoutException$;
+    exports2.CancelDurableExecutionJob$ = CancelDurableExecutionJob$;
+    exports2.CancelDurableExecutionJobCommand = CancelDurableExecutionJobCommand;
+    exports2.CancelDurableExecutionJobRequest$ = CancelDurableExecutionJobRequest$;
+    exports2.CancelDurableExecutionJobResponse$ = CancelDurableExecutionJobResponse$;
     exports2.CapacityProvider$ = CapacityProvider$;
     exports2.CapacityProviderConfig$ = CapacityProviderConfig$;
     exports2.CapacityProviderLimitExceededException = CapacityProviderLimitExceededException;
@@ -260988,6 +263368,9 @@ var require_dist_cjs24 = __commonJS({
     exports2.DurableConfig$ = DurableConfig$;
     exports2.DurableExecutionAlreadyStartedException = DurableExecutionAlreadyStartedException;
     exports2.DurableExecutionAlreadyStartedException$ = DurableExecutionAlreadyStartedException$;
+    exports2.DurableExecutionJob$ = DurableExecutionJob$;
+    exports2.DurableExecutionJobStatus = DurableExecutionJobStatus;
+    exports2.DurableExecutionJobType = DurableExecutionJobType;
     exports2.EC2AccessDeniedException = EC2AccessDeniedException;
     exports2.EC2AccessDeniedException$ = EC2AccessDeniedException$;
     exports2.EC2ThrottledException = EC2ThrottledException;
@@ -261076,6 +263459,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.GetDurableExecutionHistoryCommand = GetDurableExecutionHistoryCommand;
     exports2.GetDurableExecutionHistoryRequest$ = GetDurableExecutionHistoryRequest$;
     exports2.GetDurableExecutionHistoryResponse$ = GetDurableExecutionHistoryResponse$;
+    exports2.GetDurableExecutionJob$ = GetDurableExecutionJob$;
+    exports2.GetDurableExecutionJobCommand = GetDurableExecutionJobCommand;
+    exports2.GetDurableExecutionJobRequest$ = GetDurableExecutionJobRequest$;
+    exports2.GetDurableExecutionJobResponse$ = GetDurableExecutionJobResponse$;
     exports2.GetDurableExecutionRequest$ = GetDurableExecutionRequest$;
     exports2.GetDurableExecutionResponse$ = GetDurableExecutionResponse$;
     exports2.GetDurableExecutionState$ = GetDurableExecutionState$;
@@ -261224,6 +263611,10 @@ var require_dist_cjs24 = __commonJS({
     exports2.ListCodeSigningConfigsCommand = ListCodeSigningConfigsCommand;
     exports2.ListCodeSigningConfigsRequest$ = ListCodeSigningConfigsRequest$;
     exports2.ListCodeSigningConfigsResponse$ = ListCodeSigningConfigsResponse$;
+    exports2.ListDurableExecutionJobs$ = ListDurableExecutionJobs$;
+    exports2.ListDurableExecutionJobsCommand = ListDurableExecutionJobsCommand;
+    exports2.ListDurableExecutionJobsRequest$ = ListDurableExecutionJobsRequest$;
+    exports2.ListDurableExecutionJobsResponse$ = ListDurableExecutionJobsResponse$;
     exports2.ListDurableExecutionsByFunction$ = ListDurableExecutionsByFunction$;
     exports2.ListDurableExecutionsByFunctionCommand = ListDurableExecutionsByFunctionCommand;
     exports2.ListDurableExecutionsByFunctionRequest$ = ListDurableExecutionsByFunctionRequest$;
@@ -261430,6 +263821,12 @@ var require_dist_cjs24 = __commonJS({
     exports2.StopDurableExecutionCommand = StopDurableExecutionCommand;
     exports2.StopDurableExecutionRequest$ = StopDurableExecutionRequest$;
     exports2.StopDurableExecutionResponse$ = StopDurableExecutionResponse$;
+    exports2.StopDurableExecutionsByFunction$ = StopDurableExecutionsByFunction$;
+    exports2.StopDurableExecutionsByFunctionCommand = StopDurableExecutionsByFunctionCommand;
+    exports2.StopDurableExecutionsByFunctionDetails$ = StopDurableExecutionsByFunctionDetails$;
+    exports2.StopDurableExecutionsByFunctionRequest$ = StopDurableExecutionsByFunctionRequest$;
+    exports2.StopDurableExecutionsByFunctionResponse$ = StopDurableExecutionsByFunctionResponse$;
+    exports2.StopDurableExecutionsByFunctionStatusFilter = StopDurableExecutionsByFunctionStatusFilter;
     exports2.SubnetIPAddressLimitReachedException = SubnetIPAddressLimitReachedException;
     exports2.SubnetIPAddressLimitReachedException$ = SubnetIPAddressLimitReachedException$;
     exports2.SystemLogLevel = SystemLogLevel;
@@ -261497,6 +263894,7 @@ var require_dist_cjs24 = __commonJS({
     exports2.paginateListAliases = paginateListAliases;
     exports2.paginateListCapacityProviders = paginateListCapacityProviders;
     exports2.paginateListCodeSigningConfigs = paginateListCodeSigningConfigs;
+    exports2.paginateListDurableExecutionJobs = paginateListDurableExecutionJobs;
     exports2.paginateListDurableExecutionsByFunction = paginateListDurableExecutionsByFunction;
     exports2.paginateListEventSourceMappings = paginateListEventSourceMappings;
     exports2.paginateListFunctionEventInvokeConfigs = paginateListFunctionEventInvokeConfigs;
@@ -261529,7 +263927,7 @@ var require_dist_cjs24 = __commonJS({
 
 // node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/constants.js
 var RequestChecksumCalculation, DEFAULT_REQUEST_CHECKSUM_CALCULATION, ResponseChecksumValidation, DEFAULT_RESPONSE_CHECKSUM_VALIDATION, ChecksumAlgorithm, ChecksumLocation, DEFAULT_CHECKSUM_ALGORITHM;
-var init_constants7 = __esm({
+var init_constants8 = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/constants.js"() {
     RequestChecksumCalculation = {
       WHEN_SUPPORTED: "WHEN_SUPPORTED",
@@ -261582,7 +263980,7 @@ var init_stringUnionSelector = __esm({
 var ENV_REQUEST_CHECKSUM_CALCULATION, CONFIG_REQUEST_CHECKSUM_CALCULATION, NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS;
 var init_NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS.js"() {
-    init_constants7();
+    init_constants8();
     init_stringUnionSelector();
     ENV_REQUEST_CHECKSUM_CALCULATION = "AWS_REQUEST_CHECKSUM_CALCULATION";
     CONFIG_REQUEST_CHECKSUM_CALCULATION = "request_checksum_calculation";
@@ -261598,7 +263996,7 @@ var init_NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS = __esm({
 var ENV_RESPONSE_CHECKSUM_VALIDATION, CONFIG_RESPONSE_CHECKSUM_VALIDATION, NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS;
 var init_NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS.js"() {
-    init_constants7();
+    init_constants8();
     init_stringUnionSelector();
     ENV_RESPONSE_CHECKSUM_VALIDATION = "AWS_RESPONSE_CHECKSUM_VALIDATION";
     CONFIG_RESPONSE_CHECKSUM_VALIDATION = "response_checksum_validation";
@@ -261614,7 +264012,7 @@ var init_NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS = __esm({
 var getChecksumAlgorithmForRequest;
 var init_getChecksumAlgorithmForRequest = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/getChecksumAlgorithmForRequest.js"() {
-    init_constants7();
+    init_constants8();
     getChecksumAlgorithmForRequest = (input, { requestChecksumRequired, requestAlgorithmMember, requestChecksumCalculation }) => {
       if (!requestAlgorithmMember) {
         return requestChecksumCalculation === RequestChecksumCalculation.WHEN_SUPPORTED || requestChecksumRequired ? DEFAULT_CHECKSUM_ALGORITHM : void 0;
@@ -261632,7 +264030,7 @@ var init_getChecksumAlgorithmForRequest = __esm({
 var getChecksumLocationName;
 var init_getChecksumLocationName = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/getChecksumLocationName.js"() {
-    init_constants7();
+    init_constants8();
     getChecksumLocationName = (algorithm) => algorithm === ChecksumAlgorithm.MD5 ? "content-md5" : `x-amz-checksum-${algorithm.toLowerCase()}`;
   }
 });
@@ -261860,7 +264258,7 @@ var init_crc = __esm({
 var CLIENT_SUPPORTED_ALGORITHMS, PRIORITY_ORDER_ALGORITHMS;
 var init_types4 = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/types.js"() {
-    init_constants7();
+    init_constants8();
     CLIENT_SUPPORTED_ALGORITHMS = [
       ChecksumAlgorithm.CRC32,
       ChecksumAlgorithm.CRC32C,
@@ -261883,7 +264281,7 @@ var selectChecksumAlgorithmFunction;
 var init_selectChecksumAlgorithmFunction = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/selectChecksumAlgorithmFunction.js"() {
     init_crc();
-    init_constants7();
+    init_constants8();
     init_types4();
     selectChecksumAlgorithmFunction = (checksumAlgorithm, config) => {
       const { checksumAlgorithms = {} } = config;
@@ -261930,7 +264328,7 @@ var init_flexibleChecksumsMiddleware = __esm({
     init_client3();
     init_protocols();
     init_serde();
-    init_constants7();
+    init_constants8();
     init_getChecksumAlgorithmForRequest();
     init_getChecksumLocationName();
     init_hasHeader();
@@ -262050,7 +264448,7 @@ var flexibleChecksumsInputMiddlewareOptions, flexibleChecksumsInputMiddleware;
 var init_flexibleChecksumsInputMiddleware = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/flexibleChecksumsInputMiddleware.js"() {
     init_client3();
-    init_constants7();
+    init_constants8();
     flexibleChecksumsInputMiddlewareOptions = {
       name: "flexibleChecksumsInputMiddleware",
       toMiddleware: "serializerMiddleware",
@@ -262144,7 +264542,7 @@ var validateChecksumFromResponse;
 var init_validateChecksumFromResponse = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/validateChecksumFromResponse.js"() {
     init_serde();
-    init_constants7();
+    init_constants8();
     init_getChecksum();
     init_getChecksumAlgorithmListForResponse();
     init_getChecksumLocationName();
@@ -262264,7 +264662,7 @@ var resolveFlexibleChecksumsConfig;
 var init_resolveFlexibleChecksumsConfig = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/resolveFlexibleChecksumsConfig.js"() {
     init_client2();
-    init_constants7();
+    init_constants8();
     resolveFlexibleChecksumsConfig = (input) => {
       const { requestChecksumCalculation, responseChecksumValidation, requestStreamBufferSize } = input;
       return Object.assign(input, {
@@ -262302,7 +264700,7 @@ var init_flexible_checksums = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/flexible-checksums/index.js"() {
     init_NODE_REQUEST_CHECKSUM_CALCULATION_CONFIG_OPTIONS();
     init_NODE_RESPONSE_CHECKSUM_VALIDATION_CONFIG_OPTIONS();
-    init_constants7();
+    init_constants8();
     init_flexibleChecksumsMiddleware();
     init_getFlexibleChecksumsPlugin();
     init_resolveFlexibleChecksumsConfig();
@@ -262553,6 +264951,9 @@ var init_S3ExpressIdentityProviderImpl = __esm({
                 if (cacheGeneration === this.cacheGeneration) {
                   cache5.set(bucket, new S3ExpressIdentityCacheEntry(Promise.resolve(id)));
                 }
+              }).catch((error3) => {
+                console.warn("Error while refreshing S3 Express identity in the background: \n" + error3);
+                entry.isRefreshing = false;
               });
             }
             return identity;
@@ -262654,7 +265055,7 @@ var init_SignatureV4S3Express = __esm({
 
 // node_modules/@aws-sdk/middleware-sdk-s3/dist-es/submodules/s3/middleware-s3-express/constants.js
 var S3_EXPRESS_BUCKET_TYPE, S3_EXPRESS_BACKEND, S3_EXPRESS_AUTH_SCHEME, SESSION_TOKEN_QUERY_PARAM, SESSION_TOKEN_HEADER, NODE_DISABLE_S3_EXPRESS_SESSION_AUTH_ENV_NAME, NODE_DISABLE_S3_EXPRESS_SESSION_AUTH_INI_NAME, NODE_DISABLE_S3_EXPRESS_SESSION_AUTH_OPTIONS;
-var init_constants8 = __esm({
+var init_constants9 = __esm({
   "node_modules/@aws-sdk/middleware-sdk-s3/dist-es/submodules/s3/middleware-s3-express/constants.js"() {
     init_config2();
     S3_EXPRESS_BUCKET_TYPE = "Directory";
@@ -262678,7 +265079,7 @@ var init_s3ExpressMiddleware = __esm({
   "node_modules/@aws-sdk/middleware-sdk-s3/dist-es/submodules/s3/middleware-s3-express/functions/s3ExpressMiddleware.js"() {
     init_client3();
     init_protocols();
-    init_constants8();
+    init_constants9();
     s3ExpressMiddleware = (options) => {
       return (next, context2) => async (args) => {
         if (context2.endpointV2) {
@@ -263561,7 +265962,7 @@ var init_s32 = __esm({
     init_S3ExpressIdentityCacheEntry();
     init_S3ExpressIdentityProviderImpl();
     init_SignatureV4S3Express();
-    init_constants8();
+    init_constants9();
     init_s3ExpressMiddleware();
     init_s3ExpressHttpSigningMiddleware();
     init_throw_200_exceptions();
@@ -263817,14 +266218,14 @@ var init_Sha1Node = __esm({
 });
 
 // node_modules/@aws-sdk/checksums/dist-es/submodules/sha/sha1/Sha1WebCrypto.js
-var digest2, sign2, importKey2, subtle2, MAX_PENDING_BYTES2, Sha1WebCrypto;
+var digest2, sign2, importKey2, subtle2, Sha1WebCrypto;
 var init_Sha1WebCrypto = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/sha/sha1/Sha1WebCrypto.js"() {
+    init_checksum2();
     init_serde();
     init_Sha1Js();
     ({ digest: digest2, sign: sign2, importKey: importKey2 } = globalThis?.crypto?.subtle ?? {});
     subtle2 = typeof digest2 === "function" && typeof sign2 === "function" && typeof importKey2 === "function" ? globalThis.crypto.subtle : void 0;
-    MAX_PENDING_BYTES2 = 8 * 1024 * 1024;
     Sha1WebCrypto = class {
       digestLength = 20;
       secret;
@@ -263832,7 +266233,17 @@ var init_Sha1WebCrypto = __esm({
       pendingBytes = 0;
       fallback;
       finished = false;
-      constructor(secret) {
+      options;
+      static withOptions(options) {
+        const resolved = resolveShaWebCryptoOptions(options);
+        return class extends this {
+          constructor(secret) {
+            super(secret, resolved);
+          }
+        };
+      }
+      constructor(secret, options) {
+        this.options = resolveShaWebCryptoOptions(options);
         if (secret) {
           this.secret = toUint8Array(secret);
         }
@@ -263847,7 +266258,7 @@ var init_Sha1WebCrypto = __esm({
         }
         this.pending.push(data.slice());
         this.pendingBytes += data.byteLength;
-        if (this.pendingBytes >= MAX_PENDING_BYTES2) {
+        if (this.pendingBytes >= this.options.maxPendingBytes) {
           this.switchToFallback();
         }
       }
@@ -264405,14 +266816,14 @@ var init_Sha512 = __esm({
 });
 
 // node_modules/@aws-sdk/checksums/dist-es/submodules/sha/sha512/Sha512WebCrypto.js
-var digest3, sign3, importKey3, subtle3, MAX_PENDING_BYTES3, BLOCK_SIZE, Sha512WebCrypto;
+var digest3, sign3, importKey3, subtle3, BLOCK_SIZE, Sha512WebCrypto;
 var init_Sha512WebCrypto = __esm({
   "node_modules/@aws-sdk/checksums/dist-es/submodules/sha/sha512/Sha512WebCrypto.js"() {
+    init_checksum2();
     init_serde();
     init_Sha512Js();
     ({ digest: digest3, sign: sign3, importKey: importKey3 } = globalThis?.crypto?.subtle ?? {});
     subtle3 = typeof digest3 === "function" && typeof sign3 === "function" && typeof importKey3 === "function" ? globalThis.crypto.subtle : void 0;
-    MAX_PENDING_BYTES3 = 8 * 1024 * 1024;
     BLOCK_SIZE = 128;
     Sha512WebCrypto = class {
       digestLength = 64;
@@ -264421,7 +266832,17 @@ var init_Sha512WebCrypto = __esm({
       pendingBytes = 0;
       fallback;
       finished = false;
-      constructor(secret) {
+      options;
+      static withOptions(options) {
+        const resolved = resolveShaWebCryptoOptions(options);
+        return class extends this {
+          constructor(secret) {
+            super(secret, resolved);
+          }
+        };
+      }
+      constructor(secret, options) {
+        this.options = resolveShaWebCryptoOptions(options);
         if (secret !== void 0) {
           const key = toUint8Array(secret);
           this.secret = key.byteLength === 0 ? new Uint8Array(BLOCK_SIZE) : key;
@@ -264440,7 +266861,7 @@ var init_Sha512WebCrypto = __esm({
         }
         this.pending.push(data.slice());
         this.pendingBytes += data.byteLength;
-        if (this.pendingBytes >= MAX_PENDING_BYTES3) {
+        if (this.pendingBytes >= this.options.maxPendingBytes) {
           this.switchToFallback();
         }
       }
@@ -272653,7 +275074,7 @@ var require_dist_cjs25 = __commonJS({
     ];
     var CreateSessionCommand = class extends command5(_ep4, _mw05, "CreateSession", CreateSession$) {
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -274535,7 +276956,7 @@ var require_dist_cjs26 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1188.0";
+    var version = "3.1193.0";
     var packageInfo = {
       version
     };
@@ -277923,6 +280344,8 @@ var require_dist_cjs26 = __commonJS({
     var _SPL = "SslProtocolsList";
     var _SPs = "SslProtocol";
     var _SR = "SamplingRate";
+    var _SRC = "StatusReasonCode";
+    var _SRt = "StatusReason";
     var _SS = "SmoothStreaming";
     var _SSC = "SessionStickinessConfig";
     var _SSCt = "StringSchemaConfig";
@@ -280902,8 +283325,8 @@ var require_dist_cjs26 = __commonJS({
       n05,
       _DR,
       0,
-      [_Dom, _S2, _SO],
-      [0, 0, 0],
+      [_Dom, _S2, _SRC, _SRt, _SO],
+      [0, 0, 0, 0, 0],
       1
     ];
     var EncryptionEntities$ = [
@@ -287054,6 +289477,15 @@ var require_dist_cjs26 = __commonJS({
       Active: "active",
       Inactive: "inactive"
     };
+    var StatusReasonCode = {
+      DomainControlNotEstablished: "domain-control-not-established",
+      HttpOnlyExpiredDistributionCertificate: "http-only-expired-distribution-certificate",
+      HttpOnlyExpiredTenantCertificate: "http-only-expired-tenant-certificate",
+      HttpOnlyNoCoveringCertificate: "http-only-no-covering-certificate",
+      HttpsDistributionCertificate: "https-distribution-certificate",
+      HttpsTenantCertificate: "https-tenant-certificate",
+      NotEvaluated: "not-evaluated"
+    };
     var Format = {
       URLEncoded: "URLEncoded"
     };
@@ -288101,6 +290533,7 @@ var require_dist_cjs26 = __commonJS({
     exports2.StagingDistributionInUse = StagingDistributionInUse;
     exports2.StagingDistributionInUse$ = StagingDistributionInUse$;
     exports2.StatusCodes$ = StatusCodes$;
+    exports2.StatusReasonCode = StatusReasonCode;
     exports2.StreamingDistribution$ = StreamingDistribution$;
     exports2.StreamingDistributionAlreadyExists = StreamingDistributionAlreadyExists;
     exports2.StreamingDistributionAlreadyExists$ = StreamingDistributionAlreadyExists$;

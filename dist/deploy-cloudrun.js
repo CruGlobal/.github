@@ -59998,6 +59998,7 @@ var require_logging_utils = __commonJS({
     exports2.getDebugBackend = getDebugBackend;
     exports2.getStructuredBackend = getStructuredBackend;
     exports2.setBackend = setBackend;
+    exports2.getBackend = getBackend;
     exports2.log = log;
     var events_1 = require("events");
     var process2 = __importStar(require("process"));
@@ -60051,20 +60052,68 @@ var require_logging_utils = __commonJS({
     exports2.AdhocDebugLogger = AdhocDebugLogger;
     exports2.placeholder = new AdhocDebugLogger("", () => {
     }).func;
-    var DebugLogBackendBase = class {
+    var DebugLogBackendBase = class _DebugLogBackendBase {
       cached = /* @__PURE__ */ new Map();
       filters = [];
       filtersSet = false;
+      // Default to allowing all systems, since we gate earlier based on whether the
+      // variable is empty.
+      enabledRegexp = /.*/;
+      initialEnvValue;
+      initialFiltersRef;
+      initialFiltersSnapshot;
       constructor() {
-        let nodeFlag = process2.env[exports2.env.nodeEnables] ?? "*";
+        this.initialEnvValue = process2.env[exports2.env.nodeEnables];
+        this.filters = _DebugLogBackendBase.parseEnvFilters(this.initialEnvValue);
+        this.initialFiltersRef = this.filters;
+        this.initialFiltersSnapshot = [...this.filters];
+      }
+      static parseEnvFilters(rawEnvValue) {
+        let nodeFlag = rawEnvValue ?? "*";
         if (nodeFlag === "all" || nodeFlag === "true") {
           nodeFlag = "*";
         }
-        this.filters = nodeFlag.split(",");
+        return nodeFlag.split(",");
+      }
+      isEnabled(namespace) {
+        if (!this.filtersSet) {
+          this.refreshFiltersFromEnv();
+          this.setFilters();
+          this.filtersSet = true;
+        }
+        return this.enabledRegexp.test(namespace);
+      }
+      // Regexp patterns below are adapted from here:
+      // https://github.com/nodejs/node/blob/c0aebed4b3395bd65d54b18d1fd00f071002ac20/lib/internal/util/debuglog.js#L36
+      compileFilters() {
+        const normalized = this.filters.map((filter) => filter.trim()).filter((filter) => filter.length > 0).map((filter) => filter === "all" || filter === "true" ? "*" : filter);
+        if (normalized.length === 0) {
+          return /^$/i;
+        }
+        const regexp = normalized.map((filter) => filter.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*")).join("$|^");
+        return new RegExp(`^${regexp}$`, "i");
+      }
+      hasManualFiltersOverride() {
+        return !(this.filters === this.initialFiltersRef && this.filters.length === this.initialFiltersSnapshot.length && this.filters.every((value, index) => value === this.initialFiltersSnapshot[index]));
+      }
+      /**
+       * Re-parses `this.filters` from `GOOGLE_SDK_NODE_LOGGING` if `this.filters`
+       * has not been manually mutated since construction and the environment
+       * variable changed after backend instantiation.
+       */
+      refreshFiltersFromEnv() {
+        const currentEnvValue = process2.env[exports2.env.nodeEnables];
+        if (!this.hasManualFiltersOverride() && currentEnvValue !== this.initialEnvValue) {
+          this.filters = _DebugLogBackendBase.parseEnvFilters(currentEnvValue);
+          this.initialEnvValue = currentEnvValue;
+          this.initialFiltersRef = this.filters;
+          this.initialFiltersSnapshot = [...this.filters];
+        }
       }
       log(namespace, fields, ...args) {
         try {
           if (!this.filtersSet) {
+            this.refreshFiltersFromEnv();
             this.setFilters();
             this.filtersSet = true;
           }
@@ -60081,14 +60130,8 @@ var require_logging_utils = __commonJS({
     };
     exports2.DebugLogBackendBase = DebugLogBackendBase;
     var NodeBackend = class extends DebugLogBackendBase {
-      // Default to allowing all systems, since we gate earlier based on whether the
-      // variable is empty.
-      enabledRegexp = /.*/g;
-      isEnabled(namespace) {
-        return this.enabledRegexp.test(namespace);
-      }
       makeLogger(namespace) {
-        if (!this.enabledRegexp.test(namespace)) {
+        if (!this.isEnabled(namespace)) {
           return () => {
           };
         }
@@ -60118,12 +60161,13 @@ var require_logging_utils = __commonJS({
           console.error("%s [%s|%s] %s%s", pid, nscolour, level, msg, fieldsJson ? ` ${fieldsColour}` : "");
         };
       }
-      // Regexp patterns below are from here:
-      // https://github.com/nodejs/node/blob/c0aebed4b3395bd65d54b18d1fd00f071002ac20/lib/internal/util/debuglog.js#L36
-      setFilters() {
-        const totalFilters = this.filters.join(",");
-        const regexp = totalFilters.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*").replace(/,/g, "$|^");
-        this.enabledRegexp = new RegExp(`^${regexp}$`, "i");
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
       }
     };
     function getNodeBackend() {
@@ -60141,7 +60185,13 @@ var require_logging_utils = __commonJS({
           debugLogger(args[0], ...args.slice(1));
         };
       }
-      setFilters() {
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
         const existingFilters = process2.env["NODE_DEBUG"] ?? "";
         process2.env["NODE_DEBUG"] = `${existingFilters}${existingFilters ? "," : ""}${this.filters.join(",")}`;
       }
@@ -60153,26 +60203,83 @@ var require_logging_utils = __commonJS({
       upstream;
       constructor(upstream) {
         super();
-        this.upstream = upstream ?? void 0;
+        this.upstream = upstream && typeof upstream === "object" ? upstream : void 0;
       }
       makeLogger(namespace) {
-        const debugLogger = this.upstream?.makeLogger(namespace);
+        if (!this.isEnabled(namespace)) {
+          return () => {
+          };
+        }
+        const upstream = this.upstream;
+        let debugLogger;
+        if (upstream) {
+          if (typeof upstream.makeLogger === "function") {
+            debugLogger = upstream.makeLogger(namespace);
+          } else if (typeof upstream.log === "function") {
+            debugLogger = (fields, ...args) => {
+              upstream.log(namespace, fields, ...args);
+            };
+          }
+        }
         return (fields, ...args) => {
-          const severity = fields.severity ?? types_1.LogSeverity.INFO;
-          const json = Object.assign({
+          const normalizedFields = typeof fields === "object" && fields !== null && !Array.isArray(fields) ? fields : {};
+          const { severity: rawSeverity, other, trace_id, span_id, trace_sampled, telemetryTraceId, telemetrySpanId, ...topLevelFields } = normalizedFields;
+          const severity = rawSeverity ?? types_1.LogSeverity.INFO;
+          const message = util.format(...args);
+          const mergedAttributes = {
+            ...typeof other === "object" && other !== null && !Array.isArray(other) ? other : {},
+            ...topLevelFields
+          };
+          delete mergedAttributes.severity;
+          delete mergedAttributes.message;
+          const resolvedTrace = trace_id ?? telemetryTraceId;
+          if (typeof resolvedTrace === "string" && resolvedTrace.length > 0 && mergedAttributes["logging.googleapis.com/trace"] === void 0) {
+            const projectId = process2.env.GOOGLE_CLOUD_PROJECT?.trim() || process2.env.GCLOUD_PROJECT?.trim();
+            mergedAttributes["logging.googleapis.com/trace"] = !resolvedTrace.startsWith("projects/") && projectId ? `projects/${projectId}/traces/${resolvedTrace}` : resolvedTrace;
+          }
+          const resolvedSpan = span_id ?? telemetrySpanId;
+          if (typeof resolvedSpan === "string" && resolvedSpan.length > 0 && mergedAttributes["logging.googleapis.com/spanId"] === void 0) {
+            mergedAttributes["logging.googleapis.com/spanId"] = resolvedSpan;
+          }
+          if (typeof trace_sampled === "boolean" && mergedAttributes["logging.googleapis.com/trace_sampled"] === void 0) {
+            mergedAttributes["logging.googleapis.com/trace_sampled"] = trace_sampled;
+          }
+          const json = {
             severity,
-            message: util.format(...args)
-          }, fields);
+            message,
+            ...mergedAttributes
+          };
           const jsonString = JSON.stringify(json);
           if (debugLogger) {
-            debugLogger(fields, jsonString);
+            debugLogger(normalizedFields, jsonString);
           } else {
             console.log("%s", jsonString);
           }
         };
       }
-      setFilters() {
-        this.upstream?.setFilters();
+      setFilters(filters) {
+        if (Array.isArray(filters)) {
+          this.filters = [...filters];
+          this.filtersSet = true;
+        }
+        this.enabledRegexp = this.compileFilters();
+        this.cached.clear();
+        if (!this.upstream) {
+          return;
+        }
+        const upstreamBase = this.upstream;
+        if (this.upstream instanceof DebugLogBackendBase || typeof upstreamBase.makeLogger === "function" && Array.isArray(upstreamBase.filters)) {
+          if (this.hasManualFiltersOverride()) {
+            upstreamBase.filters = [...this.filters];
+          } else {
+            upstreamBase.refreshFiltersFromEnv?.();
+          }
+          upstreamBase.cached?.clear();
+          upstreamBase.setFilters?.();
+          upstreamBase.filtersSet = true;
+        } else if (typeof this.upstream.setFilters === "function") {
+          this.upstream.setFilters([...this.filters]);
+        }
       }
     };
     function getStructuredBackend(upstream) {
@@ -60190,6 +60297,9 @@ var require_logging_utils = __commonJS({
     function setBackend(backend) {
       cachedBackend = backend;
       loggerCache.clear();
+    }
+    function getBackend() {
+      return cachedBackend;
     }
     function log(namespace, parent) {
       if (!cachedBackend) {
@@ -61257,7 +61367,7 @@ var require_package3 = __commonJS({
   "node_modules/google-auth-library/package.json"(exports2, module2) {
     module2.exports = {
       name: "google-auth-library",
-      version: "11.4.0",
+      version: "11.4.1",
       author: "Google Inc.",
       description: "Google APIs Authentication Client Library for Node.js",
       engines: {
@@ -61678,6 +61788,15 @@ var require_oauth2client = __commonJS({
       ClientAuthentication2["ClientSecretBasic"] = "ClientSecretBasic";
       ClientAuthentication2["None"] = "None";
     })(ClientAuthentication || (exports2.ClientAuthentication = ClientAuthentication = {}));
+    var DEFAULT_ENDPOINTS = {
+      tokenInfoUrl: "https://oauth2.googleapis.com/tokeninfo",
+      oauth2AuthBaseUrl: "https://accounts.google.com/o/oauth2/v2/auth",
+      oauth2TokenUrl: "https://oauth2.googleapis.com/token",
+      oauth2RevokeUrl: "https://oauth2.googleapis.com/revoke",
+      oauth2FederatedSignonPemCertsUrl: "https://www.googleapis.com/oauth2/v1/certs",
+      oauth2FederatedSignonJwkCertsUrl: "https://www.googleapis.com/oauth2/v3/certs",
+      oauth2IapPublicKeyUrl: "https://www.gstatic.com/iap/verify/public_key"
+    };
     var OAuth2Client = class _OAuth2Client extends authclient_1.AuthClient {
       redirectUri;
       certificateCache = {};
@@ -61712,13 +61831,7 @@ var require_oauth2client = __commonJS({
         this._clientSecret = options.clientSecret || options.client_secret;
         this.redirectUri = options.redirectUri || options.redirect_uris?.[0];
         this.endpoints = {
-          tokenInfoUrl: "https://oauth2.googleapis.com/tokeninfo",
-          oauth2AuthBaseUrl: "https://accounts.google.com/o/oauth2/v2/auth",
-          oauth2TokenUrl: "https://oauth2.googleapis.com/token",
-          oauth2RevokeUrl: "https://oauth2.googleapis.com/revoke",
-          oauth2FederatedSignonPemCertsUrl: "https://www.googleapis.com/oauth2/v1/certs",
-          oauth2FederatedSignonJwkCertsUrl: "https://www.googleapis.com/oauth2/v3/certs",
-          oauth2IapPublicKeyUrl: "https://www.gstatic.com/iap/verify/public_key",
+          ...DEFAULT_ENDPOINTS,
           ...options.endpoints
         };
         this.clientAuthentication = options.clientAuthentication || ClientAuthentication.ClientSecretPost;
@@ -61741,6 +61854,17 @@ var require_oauth2client = __commonJS({
        */
       static DEFAULT_MAX_TOKEN_LIFETIME_SECS_ = 86400;
       /**
+       * Returns the configured endpoint URL for the given key, failing closed if a
+       * non-default universe is configured without an explicit override.
+       */
+      getEndpoint(key) {
+        const url = this.endpoints[key].toString();
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE && url === DEFAULT_ENDPOINTS[key].toString()) {
+          throw new RangeError(`Default ${key} endpoint is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}. Provide an explicit options.endpoints.${key} override.`);
+        }
+        return url;
+      }
+      /**
        * Generates URL for consent page landing.
        * @param opts Options.
        * @return URL to consent page.
@@ -61755,7 +61879,7 @@ var require_oauth2client = __commonJS({
         if (Array.isArray(opts.scope)) {
           opts.scope = opts.scope.join(" ");
         }
-        const rootUrl = this.endpoints.oauth2AuthBaseUrl.toString();
+        const rootUrl = this.getEndpoint("oauth2AuthBaseUrl");
         return rootUrl + "?" + querystring.stringify(opts);
       }
       generateCodeVerifier() {
@@ -61780,13 +61904,13 @@ var require_oauth2client = __commonJS({
       getToken(codeOrOptions, callback) {
         const options = typeof codeOrOptions === "string" ? { code: codeOrOptions } : codeOrOptions;
         if (callback) {
-          this.getTokenAsync(options).then((r2) => callback(null, r2.tokens, r2.res), (e2) => callback(e2, null, e2.response));
+          void this.getTokenAsync(options).then((r2) => callback(null, r2.tokens, r2.res), (e2) => callback(e2, null, e2.response));
         } else {
           return this.getTokenAsync(options);
         }
       }
       async getTokenAsync(options) {
-        const url = this.endpoints.oauth2TokenUrl.toString();
+        const url = this.getEndpoint("oauth2TokenUrl");
         const headers = new Headers();
         const values = {
           client_id: options.client_id || this._clientId,
@@ -61845,7 +61969,7 @@ var require_oauth2client = __commonJS({
         if (!refreshToken) {
           throw new Error("No refresh token is set.");
         }
-        const url = this.endpoints.oauth2TokenUrl.toString();
+        const url = this.getEndpoint("oauth2TokenUrl");
         const data = {
           refresh_token: refreshToken,
           client_id: this._clientId,
@@ -61878,7 +62002,7 @@ var require_oauth2client = __commonJS({
       }
       refreshAccessToken(callback) {
         if (callback) {
-          this.refreshAccessTokenAsync().then((r2) => callback(null, r2.credentials, r2.res), callback);
+          void this.refreshAccessTokenAsync().then((r2) => callback(null, r2.credentials, r2.res), callback);
         } else {
           return this.refreshAccessTokenAsync();
         }
@@ -61892,7 +62016,7 @@ var require_oauth2client = __commonJS({
       }
       getAccessToken(callback) {
         if (callback) {
-          this.getAccessTokenAsync().then((r2) => callback(null, r2.token, r2.res), callback);
+          void this.getAccessTokenAsync().then((r2) => callback(null, r2.token, r2.res), callback);
         } else {
           return this.getAccessTokenAsync();
         }
@@ -61994,26 +62118,29 @@ var require_oauth2client = __commonJS({
        * @param token The existing token to be revoked.
        */
       getRevokeTokenURL(token) {
-        const url = new URL(this.endpoints.oauth2RevokeUrl);
+        const url = new URL(this.getEndpoint("oauth2RevokeUrl"));
         url.searchParams.append("token", token);
         return url;
       }
       revokeToken(token, callback) {
+        if (callback) {
+          void this.revokeTokenAsync(token).then((r2) => callback(null, r2), callback);
+        } else {
+          return this.revokeTokenAsync(token);
+        }
+      }
+      async revokeTokenAsync(token) {
         const opts = {
           ..._OAuth2Client.RETRY_CONFIG,
           url: this.getRevokeTokenURL(token).toString(),
           method: "POST"
         };
         authclient_1.AuthClient.setMethodName(opts, "revokeToken");
-        if (callback) {
-          this.transporter.request(opts).then((r2) => callback(null, r2), callback);
-        } else {
-          return this.transporter.request(opts);
-        }
+        return this.transporter.request(opts);
       }
       revokeCredentials(callback) {
         if (callback) {
-          this.revokeCredentialsAsync().then((res) => callback(null, res), callback);
+          void this.revokeCredentialsAsync().then((res) => callback(null, res), callback);
         } else {
           return this.revokeCredentialsAsync();
         }
@@ -62029,7 +62156,7 @@ var require_oauth2client = __commonJS({
       }
       request(opts, callback) {
         if (callback) {
-          this.requestAsync(opts).then((r2) => callback(null, r2), (e2) => {
+          void this.requestAsync(opts).then((r2) => callback(null, r2), (e2) => {
             return callback(e2, e2.response);
           });
         } else {
@@ -62038,7 +62165,17 @@ var require_oauth2client = __commonJS({
       }
       async requestAsync(opts, reAuthRetried = false) {
         try {
-          const r2 = await this.getRequestMetadataAsync();
+          let requestUrl;
+          if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE && (opts.url || opts.baseURL)) {
+            const rawUrl = (opts.url || "").toString();
+            try {
+              const parsed = opts.baseURL ? new URL(rawUrl, opts.baseURL.toString()) : new URL(rawUrl);
+              requestUrl = `${parsed.origin}/`;
+            } catch {
+              requestUrl = rawUrl || opts.baseURL?.toString();
+            }
+          }
+          const r2 = await this.getRequestMetadataAsync(requestUrl);
           opts.headers = gaxios_1.Gaxios.mergeHeaders(opts.headers);
           this.addUserProjectAndAuthHeaders(opts.headers, r2.headers);
           if (this.apiKey) {
@@ -62072,7 +62209,7 @@ var require_oauth2client = __commonJS({
           throw new Error("This method accepts an options object as the first parameter, which includes the idToken, audience, and maxExpiry.");
         }
         if (callback) {
-          this.verifyIdTokenAsync(options).then((r2) => callback(null, r2), callback);
+          void this.verifyIdTokenAsync(options).then((r2) => callback(null, r2), callback);
         } else {
           return this.verifyIdTokenAsync(options);
         }
@@ -62081,8 +62218,9 @@ var require_oauth2client = __commonJS({
         if (!options.idToken) {
           throw new Error("The verifyIdToken method requires an ID Token");
         }
+        const audience = options.audience ?? this._clientId;
         const response = await this.getFederatedSignonCertsAsync();
-        const login = await this.verifySignedJwtWithCertsAsync(options.idToken, response.certs, options.audience, this.issuers, options.maxExpiry);
+        const login = await this.verifySignedJwtWithCertsAsync(options.idToken, response.certs, audience, this.issuers, options.maxExpiry);
         return login;
       }
       /**
@@ -62100,7 +62238,7 @@ var require_oauth2client = __commonJS({
             "content-type": "application/x-www-form-urlencoded;charset=UTF-8",
             authorization: `Bearer ${accessToken}`
           },
-          url: this.endpoints.tokenInfoUrl.toString()
+          url: this.getEndpoint("tokenInfoUrl")
         });
         const info2 = Object.assign({
           expiry_date: (/* @__PURE__ */ new Date()).getTime() + data.expires_in * 1e3,
@@ -62112,7 +62250,7 @@ var require_oauth2client = __commonJS({
       }
       getFederatedSignonCerts(callback) {
         if (callback) {
-          this.getFederatedSignonCertsAsync().then((r2) => callback(null, r2.certs, r2.res), callback);
+          void this.getFederatedSignonCertsAsync().then((r2) => callback(null, r2.certs, r2.res), callback);
         } else {
           return this.getFederatedSignonCertsAsync();
         }
@@ -62177,7 +62315,7 @@ var require_oauth2client = __commonJS({
       }
       getIapPublicKeys(callback) {
         if (callback) {
-          this.getIapPublicKeysAsync().then((r2) => callback(null, r2.pubkeys, r2.res), callback);
+          void this.getIapPublicKeysAsync().then((r2) => callback(null, r2.pubkeys, r2.res), callback);
         } else {
           return this.getIapPublicKeysAsync();
         }
@@ -63227,7 +63365,14 @@ var require_getCredentials = __commonJS({
         if (!privateKey || !clientEmail) {
           throw new errorWithCode_1.ErrorWithCode("private_key and client_email are required.", "MISSING_CREDENTIALS");
         }
-        return { privateKey, clientEmail };
+        const credentials = { privateKey, clientEmail };
+        if (body.private_key_id !== void 0) {
+          credentials.privateKeyId = body.private_key_id;
+        }
+        if (body.universe_domain !== void 0) {
+          credentials.universeDomain = body.universe_domain;
+        }
+        return credentials;
       }
     };
     var PemCredentialsProvider = class {
@@ -63291,6 +63436,7 @@ var require_tokenHandler = __commonJS({
     exports2.TokenHandler = void 0;
     var getToken_1 = require_getToken();
     var getCredentials_1 = require_getCredentials();
+    var authclient_1 = require_authclient();
     var TokenHandler = class {
       /** The cached access token. */
       token;
@@ -63320,6 +63466,12 @@ var require_tokenHandler = __commonJS({
           this.tokenOptions.key = credentials.privateKey;
           this.tokenOptions.email = credentials.clientEmail;
           this.tokenOptions.iss = this.tokenOptions.iss || credentials.clientEmail;
+          if (!this.tokenOptions.universeDomain && credentials.universeDomain) {
+            this.tokenOptions.universeDomain = credentials.universeDomain;
+          }
+        }
+        if (this.tokenOptions.universeDomain && this.tokenOptions.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`GoogleToken is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
         }
       }
       /**
@@ -63570,6 +63722,15 @@ var require_jwtaccess = __commonJS({
         if (cachedToken && cachedToken.expiration - now > this.eagerRefreshThresholdMillis) {
           return new Headers(cachedToken.headers);
         }
+        return this.mintToken(url, additionalClaims, scopes).headers;
+      }
+      /**
+       * Signs a fresh self-signed JWT and updates the cache.
+       *
+       * @internal
+       */
+      mintToken(url, additionalClaims, scopes) {
+        const key = this.getCachedKey(url, scopes);
         const iat = Math.floor(Date.now() / 1e3);
         const exp = _JWTAccess.getExpirationTime(iat);
         let defaultClaims;
@@ -63604,11 +63765,12 @@ var require_jwtaccess = __commonJS({
         const payload = Object.assign(defaultClaims, additionalClaims);
         const signedJWT = jws.sign({ header, payload, secret: this.key });
         const headers = new Headers({ authorization: `Bearer ${signedJWT}` });
+        const expiryDate = exp * 1e3;
         this.cache.set(key, {
-          expiration: exp * 1e3,
+          expiration: expiryDate,
           headers
         });
-        return headers;
+        return { token: signedJWT, expiryDate, headers };
       }
       /**
        * Returns an expiration time for the JWT token.
@@ -63641,7 +63803,7 @@ var require_jwtaccess = __commonJS({
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -63679,6 +63841,7 @@ var require_jwtclient = __commonJS({
     var jwtaccess_1 = require_jwtaccess();
     var oauth2client_1 = require_oauth2client();
     var authclient_1 = require_authclient();
+    var util_1 = require_util12();
     var JWT = class _JWT extends oauth2client_1.OAuth2Client {
       email;
       keyFile;
@@ -63690,9 +63853,14 @@ var require_jwtclient = __commonJS({
       subject;
       gtoken;
       additionalClaims;
+      /**
+       * Whether to use self-signed JWTs when scopes are set. Ignored in
+       * non-default universes, where self-signed JWTs are always used.
+       */
       useJWTAccessWithScope;
       defaultServicePath;
       access;
+      hasExplicitUniverseDomain;
       /**
        * JWT service account credentials.
        *
@@ -63709,6 +63877,7 @@ var require_jwtclient = __commonJS({
         this.scopes = options.scopes;
         this.subject = options.subject;
         this.additionalClaims = options.additionalClaims;
+        this.hasExplicitUniverseDomain = !!(0, util_1.originalOrCamelOptions)(options).get("universe_domain");
         this.credentials = { refresh_token: "jwt-placeholder", expiry_date: 1 };
       }
       /**
@@ -63719,7 +63888,54 @@ var require_jwtclient = __commonJS({
       createScoped(scopes) {
         const jwt = new _JWT(this);
         jwt.scopes = scopes;
+        jwt.hasExplicitUniverseDomain = this.hasExplicitUniverseDomain;
         return jwt;
+      }
+      assertNoDomainWideDelegationInNonDefaultUniverse() {
+        if (this.subject && this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`Service Account user is configured for the credential. Domain-wide delegation is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
+        }
+      }
+      assertNoIdTokenInNonDefaultUniverse() {
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          throw new RangeError(`ServiceAccountCredentials does not support getting an ID token in universes other than ${authclient_1.DEFAULT_UNIVERSE}.`);
+        }
+      }
+      get hasTargetAudience() {
+        return Boolean(this.additionalClaims && "target_audience" in this.additionalClaims && this.additionalClaims.target_audience);
+      }
+      getEffectiveUrl(url) {
+        return this.defaultServicePath ? `https://${this.defaultServicePath}/` : url ?? void 0;
+      }
+      applyCredentialUniverseDomain(universeDomain) {
+        if (!this.hasExplicitUniverseDomain && universeDomain) {
+          this.universeDomain = universeDomain;
+        }
+      }
+      async ensureKeyLoaded(jsonOnly = false) {
+        if (this.key || !this.keyFile) {
+          return;
+        }
+        if (jsonOnly && !this.keyFile.endsWith(".json")) {
+          return;
+        }
+        const creds = await (0, getCredentials_1.getCredentials)(this.keyFile);
+        this.key = creds.privateKey;
+        this.keyId = this.keyId || creds.privateKeyId;
+        this.email = this.email || creds.clientEmail;
+        this.applyCredentialUniverseDomain(creds.universeDomain);
+      }
+      getJwtAccess() {
+        if (!this.access) {
+          this.access = new jwtaccess_1.JWTAccess(this.email, this.key, this.keyId, this.eagerRefreshThresholdMillis);
+        }
+        return this.access;
+      }
+      async requestAsync(opts, reAuthRetried = false) {
+        if (!this.apiKey) {
+          await this.ensureKeyLoaded(true);
+        }
+        return super.requestAsync(opts, reAuthRetried);
       }
       /**
        * Obtains the metadata to be sent with the request.
@@ -63727,13 +63943,14 @@ var require_jwtclient = __commonJS({
        * @param url the URI being authorized.
        */
       async getRequestMetadataAsync(url) {
-        url = this.defaultServicePath ? `https://${this.defaultServicePath}/` : url;
-        const useSelfSignedJWT = !this.hasUserScopes() && url || this.useJWTAccessWithScope && this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
-        if (this.subject && this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
-          throw new RangeError(`Service Account user is configured for the credential. Domain-wide delegation is not supported in universes other than ${authclient_1.DEFAULT_UNIVERSE}`);
+        url = this.getEffectiveUrl(url);
+        if (!this.apiKey && (url || this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE)) {
+          await this.ensureKeyLoaded(true);
         }
+        const useSelfSignedJWT = !this.hasUserScopes() && url || this.useJWTAccessWithScope && this.hasAnyScopes() || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
+        this.assertNoDomainWideDelegationInNonDefaultUniverse();
         if (!this.apiKey && useSelfSignedJWT) {
-          if (this.additionalClaims && this.additionalClaims.target_audience) {
+          if (this.hasTargetAudience) {
             const { tokens } = await this.refreshToken();
             return {
               headers: this.addSharedMetadataHeaders(new Headers({
@@ -63741,9 +63958,8 @@ var require_jwtclient = __commonJS({
               }))
             };
           } else {
-            if (!this.access) {
-              this.access = new jwtaccess_1.JWTAccess(this.email, this.key, this.keyId, this.eagerRefreshThresholdMillis);
-            }
+            await this.ensureKeyLoaded();
+            const access2 = this.getJwtAccess();
             let scopes;
             if (this.hasUserScopes()) {
               scopes = this.scopes;
@@ -63751,7 +63967,7 @@ var require_jwtclient = __commonJS({
               scopes = this.defaultScopes;
             }
             const useScopes = this.useJWTAccessWithScope || this.universeDomain !== authclient_1.DEFAULT_UNIVERSE;
-            const headers = await this.access.getRequestHeaders(
+            const headers = await access2.getRequestHeaders(
               url ?? void 0,
               this.additionalClaims,
               // Scopes take precedent over audience for signing,
@@ -63772,6 +63988,9 @@ var require_jwtclient = __commonJS({
        * @param targetAudience the audience for the fetched ID token.
        */
       async fetchIdToken(targetAudience) {
+        await this.ensureKeyLoaded(true);
+        this.assertNoDomainWideDelegationInNonDefaultUniverse();
+        this.assertNoIdTokenInNonDefaultUniverse();
         const gtoken = new googleToken_1.GoogleToken({
           iss: this.email,
           sub: this.subject,
@@ -63779,7 +63998,8 @@ var require_jwtclient = __commonJS({
           keyFile: this.keyFile,
           key: this.key,
           additionalClaims: { target_audience: targetAudience },
-          transporter: this.transporter
+          transporter: this.transporter,
+          universeDomain: this.universeDomain
         });
         await gtoken.getToken({
           forceRefresh: true
@@ -63810,7 +64030,7 @@ var require_jwtclient = __commonJS({
       }
       authorize(callback) {
         if (callback) {
-          this.authorizeAsync().then((r2) => callback(null, r2), callback);
+          void this.authorizeAsync().then((r2) => callback(null, r2), callback);
         } else {
           return this.authorizeAsync();
         }
@@ -63822,8 +64042,10 @@ var require_jwtclient = __commonJS({
         }
         this.credentials = result.tokens;
         this.credentials.refresh_token = "jwt-placeholder";
-        this.key = this.gtoken.googleTokenOptions?.key;
-        this.email = this.gtoken.googleTokenOptions?.iss;
+        if (this.gtoken) {
+          this.key = this.gtoken.googleTokenOptions?.key;
+          this.email = this.gtoken.googleTokenOptions?.iss;
+        }
         return result.tokens;
       }
       /**
@@ -63832,6 +64054,21 @@ var require_jwtclient = __commonJS({
        * @private
        */
       async refreshTokenNoCache() {
+        await this.ensureKeyLoaded(this.universeDomain === authclient_1.DEFAULT_UNIVERSE);
+        if (this.universeDomain !== authclient_1.DEFAULT_UNIVERSE) {
+          this.assertNoDomainWideDelegationInNonDefaultUniverse();
+          if (this.hasTargetAudience) {
+            this.assertNoIdTokenInNonDefaultUniverse();
+          }
+          const { token: token2, expiryDate } = this.getJwtAccess().mintToken(this.getEffectiveUrl(), this.additionalClaims, this.hasUserScopes() ? this.scopes : this.defaultScopes);
+          const tokens2 = {
+            access_token: token2,
+            token_type: "Bearer",
+            expiry_date: expiryDate
+          };
+          this.emit("tokens", tokens2);
+          return { res: null, tokens: tokens2 };
+        }
         const gtoken = this.createGToken();
         const token = await gtoken.getToken({
           forceRefresh: this.isTokenExpiring()
@@ -63857,7 +64094,8 @@ var require_jwtclient = __commonJS({
             keyFile: this.keyFile,
             key: this.key,
             additionalClaims: this.additionalClaims,
-            transporter: this.transporter
+            transporter: this.transporter,
+            universeDomain: this.universeDomain
           });
         }
         return this.gtoken;
@@ -63885,11 +64123,11 @@ var require_jwtclient = __commonJS({
         this.keyId = json.private_key_id;
         this.projectId = json.project_id;
         this.quotaProjectId = json.quota_project_id;
-        this.universeDomain = json.universe_domain || this.universeDomain;
+        this.applyCredentialUniverseDomain(json.universe_domain);
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -63986,7 +64224,7 @@ var require_refreshclient = __commonJS({
       async fetchIdToken(targetAudience) {
         const opts = {
           ..._UserRefreshClient.RETRY_CONFIG,
-          url: this.endpoints.oauth2TokenUrl,
+          url: this.getEndpoint("oauth2TokenUrl"),
           method: "POST",
           data: new URLSearchParams({
             client_id: this._clientId,
@@ -64031,7 +64269,7 @@ var require_refreshclient = __commonJS({
       }
       fromStream(inputStream, callback) {
         if (callback) {
-          this.fromStreamAsync(inputStream).then(() => callback(), callback);
+          void this.fromStreamAsync(inputStream).then(() => callback(), callback);
         } else {
           return this.fromStreamAsync(inputStream);
         }
@@ -64155,7 +64393,6 @@ var require_impersonated = __commonJS({
        * @returns A {@link SignBlobResponse} denoting the keyID and signedBlob in base64 string
        */
       async sign(blobToSign) {
-        await this.sourceClient.getAccessToken();
         const name = `projects/-/serviceAccounts/${this.targetPrincipal}`;
         const u = `${this.endpoint}/v1/${name}:signBlob`;
         const body = {
@@ -64179,7 +64416,6 @@ var require_impersonated = __commonJS({
        */
       async refreshToken() {
         try {
-          await this.sourceClient.getAccessToken();
           const name = "projects/-/serviceAccounts/" + this.targetPrincipal;
           const u = `${this.endpoint}/v1/${name}:generateAccessToken`;
           const body = {
@@ -64228,7 +64464,6 @@ var require_impersonated = __commonJS({
        * @return an OpenID Connect ID token
        */
       async fetchIdToken(targetAudience, options) {
-        await this.sourceClient.getAccessToken();
         const name = `projects/-/serviceAccounts/${this.targetPrincipal}`;
         const u = `${this.endpoint}/v1/${name}:generateIdToken`;
         const body = {
@@ -66546,10 +66781,23 @@ var require_gdchclient = __commonJS({
         const encodedSignature = this.base64UrlEncode(signature);
         return `${signingInput}.${encodedSignature}`;
       }
+      isHostOrSubdomain(hostname, domain) {
+        return hostname === domain || hostname.endsWith(`.${domain}`);
+      }
       async requestAsync(opts, retry = false) {
         if (this.caCertPath && !opts.agent) {
           const url = (opts.url || "").toString();
-          if (!url.includes("googleapis.com") && !url.includes("google.com")) {
+          let isPublicGoogleHost = false;
+          if (url || opts.baseURL) {
+            try {
+              const parsedUrl = opts.baseURL ? new URL(url, opts.baseURL.toString()) : new URL(url);
+              const hostname = parsedUrl.hostname.toLowerCase().replace(/\.$/, "");
+              isPublicGoogleHost = !this.isHostOrSubdomain(hostname, "gdch.google.com") && !this.isHostOrSubdomain(hostname, "gdc.google.com") && (this.isHostOrSubdomain(hostname, "googleapis.com") || this.isHostOrSubdomain(hostname, "google.com"));
+            } catch {
+              isPublicGoogleHost = false;
+            }
+          }
+          if (!isPublicGoogleHost) {
             opts.agent = await this.getCaAgent();
           }
         }
@@ -66681,6 +66929,7 @@ var require_googleauth = __commonJS({
        * A pending {@link AuthClient}. Used for concurrent {@link GoogleAuth.getClient} calls.
        */
       #pendingAuthClient = null;
+      #loadedJsonContent = /* @__PURE__ */ new WeakMap();
       /**
        * Scopes populated by the client library by default. We differentiate between
        * these and user defined scopes when deciding whether to use a self-signed JWT.
@@ -66744,9 +66993,9 @@ var require_googleauth = __commonJS({
        *
        * @returns Promise that resolves with project id (or `null`)
        */
-      async getProjectIdOptional() {
+      async getProjectIdOptional(pendingCredential) {
         try {
-          return await this.getProjectId();
+          return await this.getProjectIdAsync(pendingCredential);
         } catch (e2) {
           if (e2 instanceof Error && e2.message === exports2.GoogleAuthExceptionMessages.NO_PROJECT_ID_FOUND) {
             return null;
@@ -66766,13 +67015,19 @@ var require_googleauth = __commonJS({
        *
        * @returns projectId
        */
-      async findAndCacheProjectId() {
+      async findAndCacheProjectId(pendingCredential) {
         let projectId = null;
+        let activeCredential = pendingCredential || this.cachedCredential || void 0;
         projectId ||= await this.getProductionProjectId();
-        projectId ||= await this.getFileProjectId();
+        if (!projectId) {
+          if (!activeCredential && !this.keyFilename) {
+            activeCredential = await this._tryGetApplicationCredentialsFromEnvironmentVariable({ ...this.clientOptions }, false);
+          }
+          projectId ||= await this.getFileProjectId(activeCredential);
+        }
         projectId ||= await this.getDefaultServiceProjectId();
         projectId ||= await this.getGCEProjectId();
-        projectId ||= await this.getExternalAccountClientProjectId();
+        projectId ||= await this.getExternalAccountClientProjectId(activeCredential);
         if (projectId) {
           this._cachedProjectId = projectId;
           return projectId;
@@ -66780,12 +67035,15 @@ var require_googleauth = __commonJS({
           throw new Error(exports2.GoogleAuthExceptionMessages.NO_PROJECT_ID_FOUND);
         }
       }
-      async getProjectIdAsync() {
+      async getProjectIdAsync(pendingCredential) {
         if (this._cachedProjectId) {
           return this._cachedProjectId;
         }
         if (!this._findProjectIdPromise) {
-          this._findProjectIdPromise = this.findAndCacheProjectId();
+          this._findProjectIdPromise = this.findAndCacheProjectId(pendingCredential).catch((e2) => {
+            this._findProjectIdPromise = void 0;
+            throw e2;
+          });
         }
         return this._findProjectIdPromise;
       }
@@ -66822,8 +67080,12 @@ var require_googleauth = __commonJS({
         let universeDomain = (0, util_1.originalOrCamelOptions)(this.clientOptions).get("universe_domain");
         try {
           universeDomain ??= (await this.getClient()).universeDomain;
-        } catch {
-          universeDomain ??= authclient_1.DEFAULT_UNIVERSE;
+        } catch (e2) {
+          if (e2 instanceof Error && e2.message === exports2.GoogleAuthExceptionMessages.NO_ADC_FOUND) {
+            universeDomain = authclient_1.DEFAULT_UNIVERSE;
+          } else {
+            throw e2;
+          }
         }
         return universeDomain;
       }
@@ -66851,17 +67113,14 @@ var require_googleauth = __commonJS({
         if (this.cachedCredential) {
           return await this.#prepareAndCacheClient(this.cachedCredential, null);
         }
-        let credential;
-        credential = await this._tryGetApplicationCredentialsFromEnvironmentVariable(options);
-        if (credential) {
-          if (credential instanceof jwtclient_1.JWT) {
-            credential.scopes = this.scopes;
-          } else if (credential instanceof baseexternalclient_1.BaseExternalAccountClient) {
-            credential.scopes = this.getAnyScopes();
-          }
-          return await this.#prepareAndCacheClient(credential);
+        const mergedOptions = {
+          ...this.clientOptions,
+          ...options
+        };
+        if (options?.universeDomain && !options.universe_domain) {
+          delete mergedOptions.universe_domain;
         }
-        credential = await this._tryGetApplicationCredentialsFromWellKnownFile(options);
+        const credential = await this._tryGetApplicationCredentialsFromEnvironmentVariable(mergedOptions, false) || await this._tryGetApplicationCredentialsFromWellKnownFile(mergedOptions, false);
         if (credential) {
           if (credential instanceof jwtclient_1.JWT) {
             credential.scopes = this.scopes;
@@ -66871,15 +67130,19 @@ var require_googleauth = __commonJS({
           return await this.#prepareAndCacheClient(credential);
         }
         if (await this._checkIsGCE()) {
-          options.scopes = this.getAnyScopes();
-          return await this.#prepareAndCacheClient(new computeclient_1.Compute(options));
+          mergedOptions.scopes = this.getAnyScopes();
+          return await this.#prepareAndCacheClient(new computeclient_1.Compute(mergedOptions));
         }
         throw new Error(exports2.GoogleAuthExceptionMessages.NO_ADC_FOUND);
       }
       async #prepareAndCacheClient(credential, quotaProjectIdOverride = process.env["GOOGLE_CLOUD_QUOTA_PROJECT"] || null) {
-        const projectId = await this.getProjectIdOptional();
+        const projectId = await this.getProjectIdOptional(credential);
         if (quotaProjectIdOverride) {
           credential.quotaProjectId = quotaProjectIdOverride;
+        }
+        const loadedJson = this.#loadedJsonContent.get(credential);
+        if (loadedJson) {
+          this.jsonContent = loadedJson;
         }
         this.cachedCredential = credential;
         return { credential, projectId };
@@ -66903,13 +67166,13 @@ var require_googleauth = __commonJS({
        * @returns Promise that resolves with the OAuth2Client or null.
        * @api private
        */
-      async _tryGetApplicationCredentialsFromEnvironmentVariable(options) {
+      async _tryGetApplicationCredentialsFromEnvironmentVariable(options, cacheCredential = true) {
         const credentialsPath = process.env["GOOGLE_APPLICATION_CREDENTIALS"] || process.env["google_application_credentials"];
         if (!credentialsPath || credentialsPath.length === 0) {
           return null;
         }
         try {
-          return await this._getApplicationCredentialsFromFilePath(credentialsPath, options);
+          return await this._getApplicationCredentialsFromFilePath(credentialsPath, options, cacheCredential);
         } catch (e2) {
           if (e2 instanceof Error) {
             e2.message = `Unable to read the credential file specified by the GOOGLE_APPLICATION_CREDENTIALS environment variable: ${e2.message}`;
@@ -66922,7 +67185,7 @@ var require_googleauth = __commonJS({
        * @return Promise that resolves with the OAuth2Client or null.
        * @api private
        */
-      async _tryGetApplicationCredentialsFromWellKnownFile(options) {
+      async _tryGetApplicationCredentialsFromWellKnownFile(options, cacheCredential = true) {
         let configDir = process.env["CLOUDSDK_CONFIG"];
         if (!configDir) {
           if (this._isWindows()) {
@@ -66943,7 +67206,7 @@ var require_googleauth = __commonJS({
         if (!fs3.existsSync(location)) {
           return null;
         }
-        const client = await this._getApplicationCredentialsFromFilePath(location, options);
+        const client = await this._getApplicationCredentialsFromFilePath(location, options, cacheCredential);
         return client;
       }
       /**
@@ -66952,7 +67215,7 @@ var require_googleauth = __commonJS({
        * @returns Promise that resolves with the OAuth2Client
        * @api private
        */
-      async _getApplicationCredentialsFromFilePath(filePath, options = {}) {
+      async _getApplicationCredentialsFromFilePath(filePath, options = {}, cacheCredential = true) {
         if (!filePath || filePath.length === 0) {
           throw new Error("The file path is invalid.");
         }
@@ -66968,6 +67231,9 @@ var require_googleauth = __commonJS({
           throw err;
         }
         const readStream = fs3.createReadStream(filePath);
+        if (!cacheCredential) {
+          return this.fromStreamAsync(readStream, options, true, false);
+        }
         return (0, util_1.suppressAdcWarning)(() => this.fromStream(readStream, options));
       }
       /**
@@ -66997,8 +67263,10 @@ var require_googleauth = __commonJS({
           throw new RangeError(`Cannot extract target principal from ${json.service_account_impersonation_url}`);
         }
         const targetScopes = (this.scopes || json.scopes || this.defaultScopes) ?? [];
+        const endpoint = new URL(json.service_account_impersonation_url).origin;
         return new impersonated_1.Impersonated({
           ...json,
+          endpoint,
           sourceClient,
           targetPrincipal,
           targetScopes: Array.isArray(targetScopes) ? targetScopes : [targetScopes]
@@ -67112,7 +67380,7 @@ var require_googleauth = __commonJS({
           return this.fromStreamAsync(inputStream, options, isADC);
         }
       }
-      fromStreamAsync(inputStream, options, isADC = false) {
+      fromStreamAsync(inputStream, options, isADC = false, cacheCredential = true) {
         return new Promise((resolve, reject) => {
           if (!inputStream) {
             throw new Error("Must pass in a stream containing the Google auth settings.");
@@ -67122,7 +67390,15 @@ var require_googleauth = __commonJS({
             try {
               try {
                 const data = JSON.parse(chunks.join(""));
-                const r2 = isADC ? (0, util_1.suppressAdcWarning)(() => this._cacheClientFromJSON(data, options)) : this._cacheClientFromJSON(data, options);
+                const createClient = () => {
+                  if (cacheCredential) {
+                    return this._cacheClientFromJSON(data, options);
+                  }
+                  const client = (0, util_1.suppressFromJsonWarning)(() => this.fromJSON(data, options));
+                  this.#loadedJsonContent.set(client, data);
+                  return client;
+                };
+                const r2 = isADC ? (0, util_1.suppressAdcWarning)(createClient) : createClient();
                 return resolve(r2);
               } catch (err) {
                 if (!this.keyFilename)
@@ -67131,7 +67407,9 @@ var require_googleauth = __commonJS({
                   ...this.clientOptions,
                   keyFile: this.keyFilename
                 });
-                this.cachedCredential = client;
+                if (cacheCredential) {
+                  this.cachedCredential = client;
+                }
                 this.setGapicJWTValues(client);
                 return resolve(client);
               }
@@ -67194,9 +67472,10 @@ var require_googleauth = __commonJS({
        * Loads the project id from the GOOGLE_APPLICATION_CREDENTIALS json file.
        * @api private
        */
-      async getFileProjectId() {
-        if (this.cachedCredential) {
-          return this.cachedCredential.projectId;
+      async getFileProjectId(pendingCredential) {
+        const activeCredential = pendingCredential || this.cachedCredential;
+        if (activeCredential) {
+          return activeCredential.projectId;
         }
         if (this.keyFilename) {
           const creds = await this.getClient();
@@ -67204,7 +67483,10 @@ var require_googleauth = __commonJS({
             return creds.projectId;
           }
         }
-        const r2 = await this._tryGetApplicationCredentialsFromEnvironmentVariable();
+        if (pendingCredential === null) {
+          return null;
+        }
+        const r2 = await this._tryGetApplicationCredentialsFromEnvironmentVariable({ ...this.clientOptions }, false);
         if (r2) {
           return r2.projectId;
         } else {
@@ -67214,7 +67496,11 @@ var require_googleauth = __commonJS({
       /**
        * Gets the project ID from external account client if available.
        */
-      async getExternalAccountClientProjectId() {
+      async getExternalAccountClientProjectId(pendingCredential) {
+        const activeCredential = pendingCredential || this.cachedCredential;
+        if (activeCredential instanceof baseexternalclient_1.BaseExternalAccountClient) {
+          return await activeCredential.getProjectId();
+        }
         if (!this.jsonContent || this.jsonContent.type !== baseexternalclient_1.EXTERNAL_ACCOUNT_TYPE) {
           return null;
         }
@@ -67498,6 +67784,7 @@ var require_downscopedclient = __commonJS({
     var stream = require("stream");
     var authclient_1 = require_authclient();
     var sts = require_stscredentials();
+    var util_1 = require_util12();
     var STS_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange";
     var STS_REQUEST_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
     var STS_SUBJECT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:access_token";
@@ -67507,7 +67794,11 @@ var require_downscopedclient = __commonJS({
       authClient;
       credentialAccessBoundary;
       cachedDownscopedAccessToken;
-      stsCredential;
+      get stsCredential() {
+        return new sts.StsCredentials({
+          tokenExchangeEndpoint: `https://sts.${this.universeDomain}/v1/token`
+        });
+      }
       /**
        * Instantiates a downscoped client object using the provided source
        * AuthClient and credential access boundary rules.
@@ -67542,9 +67833,9 @@ var require_downscopedclient = __commonJS({
             throw new Error("At least one permission should be defined in access boundary rules.");
           }
         }
-        this.stsCredential = new sts.StsCredentials({
-          tokenExchangeEndpoint: `https://sts.${this.universeDomain}/v1/token`
-        });
+        const explicitUniverseDomain = options instanceof authclient_1.AuthClient ? void 0 : (0, util_1.originalOrCamelOptions)(options).get("universe_domain");
+        this.universeDomain = explicitUniverseDomain || this.authClient.universeDomain || authclient_1.DEFAULT_UNIVERSE;
+        this.assertMatchingUniverseDomain();
         this.cachedDownscopedAccessToken = null;
       }
       /**
@@ -67587,7 +67878,7 @@ var require_downscopedclient = __commonJS({
       }
       request(opts, callback) {
         if (callback) {
-          this.requestAsync(opts).then((r2) => callback(null, r2), (e2) => {
+          void this.requestAsync(opts).then((r2) => callback(null, r2), (e2) => {
             return callback(e2, e2.response);
           });
         } else {
@@ -67623,6 +67914,12 @@ var require_downscopedclient = __commonJS({
         }
         return response;
       }
+      assertMatchingUniverseDomain() {
+        const sourceUniverse = this.authClient.universeDomain || authclient_1.DEFAULT_UNIVERSE;
+        if (sourceUniverse !== this.universeDomain) {
+          throw new RangeError(`Universe domain ${sourceUniverse} in source credentials does not match ${this.universeDomain} universe domain set for downscoped credentials.`);
+        }
+      }
       /**
        * Forces token refresh, even if unexpired tokens are currently cached.
        * GCP access tokens are retrieved from authclient object/source credential.
@@ -67631,7 +67928,9 @@ var require_downscopedclient = __commonJS({
        * @return A promise that resolves with the fresh downscoped access token.
        */
       async refreshAccessTokenAsync() {
+        this.assertMatchingUniverseDomain();
         const subjectToken = (await this.authClient.getAccessToken()).token;
+        this.assertMatchingUniverseDomain();
         const stsCredentialsOptions = {
           grantType: STS_GRANT_TYPE,
           requestedTokenType: STS_REQUEST_TOKEN_TYPE,
@@ -68287,25 +68586,17 @@ var require_util13 = __commonJS({
   "node_modules/google-gax/build/src/util.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.DEPTH_TO_CHECK = exports2.ignoredClientHeaderTokens = exports2.preConnectionCodes = exports2.genericClasses = exports2.redirectCodes = exports2.decodeCodes = exports2.requestBodyCodes = exports2.requestCodes = exports2.connectionCodes = exports2.decodeAnyProtosInArray = exports2.decodeProtobufAny = exports2.getProtoNameFromFullName = void 0;
-    exports2.checkTelemetryEnabled = checkTelemetryEnabled;
+    exports2.ignoredClientHeaderTokens = exports2.decodeAnyProtosInArray = exports2.decodeProtobufAny = exports2.getProtoNameFromFullName = void 0;
     exports2.camelToSnakeCase = camelToSnakeCase;
     exports2.toCamelCase = toCamelCase;
     exports2.toLowerCamelCase = toLowerCamelCase;
     exports2.makeUUID = makeUUID;
+    exports2.shouldSkipUniverseValidation = shouldSkipUniverseValidation;
+    exports2.resolveUniverseDomain = resolveUniverseDomain;
+    var google_auth_library_1 = require_src8();
     var PROTO_TYPE_PREFIX = "type.googleapis.com/";
     var NUM_OF_PARTS_IN_PROTO_TYPE_NAME = 2;
     var randomUUID = () => globalThis.crypto?.randomUUID() || require("crypto").randomUUID();
-    function checkTelemetryEnabled(settings) {
-      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
-      const envOptIn = env.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
-      if (envOptIn !== void 0 && envOptIn !== "") {
-        const lower2 = envOptIn.toLowerCase();
-        return lower2 === "true" || lower2 === "1";
-      }
-      const clientOptIn = Boolean(settings?.enableTelemetryTracing || settings?.otherArgs?.enableTelemetryTracing);
-      return clientOptIn && settings?.otherArgs?.internalTelemetryInfo !== void 0;
-    }
     function words(str, normalize = false) {
       if (normalize) {
         str = str.replace(/([A-Z])([A-Z]+)([A-Z])/g, (str2) => {
@@ -68396,72 +68687,1875 @@ var require_util13 = __commonJS({
       return protoListDecoded;
     };
     exports2.decodeAnyProtosInArray = decodeAnyProtosInArray;
-    exports2.connectionCodes = [
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ENETDOWN",
-      "EPIPE",
-      "UND_ERR_CONNECT_TIMEOUT",
-      "UND_ERR_SOCKET",
-      "CERT_HAS_EXPIRED",
-      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-      "DEPTH_ZERO_SELF_SIGNED_CERT",
-      "SELF_SIGNED_CERT_IN_CHAIN",
-      "ERR_TLS_CERT_ALTNAME_INVALID",
-      "UNABLE_TO_GET_ISSUER_CERT"
-    ];
-    exports2.requestCodes = [
-      "ERR_INVALID_ARG_TYPE",
-      "ERR_INVALID_URL",
-      "ERR_HTTP_INVALID_HEADER_VALUE",
-      "ERR_INVALID_HTTP_TOKEN",
-      "ERR_INVALID_PROTOCOL",
-      "ERR_INVALID_ARG_VALUE"
-    ];
-    exports2.requestBodyCodes = [
-      "ERR_STREAM_WRITE_AFTER_END",
-      "ERR_STREAM_DESTROYED",
-      "ERR_STREAM_ALREADY_FINISHED",
-      "ERR_STREAM_CANNOT_PIPE",
-      "ERR_STREAM_NULL_VALUES",
-      "ERR_STREAM_PREMATURE_CLOSE"
-    ];
-    exports2.decodeCodes = ["ERR_BUFFER_OUT_OF_BOUNDS"];
-    exports2.redirectCodes = [
-      "ERR_TOO_MANY_REDIRECTS",
-      "ERR_FR_TOO_MANY_REDIRECTS"
-    ];
-    exports2.genericClasses = [
-      "Error",
-      "GoogleError",
-      "Object",
-      "DOMException"
-    ];
-    exports2.preConnectionCodes = [
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "EHOSTUNREACH",
-      "ENETUNREACH",
-      "ERR_INVALID_ARG_TYPE",
-      "ERR_INVALID_URL"
-    ];
     exports2.ignoredClientHeaderTokens = [
       "gl-node",
       "gl-web",
       "grpc",
+      "grpc-web",
       "rest",
       "gax",
       "auth",
       "gapic",
       "gccl"
     ];
-    exports2.DEPTH_TO_CHECK = 10;
+    function shouldSkipUniverseValidation(credential) {
+      return credential instanceof google_auth_library_1.Compute || credential instanceof google_auth_library_1.PassThroughClient || typeof credential === "object" && credential !== null && (credential.constructor?.name === "Compute" || credential.constructor?.name === "PassThroughClient");
+    }
+    function resolveUniverseDomain(universeDomain, universeDomainSnake) {
+      if (universeDomain !== void 0 && universeDomainSnake !== void 0 && universeDomain !== universeDomainSnake) {
+        throw new Error("Please set either universe_domain or universeDomain, but not both.");
+      }
+      const configured = universeDomain ?? universeDomainSnake;
+      if (configured !== void 0) {
+        if (!configured) {
+          throw new Error("The universe domain cannot be empty.");
+        }
+        return configured;
+      }
+      const envUniverseDomain = typeof process === "object" && typeof process.env === "object" ? process.env["GOOGLE_CLOUD_UNIVERSE_DOMAIN"] : void 0;
+      return envUniverseDomain || google_auth_library_1.DEFAULT_UNIVERSE;
+    }
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/version.js
+var VERSION;
+var init_version = __esm({
+  "node_modules/@opentelemetry/api/build/esm/version.js"() {
+    VERSION = "1.9.1";
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/internal/semver.js
+function _makeCompatibilityCheck(ownVersion) {
+  const acceptedVersions = /* @__PURE__ */ new Set([ownVersion]);
+  const rejectedVersions = /* @__PURE__ */ new Set();
+  const myVersionMatch = ownVersion.match(re);
+  if (!myVersionMatch) {
+    return () => false;
+  }
+  const ownVersionParsed = {
+    major: +myVersionMatch[1],
+    minor: +myVersionMatch[2],
+    patch: +myVersionMatch[3],
+    prerelease: myVersionMatch[4]
+  };
+  if (ownVersionParsed.prerelease != null) {
+    return function isExactmatch(globalVersion) {
+      return globalVersion === ownVersion;
+    };
+  }
+  function _reject(v) {
+    rejectedVersions.add(v);
+    return false;
+  }
+  function _accept(v) {
+    acceptedVersions.add(v);
+    return true;
+  }
+  return function isCompatible2(globalVersion) {
+    if (acceptedVersions.has(globalVersion)) {
+      return true;
+    }
+    if (rejectedVersions.has(globalVersion)) {
+      return false;
+    }
+    const globalVersionMatch = globalVersion.match(re);
+    if (!globalVersionMatch) {
+      return _reject(globalVersion);
+    }
+    const globalVersionParsed = {
+      major: +globalVersionMatch[1],
+      minor: +globalVersionMatch[2],
+      patch: +globalVersionMatch[3],
+      prerelease: globalVersionMatch[4]
+    };
+    if (globalVersionParsed.prerelease != null) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major !== globalVersionParsed.major) {
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.major === 0) {
+      if (ownVersionParsed.minor === globalVersionParsed.minor && ownVersionParsed.patch <= globalVersionParsed.patch) {
+        return _accept(globalVersion);
+      }
+      return _reject(globalVersion);
+    }
+    if (ownVersionParsed.minor <= globalVersionParsed.minor) {
+      return _accept(globalVersion);
+    }
+    return _reject(globalVersion);
+  };
+}
+var re, isCompatible;
+var init_semver = __esm({
+  "node_modules/@opentelemetry/api/build/esm/internal/semver.js"() {
+    init_version();
+    re = /^(\d+)\.(\d+)\.(\d+)(-(.+))?$/;
+    isCompatible = _makeCompatibilityCheck(VERSION);
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/internal/global-utils.js
+function registerGlobal(type, instance, diag3, allowOverride = false) {
+  var _a;
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY] = (_a = _global[GLOBAL_OPENTELEMETRY_API_KEY]) !== null && _a !== void 0 ? _a : {
+    version: VERSION
+  };
+  if (!allowOverride && api[type]) {
+    const err = new Error(`@opentelemetry/api: Attempted duplicate registration of API: ${type}`);
+    diag3.error(err.stack || err.message);
+    return false;
+  }
+  if (api.version !== VERSION) {
+    const err = new Error(`@opentelemetry/api: Registration of version v${api.version} for ${type} does not match previously registered API v${VERSION}`);
+    diag3.error(err.stack || err.message);
+    return false;
+  }
+  api[type] = instance;
+  diag3.debug(`@opentelemetry/api: Registered a global for ${type} v${VERSION}.`);
+  return true;
+}
+function getGlobal(type) {
+  var _a, _b;
+  const globalVersion = (_a = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _a === void 0 ? void 0 : _a.version;
+  if (!globalVersion || !isCompatible(globalVersion)) {
+    return;
+  }
+  return (_b = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _b === void 0 ? void 0 : _b[type];
+}
+function unregisterGlobal(type, diag3) {
+  diag3.debug(`@opentelemetry/api: Unregistering a global for ${type} v${VERSION}.`);
+  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY];
+  if (api) {
+    delete api[type];
+  }
+}
+var major, GLOBAL_OPENTELEMETRY_API_KEY, _global;
+var init_global_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/internal/global-utils.js"() {
+    init_version();
+    init_semver();
+    major = VERSION.split(".")[0];
+    GLOBAL_OPENTELEMETRY_API_KEY = /* @__PURE__ */ Symbol.for(`opentelemetry.js.api.${major}`);
+    _global = typeof globalThis === "object" ? globalThis : typeof self === "object" ? self : typeof window === "object" ? window : typeof global === "object" ? global : {};
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js
+function logProxy(funcName, namespace, args) {
+  const logger = getGlobal("diag");
+  if (!logger) {
+    return;
+  }
+  return logger[funcName](namespace, ...args);
+}
+var DiagComponentLogger;
+var init_ComponentLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js"() {
+    init_global_utils();
+    DiagComponentLogger = class {
+      constructor(props) {
+        this._namespace = props.namespace || "DiagComponentLogger";
+      }
+      debug(...args) {
+        return logProxy("debug", this._namespace, args);
+      }
+      error(...args) {
+        return logProxy("error", this._namespace, args);
+      }
+      info(...args) {
+        return logProxy("info", this._namespace, args);
+      }
+      warn(...args) {
+        return logProxy("warn", this._namespace, args);
+      }
+      verbose(...args) {
+        return logProxy("verbose", this._namespace, args);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/types.js
+var DiagLogLevel;
+var init_types = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/types.js"() {
+    (function(DiagLogLevel2) {
+      DiagLogLevel2[DiagLogLevel2["NONE"] = 0] = "NONE";
+      DiagLogLevel2[DiagLogLevel2["ERROR"] = 30] = "ERROR";
+      DiagLogLevel2[DiagLogLevel2["WARN"] = 50] = "WARN";
+      DiagLogLevel2[DiagLogLevel2["INFO"] = 60] = "INFO";
+      DiagLogLevel2[DiagLogLevel2["DEBUG"] = 70] = "DEBUG";
+      DiagLogLevel2[DiagLogLevel2["VERBOSE"] = 80] = "VERBOSE";
+      DiagLogLevel2[DiagLogLevel2["ALL"] = 9999] = "ALL";
+    })(DiagLogLevel || (DiagLogLevel = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js
+function createLogLevelDiagLogger(maxLevel, logger) {
+  if (maxLevel < DiagLogLevel.NONE) {
+    maxLevel = DiagLogLevel.NONE;
+  } else if (maxLevel > DiagLogLevel.ALL) {
+    maxLevel = DiagLogLevel.ALL;
+  }
+  logger = logger || {};
+  function _filterFunc(funcName, theLevel) {
+    const theFunc = logger[funcName];
+    if (typeof theFunc === "function" && maxLevel >= theLevel) {
+      return theFunc.bind(logger);
+    }
+    return function() {
+    };
+  }
+  return {
+    error: _filterFunc("error", DiagLogLevel.ERROR),
+    warn: _filterFunc("warn", DiagLogLevel.WARN),
+    info: _filterFunc("info", DiagLogLevel.INFO),
+    debug: _filterFunc("debug", DiagLogLevel.DEBUG),
+    verbose: _filterFunc("verbose", DiagLogLevel.VERBOSE)
+  };
+}
+var init_logLevelLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js"() {
+    init_types();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/diag.js
+var API_NAME, DiagAPI;
+var init_diag = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/diag.js"() {
+    init_ComponentLogger();
+    init_logLevelLogger();
+    init_types();
+    init_global_utils();
+    API_NAME = "diag";
+    DiagAPI = class _DiagAPI {
+      /** Get the singleton instance of the DiagAPI API */
+      static instance() {
+        if (!this._instance) {
+          this._instance = new _DiagAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Private internal constructor
+       * @private
+       */
+      constructor() {
+        function _logProxy(funcName) {
+          return function(...args) {
+            const logger = getGlobal("diag");
+            if (!logger)
+              return;
+            return logger[funcName](...args);
+          };
+        }
+        const self2 = this;
+        const setLogger = (logger, optionsOrLogLevel = { logLevel: DiagLogLevel.INFO }) => {
+          var _a, _b, _c;
+          if (logger === self2) {
+            const err = new Error("Cannot use diag as the logger for itself. Please use a DiagLogger implementation like ConsoleDiagLogger or a custom implementation");
+            self2.error((_a = err.stack) !== null && _a !== void 0 ? _a : err.message);
+            return false;
+          }
+          if (typeof optionsOrLogLevel === "number") {
+            optionsOrLogLevel = {
+              logLevel: optionsOrLogLevel
+            };
+          }
+          const oldLogger = getGlobal("diag");
+          const newLogger = createLogLevelDiagLogger((_b = optionsOrLogLevel.logLevel) !== null && _b !== void 0 ? _b : DiagLogLevel.INFO, logger);
+          if (oldLogger && !optionsOrLogLevel.suppressOverrideMessage) {
+            const stack = (_c = new Error().stack) !== null && _c !== void 0 ? _c : "<failed to generate stacktrace>";
+            oldLogger.warn(`Current logger will be overwritten from ${stack}`);
+            newLogger.warn(`Current logger will overwrite one already registered from ${stack}`);
+          }
+          return registerGlobal("diag", newLogger, self2, true);
+        };
+        self2.setLogger = setLogger;
+        self2.disable = () => {
+          unregisterGlobal(API_NAME, self2);
+        };
+        self2.createComponentLogger = (options) => {
+          return new DiagComponentLogger(options);
+        };
+        self2.verbose = _logProxy("verbose");
+        self2.debug = _logProxy("debug");
+        self2.info = _logProxy("info");
+        self2.warn = _logProxy("warn");
+        self2.error = _logProxy("error");
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js
+var BaggageImpl;
+var init_baggage_impl = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js"() {
+    BaggageImpl = class _BaggageImpl {
+      constructor(entries) {
+        this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
+      }
+      getEntry(key) {
+        const entry = this._entries.get(key);
+        if (!entry) {
+          return void 0;
+        }
+        return Object.assign({}, entry);
+      }
+      getAllEntries() {
+        return Array.from(this._entries.entries());
+      }
+      setEntry(key, entry) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        newBaggage._entries.set(key, entry);
+        return newBaggage;
+      }
+      removeEntry(key) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        newBaggage._entries.delete(key);
+        return newBaggage;
+      }
+      removeEntries(...keys) {
+        const newBaggage = new _BaggageImpl(this._entries);
+        for (const key of keys) {
+          newBaggage._entries.delete(key);
+        }
+        return newBaggage;
+      }
+      clear() {
+        return new _BaggageImpl();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js
+var baggageEntryMetadataSymbol;
+var init_symbol = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js"() {
+    baggageEntryMetadataSymbol = /* @__PURE__ */ Symbol("BaggageEntryMetadata");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/utils.js
+function createBaggage(entries = {}) {
+  return new BaggageImpl(new Map(Object.entries(entries)));
+}
+function baggageEntryMetadataFromString(str) {
+  if (typeof str !== "string") {
+    diag.error(`Cannot create baggage metadata from unknown type: ${typeof str}`);
+    str = "";
+  }
+  return {
+    __TYPE__: baggageEntryMetadataSymbol,
+    toString() {
+      return str;
+    }
+  };
+}
+var diag;
+var init_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/utils.js"() {
+    init_diag();
+    init_baggage_impl();
+    init_symbol();
+    diag = DiagAPI.instance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context/context.js
+function createContextKey(description) {
+  return Symbol.for(description);
+}
+var BaseContext, ROOT_CONTEXT;
+var init_context = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context/context.js"() {
+    BaseContext = class _BaseContext {
+      /**
+       * Construct a new context which inherits values from an optional parent context.
+       *
+       * @param parentContext a context from which to inherit values
+       */
+      constructor(parentContext) {
+        const self2 = this;
+        self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
+        self2.getValue = (key) => self2._currentContext.get(key);
+        self2.setValue = (key, value) => {
+          const context2 = new _BaseContext(self2._currentContext);
+          context2._currentContext.set(key, value);
+          return context2;
+        };
+        self2.deleteValue = (key) => {
+          const context2 = new _BaseContext(self2._currentContext);
+          context2._currentContext.delete(key);
+          return context2;
+        };
+      }
+    };
+    ROOT_CONTEXT = new BaseContext();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js
+var consoleMap, _originalConsoleMethods, DiagConsoleLogger;
+var init_consoleLogger = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js"() {
+    consoleMap = [
+      { n: "error", c: "error" },
+      { n: "warn", c: "warn" },
+      { n: "info", c: "info" },
+      { n: "debug", c: "debug" },
+      { n: "verbose", c: "trace" }
+    ];
+    _originalConsoleMethods = {};
+    if (typeof console !== "undefined") {
+      const keys = [
+        "error",
+        "warn",
+        "info",
+        "debug",
+        "trace",
+        "log"
+      ];
+      for (const key of keys) {
+        if (typeof console[key] === "function") {
+          _originalConsoleMethods[key] = console[key];
+        }
+      }
+    }
+    DiagConsoleLogger = class {
+      constructor() {
+        function _consoleFunc(funcName) {
+          return function(...args) {
+            let theFunc = _originalConsoleMethods[funcName];
+            if (typeof theFunc !== "function") {
+              theFunc = _originalConsoleMethods["log"];
+            }
+            if (typeof theFunc !== "function" && console) {
+              theFunc = console[funcName];
+              if (typeof theFunc !== "function") {
+                theFunc = console.log;
+              }
+            }
+            if (typeof theFunc === "function") {
+              return theFunc.apply(console, args);
+            }
+          };
+        }
+        for (let i2 = 0; i2 < consoleMap.length; i2++) {
+          this[consoleMap[i2].n] = _consoleFunc(consoleMap[i2].c);
+        }
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js
+function createNoopMeter() {
+  return NOOP_METER;
+}
+var NoopMeter, NoopMetric, NoopCounterMetric, NoopUpDownCounterMetric, NoopGaugeMetric, NoopHistogramMetric, NoopObservableMetric, NoopObservableCounterMetric, NoopObservableGaugeMetric, NoopObservableUpDownCounterMetric, NOOP_METER, NOOP_COUNTER_METRIC, NOOP_GAUGE_METRIC, NOOP_HISTOGRAM_METRIC, NOOP_UP_DOWN_COUNTER_METRIC, NOOP_OBSERVABLE_COUNTER_METRIC, NOOP_OBSERVABLE_GAUGE_METRIC, NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
+var init_NoopMeter = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js"() {
+    NoopMeter = class {
+      constructor() {
+      }
+      /**
+       * @see {@link Meter.createGauge}
+       */
+      createGauge(_name, _options) {
+        return NOOP_GAUGE_METRIC;
+      }
+      /**
+       * @see {@link Meter.createHistogram}
+       */
+      createHistogram(_name, _options) {
+        return NOOP_HISTOGRAM_METRIC;
+      }
+      /**
+       * @see {@link Meter.createCounter}
+       */
+      createCounter(_name, _options) {
+        return NOOP_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createUpDownCounter}
+       */
+      createUpDownCounter(_name, _options) {
+        return NOOP_UP_DOWN_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableGauge}
+       */
+      createObservableGauge(_name, _options) {
+        return NOOP_OBSERVABLE_GAUGE_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableCounter}
+       */
+      createObservableCounter(_name, _options) {
+        return NOOP_OBSERVABLE_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.createObservableUpDownCounter}
+       */
+      createObservableUpDownCounter(_name, _options) {
+        return NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
+      }
+      /**
+       * @see {@link Meter.addBatchObservableCallback}
+       */
+      addBatchObservableCallback(_callback, _observables) {
+      }
+      /**
+       * @see {@link Meter.removeBatchObservableCallback}
+       */
+      removeBatchObservableCallback(_callback) {
+      }
+    };
+    NoopMetric = class {
+    };
+    NoopCounterMetric = class extends NoopMetric {
+      add(_value, _attributes) {
+      }
+    };
+    NoopUpDownCounterMetric = class extends NoopMetric {
+      add(_value, _attributes) {
+      }
+    };
+    NoopGaugeMetric = class extends NoopMetric {
+      record(_value, _attributes) {
+      }
+    };
+    NoopHistogramMetric = class extends NoopMetric {
+      record(_value, _attributes) {
+      }
+    };
+    NoopObservableMetric = class {
+      addCallback(_callback) {
+      }
+      removeCallback(_callback) {
+      }
+    };
+    NoopObservableCounterMetric = class extends NoopObservableMetric {
+    };
+    NoopObservableGaugeMetric = class extends NoopObservableMetric {
+    };
+    NoopObservableUpDownCounterMetric = class extends NoopObservableMetric {
+    };
+    NOOP_METER = new NoopMeter();
+    NOOP_COUNTER_METRIC = new NoopCounterMetric();
+    NOOP_GAUGE_METRIC = new NoopGaugeMetric();
+    NOOP_HISTOGRAM_METRIC = new NoopHistogramMetric();
+    NOOP_UP_DOWN_COUNTER_METRIC = new NoopUpDownCounterMetric();
+    NOOP_OBSERVABLE_COUNTER_METRIC = new NoopObservableCounterMetric();
+    NOOP_OBSERVABLE_GAUGE_METRIC = new NoopObservableGaugeMetric();
+    NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC = new NoopObservableUpDownCounterMetric();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/Metric.js
+var ValueType;
+var init_Metric = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/Metric.js"() {
+    (function(ValueType2) {
+      ValueType2[ValueType2["INT"] = 0] = "INT";
+      ValueType2[ValueType2["DOUBLE"] = 1] = "DOUBLE";
+    })(ValueType || (ValueType = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js
+var defaultTextMapGetter, defaultTextMapSetter;
+var init_TextMapPropagator = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js"() {
+    defaultTextMapGetter = {
+      get(carrier, key) {
+        if (carrier == null) {
+          return void 0;
+        }
+        return carrier[key];
+      },
+      keys(carrier) {
+        if (carrier == null) {
+          return [];
+        }
+        return Object.keys(carrier);
+      }
+    };
+    defaultTextMapSetter = {
+      set(carrier, key, value) {
+        if (carrier == null) {
+          return;
+        }
+        carrier[key] = value;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js
+var NoopContextManager;
+var init_NoopContextManager = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js"() {
+    init_context();
+    NoopContextManager = class {
+      active() {
+        return ROOT_CONTEXT;
+      }
+      with(_context, fn, thisArg, ...args) {
+        return fn.call(thisArg, ...args);
+      }
+      bind(_context, target) {
+        return target;
+      }
+      enable() {
+        return this;
+      }
+      disable() {
+        return this;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/context.js
+var API_NAME2, NOOP_CONTEXT_MANAGER, ContextAPI;
+var init_context2 = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/context.js"() {
+    init_NoopContextManager();
+    init_global_utils();
+    init_diag();
+    API_NAME2 = "context";
+    NOOP_CONTEXT_MANAGER = new NoopContextManager();
+    ContextAPI = class _ContextAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+      }
+      /** Get the singleton instance of the Context API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _ContextAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current context manager.
+       *
+       * @returns true if the context manager was successfully registered, else false
+       */
+      setGlobalContextManager(contextManager) {
+        return registerGlobal(API_NAME2, contextManager, DiagAPI.instance());
+      }
+      /**
+       * Get the currently active context
+       */
+      active() {
+        return this._getContextManager().active();
+      }
+      /**
+       * Execute a function with an active context
+       *
+       * @param context context to be active during function execution
+       * @param fn function to execute in a context
+       * @param thisArg optional receiver to be used for calling fn
+       * @param args optional arguments forwarded to fn
+       */
+      with(context2, fn, thisArg, ...args) {
+        return this._getContextManager().with(context2, fn, thisArg, ...args);
+      }
+      /**
+       * Bind a context to a target function or event emitter
+       *
+       * @param context context to bind to the event emitter or function. Defaults to the currently active context
+       * @param target function or event emitter to bind
+       */
+      bind(context2, target) {
+        return this._getContextManager().bind(context2, target);
+      }
+      _getContextManager() {
+        return getGlobal(API_NAME2) || NOOP_CONTEXT_MANAGER;
+      }
+      /** Disable and remove the global context manager */
+      disable() {
+        this._getContextManager().disable();
+        unregisterGlobal(API_NAME2, DiagAPI.instance());
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js
+var TraceFlags;
+var init_trace_flags = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js"() {
+    (function(TraceFlags2) {
+      TraceFlags2[TraceFlags2["NONE"] = 0] = "NONE";
+      TraceFlags2[TraceFlags2["SAMPLED"] = 1] = "SAMPLED";
+    })(TraceFlags || (TraceFlags = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js
+var INVALID_SPANID, INVALID_TRACEID, INVALID_SPAN_CONTEXT;
+var init_invalid_span_constants = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js"() {
+    init_trace_flags();
+    INVALID_SPANID = "0000000000000000";
+    INVALID_TRACEID = "00000000000000000000000000000000";
+    INVALID_SPAN_CONTEXT = {
+      traceId: INVALID_TRACEID,
+      spanId: INVALID_SPANID,
+      traceFlags: TraceFlags.NONE
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js
+var NonRecordingSpan;
+var init_NonRecordingSpan = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js"() {
+    init_invalid_span_constants();
+    NonRecordingSpan = class {
+      constructor(spanContext = INVALID_SPAN_CONTEXT) {
+        this._spanContext = spanContext;
+      }
+      // Returns a SpanContext.
+      spanContext() {
+        return this._spanContext;
+      }
+      // By default does nothing
+      setAttribute(_key, _value) {
+        return this;
+      }
+      // By default does nothing
+      setAttributes(_attributes) {
+        return this;
+      }
+      // By default does nothing
+      addEvent(_name, _attributes) {
+        return this;
+      }
+      addLink(_link) {
+        return this;
+      }
+      addLinks(_links) {
+        return this;
+      }
+      // By default does nothing
+      setStatus(_status) {
+        return this;
+      }
+      // By default does nothing
+      updateName(_name) {
+        return this;
+      }
+      // By default does nothing
+      end(_endTime) {
+      }
+      // isRecording always returns false for NonRecordingSpan.
+      isRecording() {
+        return false;
+      }
+      // By default does nothing
+      recordException(_exception, _time) {
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/context-utils.js
+function getSpan(context2) {
+  return context2.getValue(SPAN_KEY) || void 0;
+}
+function getActiveSpan() {
+  return getSpan(ContextAPI.getInstance().active());
+}
+function setSpan(context2, span) {
+  return context2.setValue(SPAN_KEY, span);
+}
+function deleteSpan(context2) {
+  return context2.deleteValue(SPAN_KEY);
+}
+function setSpanContext(context2, spanContext) {
+  return setSpan(context2, new NonRecordingSpan(spanContext));
+}
+function getSpanContext(context2) {
+  var _a;
+  return (_a = getSpan(context2)) === null || _a === void 0 ? void 0 : _a.spanContext();
+}
+var SPAN_KEY;
+var init_context_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/context-utils.js"() {
+    init_context();
+    init_NonRecordingSpan();
+    init_context2();
+    SPAN_KEY = createContextKey("OpenTelemetry Context Key SPAN");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js
+function isValidHex(id, length) {
+  if (typeof id !== "string" || id.length !== length)
+    return false;
+  let r2 = 0;
+  for (let i2 = 0; i2 < id.length; i2 += 4) {
+    r2 += (isHex[id.charCodeAt(i2)] | 0) + (isHex[id.charCodeAt(i2 + 1)] | 0) + (isHex[id.charCodeAt(i2 + 2)] | 0) + (isHex[id.charCodeAt(i2 + 3)] | 0);
+  }
+  return r2 === length;
+}
+function isValidTraceId(traceId) {
+  return isValidHex(traceId, 32) && traceId !== INVALID_TRACEID;
+}
+function isValidSpanId(spanId) {
+  return isValidHex(spanId, 16) && spanId !== INVALID_SPANID;
+}
+function isSpanContextValid(spanContext) {
+  return isValidTraceId(spanContext.traceId) && isValidSpanId(spanContext.spanId);
+}
+function wrapSpanContext(spanContext) {
+  return new NonRecordingSpan(spanContext);
+}
+var isHex;
+var init_spancontext_utils = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js"() {
+    init_invalid_span_constants();
+    init_NonRecordingSpan();
+    isHex = new Uint8Array([
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]);
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js
+function isSpanContext(spanContext) {
+  return spanContext !== null && typeof spanContext === "object" && "spanId" in spanContext && typeof spanContext["spanId"] === "string" && "traceId" in spanContext && typeof spanContext["traceId"] === "string" && "traceFlags" in spanContext && typeof spanContext["traceFlags"] === "number";
+}
+var contextApi, NoopTracer;
+var init_NoopTracer = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js"() {
+    init_context2();
+    init_context_utils();
+    init_NonRecordingSpan();
+    init_spancontext_utils();
+    contextApi = ContextAPI.getInstance();
+    NoopTracer = class {
+      // startSpan starts a noop span.
+      startSpan(name, options, context2 = contextApi.active()) {
+        const root = Boolean(options === null || options === void 0 ? void 0 : options.root);
+        if (root) {
+          return new NonRecordingSpan();
+        }
+        const parentFromContext = context2 && getSpanContext(context2);
+        if (isSpanContext(parentFromContext) && isSpanContextValid(parentFromContext)) {
+          return new NonRecordingSpan(parentFromContext);
+        } else {
+          return new NonRecordingSpan();
+        }
+      }
+      startActiveSpan(name, arg2, arg3, arg4) {
+        let opts;
+        let ctx;
+        let fn;
+        if (arguments.length < 2) {
+          return;
+        } else if (arguments.length === 2) {
+          fn = arg2;
+        } else if (arguments.length === 3) {
+          opts = arg2;
+          fn = arg3;
+        } else {
+          opts = arg2;
+          ctx = arg3;
+          fn = arg4;
+        }
+        const parentContext = ctx !== null && ctx !== void 0 ? ctx : contextApi.active();
+        const span = this.startSpan(name, opts, parentContext);
+        const contextWithSpanSet = setSpan(parentContext, span);
+        return contextApi.with(contextWithSpanSet, fn, void 0, span);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js
+var NOOP_TRACER, ProxyTracer;
+var init_ProxyTracer = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js"() {
+    init_NoopTracer();
+    NOOP_TRACER = new NoopTracer();
+    ProxyTracer = class {
+      constructor(provider, name, version, options) {
+        this._provider = provider;
+        this.name = name;
+        this.version = version;
+        this.options = options;
+      }
+      startSpan(name, options, context2) {
+        return this._getTracer().startSpan(name, options, context2);
+      }
+      startActiveSpan(_name, _options, _context, _fn) {
+        const tracer = this._getTracer();
+        return Reflect.apply(tracer.startActiveSpan, tracer, arguments);
+      }
+      /**
+       * Try to get a tracer from the proxy tracer provider.
+       * If the proxy tracer provider has no delegate, return a noop tracer.
+       */
+      _getTracer() {
+        if (this._delegate) {
+          return this._delegate;
+        }
+        const tracer = this._provider.getDelegateTracer(this.name, this.version, this.options);
+        if (!tracer) {
+          return NOOP_TRACER;
+        }
+        this._delegate = tracer;
+        return this._delegate;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js
+var NoopTracerProvider;
+var init_NoopTracerProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js"() {
+    init_NoopTracer();
+    NoopTracerProvider = class {
+      getTracer(_name, _version, _options) {
+        return new NoopTracer();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js
+var NOOP_TRACER_PROVIDER, ProxyTracerProvider;
+var init_ProxyTracerProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js"() {
+    init_ProxyTracer();
+    init_NoopTracerProvider();
+    NOOP_TRACER_PROVIDER = new NoopTracerProvider();
+    ProxyTracerProvider = class {
+      /**
+       * Get a {@link ProxyTracer}
+       */
+      getTracer(name, version, options) {
+        var _a;
+        return (_a = this.getDelegateTracer(name, version, options)) !== null && _a !== void 0 ? _a : new ProxyTracer(this, name, version, options);
+      }
+      getDelegate() {
+        var _a;
+        return (_a = this._delegate) !== null && _a !== void 0 ? _a : NOOP_TRACER_PROVIDER;
+      }
+      /**
+       * Set the delegate tracer provider
+       */
+      setDelegate(delegate) {
+        this._delegate = delegate;
+      }
+      getDelegateTracer(name, version, options) {
+        var _a;
+        return (_a = this._delegate) === null || _a === void 0 ? void 0 : _a.getTracer(name, version, options);
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js
+var SamplingDecision;
+var init_SamplingResult = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js"() {
+    (function(SamplingDecision2) {
+      SamplingDecision2[SamplingDecision2["NOT_RECORD"] = 0] = "NOT_RECORD";
+      SamplingDecision2[SamplingDecision2["RECORD"] = 1] = "RECORD";
+      SamplingDecision2[SamplingDecision2["RECORD_AND_SAMPLED"] = 2] = "RECORD_AND_SAMPLED";
+    })(SamplingDecision || (SamplingDecision = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/span_kind.js
+var SpanKind;
+var init_span_kind = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/span_kind.js"() {
+    (function(SpanKind2) {
+      SpanKind2[SpanKind2["INTERNAL"] = 0] = "INTERNAL";
+      SpanKind2[SpanKind2["SERVER"] = 1] = "SERVER";
+      SpanKind2[SpanKind2["CLIENT"] = 2] = "CLIENT";
+      SpanKind2[SpanKind2["PRODUCER"] = 3] = "PRODUCER";
+      SpanKind2[SpanKind2["CONSUMER"] = 4] = "CONSUMER";
+    })(SpanKind || (SpanKind = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/status.js
+var SpanStatusCode;
+var init_status = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/status.js"() {
+    (function(SpanStatusCode2) {
+      SpanStatusCode2[SpanStatusCode2["UNSET"] = 0] = "UNSET";
+      SpanStatusCode2[SpanStatusCode2["OK"] = 1] = "OK";
+      SpanStatusCode2[SpanStatusCode2["ERROR"] = 2] = "ERROR";
+    })(SpanStatusCode || (SpanStatusCode = {}));
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js
+function validateKey(key) {
+  return VALID_KEY_REGEX.test(key);
+}
+function validateValue(value) {
+  return VALID_VALUE_BASE_REGEX.test(value) && !INVALID_VALUE_COMMA_EQUAL_REGEX.test(value);
+}
+var VALID_KEY_CHAR_RANGE, VALID_KEY, VALID_VENDOR_KEY, VALID_KEY_REGEX, VALID_VALUE_BASE_REGEX, INVALID_VALUE_COMMA_EQUAL_REGEX;
+var init_tracestate_validators = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js"() {
+    VALID_KEY_CHAR_RANGE = "[_0-9a-z-*/]";
+    VALID_KEY = `[a-z]${VALID_KEY_CHAR_RANGE}{0,255}`;
+    VALID_VENDOR_KEY = `[a-z0-9]${VALID_KEY_CHAR_RANGE}{0,240}@[a-z]${VALID_KEY_CHAR_RANGE}{0,13}`;
+    VALID_KEY_REGEX = new RegExp(`^(?:${VALID_KEY}|${VALID_VENDOR_KEY})$`);
+    VALID_VALUE_BASE_REGEX = /^[ -~]{0,255}[!-~]$/;
+    INVALID_VALUE_COMMA_EQUAL_REGEX = /,|=/;
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js
+var MAX_TRACE_STATE_ITEMS, MAX_TRACE_STATE_LEN, LIST_MEMBERS_SEPARATOR, LIST_MEMBER_KEY_VALUE_SPLITTER, TraceStateImpl;
+var init_tracestate_impl = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js"() {
+    init_tracestate_validators();
+    MAX_TRACE_STATE_ITEMS = 32;
+    MAX_TRACE_STATE_LEN = 512;
+    LIST_MEMBERS_SEPARATOR = ",";
+    LIST_MEMBER_KEY_VALUE_SPLITTER = "=";
+    TraceStateImpl = class _TraceStateImpl {
+      constructor(rawTraceState) {
+        this._internalState = /* @__PURE__ */ new Map();
+        if (rawTraceState)
+          this._parse(rawTraceState);
+      }
+      set(key, value) {
+        const traceState = this._clone();
+        if (traceState._internalState.has(key)) {
+          traceState._internalState.delete(key);
+        }
+        traceState._internalState.set(key, value);
+        return traceState;
+      }
+      unset(key) {
+        const traceState = this._clone();
+        traceState._internalState.delete(key);
+        return traceState;
+      }
+      get(key) {
+        return this._internalState.get(key);
+      }
+      serialize() {
+        return Array.from(this._internalState.keys()).reduceRight((agg, key) => {
+          agg.push(key + LIST_MEMBER_KEY_VALUE_SPLITTER + this.get(key));
+          return agg;
+        }, []).join(LIST_MEMBERS_SEPARATOR);
+      }
+      _parse(rawTraceState) {
+        if (rawTraceState.length > MAX_TRACE_STATE_LEN)
+          return;
+        this._internalState = rawTraceState.split(LIST_MEMBERS_SEPARATOR).reduceRight((agg, part) => {
+          const listMember = part.trim();
+          const i2 = listMember.indexOf(LIST_MEMBER_KEY_VALUE_SPLITTER);
+          if (i2 !== -1) {
+            const key = listMember.slice(0, i2);
+            const value = listMember.slice(i2 + 1, part.length);
+            if (validateKey(key) && validateValue(value)) {
+              agg.set(key, value);
+            } else {
+            }
+          }
+          return agg;
+        }, /* @__PURE__ */ new Map());
+        if (this._internalState.size > MAX_TRACE_STATE_ITEMS) {
+          this._internalState = new Map(Array.from(this._internalState.entries()).reverse().slice(0, MAX_TRACE_STATE_ITEMS));
+        }
+      }
+      // @ts-expect-error TS6133 Accessed in tests only.
+      _keys() {
+        return Array.from(this._internalState.keys()).reverse();
+      }
+      _clone() {
+        const traceState = new _TraceStateImpl();
+        traceState._internalState = new Map(this._internalState);
+        return traceState;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js
+function createTraceState(rawTraceState) {
+  return new TraceStateImpl(rawTraceState);
+}
+var init_utils2 = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js"() {
+    init_tracestate_impl();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/context-api.js
+var context;
+var init_context_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/context-api.js"() {
+    init_context2();
+    context = ContextAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/diag-api.js
+var diag2;
+var init_diag_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/diag-api.js"() {
+    init_diag();
+    diag2 = DiagAPI.instance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js
+var NoopMeterProvider, NOOP_METER_PROVIDER;
+var init_NoopMeterProvider = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js"() {
+    init_NoopMeter();
+    NoopMeterProvider = class {
+      getMeter(_name, _version, _options) {
+        return NOOP_METER;
+      }
+    };
+    NOOP_METER_PROVIDER = new NoopMeterProvider();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/metrics.js
+var API_NAME3, MetricsAPI;
+var init_metrics = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/metrics.js"() {
+    init_NoopMeterProvider();
+    init_global_utils();
+    init_diag();
+    API_NAME3 = "metrics";
+    MetricsAPI = class _MetricsAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+      }
+      /** Get the singleton instance of the Metrics API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _MetricsAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current global meter provider.
+       * Returns true if the meter provider was successfully registered, else false.
+       */
+      setGlobalMeterProvider(provider) {
+        return registerGlobal(API_NAME3, provider, DiagAPI.instance());
+      }
+      /**
+       * Returns the global meter provider.
+       */
+      getMeterProvider() {
+        return getGlobal(API_NAME3) || NOOP_METER_PROVIDER;
+      }
+      /**
+       * Returns a meter from the global meter provider.
+       */
+      getMeter(name, version, options) {
+        return this.getMeterProvider().getMeter(name, version, options);
+      }
+      /** Remove the global meter provider */
+      disable() {
+        unregisterGlobal(API_NAME3, DiagAPI.instance());
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/metrics-api.js
+var metrics;
+var init_metrics_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/metrics-api.js"() {
+    init_metrics();
+    metrics = MetricsAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js
+var NoopTextMapPropagator;
+var init_NoopTextMapPropagator = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js"() {
+    NoopTextMapPropagator = class {
+      /** Noop inject function does nothing */
+      inject(_context, _carrier) {
+      }
+      /** Noop extract function does nothing and returns the input context */
+      extract(context2, _carrier) {
+        return context2;
+      }
+      fields() {
+        return [];
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js
+function getBaggage(context2) {
+  return context2.getValue(BAGGAGE_KEY) || void 0;
+}
+function getActiveBaggage() {
+  return getBaggage(ContextAPI.getInstance().active());
+}
+function setBaggage(context2, baggage) {
+  return context2.setValue(BAGGAGE_KEY, baggage);
+}
+function deleteBaggage(context2) {
+  return context2.deleteValue(BAGGAGE_KEY);
+}
+var BAGGAGE_KEY;
+var init_context_helpers = __esm({
+  "node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js"() {
+    init_context2();
+    init_context();
+    BAGGAGE_KEY = createContextKey("OpenTelemetry Baggage Key");
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/propagation.js
+var API_NAME4, NOOP_TEXT_MAP_PROPAGATOR, PropagationAPI;
+var init_propagation = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/propagation.js"() {
+    init_global_utils();
+    init_NoopTextMapPropagator();
+    init_TextMapPropagator();
+    init_context_helpers();
+    init_utils();
+    init_diag();
+    API_NAME4 = "propagation";
+    NOOP_TEXT_MAP_PROPAGATOR = new NoopTextMapPropagator();
+    PropagationAPI = class _PropagationAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+        this.createBaggage = createBaggage;
+        this.getBaggage = getBaggage;
+        this.getActiveBaggage = getActiveBaggage;
+        this.setBaggage = setBaggage;
+        this.deleteBaggage = deleteBaggage;
+      }
+      /** Get the singleton instance of the Propagator API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _PropagationAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current propagator.
+       *
+       * @returns true if the propagator was successfully registered, else false
+       */
+      setGlobalPropagator(propagator) {
+        return registerGlobal(API_NAME4, propagator, DiagAPI.instance());
+      }
+      /**
+       * Inject context into a carrier to be propagated inter-process
+       *
+       * @param context Context carrying tracing data to inject
+       * @param carrier carrier to inject context into
+       * @param setter Function used to set values on the carrier
+       */
+      inject(context2, carrier, setter = defaultTextMapSetter) {
+        return this._getGlobalPropagator().inject(context2, carrier, setter);
+      }
+      /**
+       * Extract context from a carrier
+       *
+       * @param context Context which the newly created context will inherit from
+       * @param carrier Carrier to extract context from
+       * @param getter Function used to extract keys from a carrier
+       */
+      extract(context2, carrier, getter = defaultTextMapGetter) {
+        return this._getGlobalPropagator().extract(context2, carrier, getter);
+      }
+      /**
+       * Return a list of all fields which may be used by the propagator.
+       */
+      fields() {
+        return this._getGlobalPropagator().fields();
+      }
+      /** Remove the global propagator */
+      disable() {
+        unregisterGlobal(API_NAME4, DiagAPI.instance());
+      }
+      _getGlobalPropagator() {
+        return getGlobal(API_NAME4) || NOOP_TEXT_MAP_PROPAGATOR;
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/propagation-api.js
+var propagation;
+var init_propagation_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/propagation-api.js"() {
+    init_propagation();
+    propagation = PropagationAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/api/trace.js
+var API_NAME5, TraceAPI;
+var init_trace = __esm({
+  "node_modules/@opentelemetry/api/build/esm/api/trace.js"() {
+    init_global_utils();
+    init_ProxyTracerProvider();
+    init_spancontext_utils();
+    init_context_utils();
+    init_diag();
+    API_NAME5 = "trace";
+    TraceAPI = class _TraceAPI {
+      /** Empty private constructor prevents end users from constructing a new instance of the API */
+      constructor() {
+        this._proxyTracerProvider = new ProxyTracerProvider();
+        this.wrapSpanContext = wrapSpanContext;
+        this.isSpanContextValid = isSpanContextValid;
+        this.deleteSpan = deleteSpan;
+        this.getSpan = getSpan;
+        this.getActiveSpan = getActiveSpan;
+        this.getSpanContext = getSpanContext;
+        this.setSpan = setSpan;
+        this.setSpanContext = setSpanContext;
+      }
+      /** Get the singleton instance of the Trace API */
+      static getInstance() {
+        if (!this._instance) {
+          this._instance = new _TraceAPI();
+        }
+        return this._instance;
+      }
+      /**
+       * Set the current global tracer.
+       *
+       * @returns true if the tracer provider was successfully registered, else false
+       */
+      setGlobalTracerProvider(provider) {
+        const success = registerGlobal(API_NAME5, this._proxyTracerProvider, DiagAPI.instance());
+        if (success) {
+          this._proxyTracerProvider.setDelegate(provider);
+        }
+        return success;
+      }
+      /**
+       * Returns the global tracer provider.
+       */
+      getTracerProvider() {
+        return getGlobal(API_NAME5) || this._proxyTracerProvider;
+      }
+      /**
+       * Returns a tracer from the global tracer provider.
+       */
+      getTracer(name, version) {
+        return this.getTracerProvider().getTracer(name, version);
+      }
+      /** Remove the global tracer provider */
+      disable() {
+        unregisterGlobal(API_NAME5, DiagAPI.instance());
+        this._proxyTracerProvider = new ProxyTracerProvider();
+      }
+    };
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/trace-api.js
+var trace;
+var init_trace_api = __esm({
+  "node_modules/@opentelemetry/api/build/esm/trace-api.js"() {
+    init_trace();
+    trace = TraceAPI.getInstance();
+  }
+});
+
+// node_modules/@opentelemetry/api/build/esm/index.js
+var esm_exports = {};
+__export(esm_exports, {
+  DiagConsoleLogger: () => DiagConsoleLogger,
+  DiagLogLevel: () => DiagLogLevel,
+  INVALID_SPANID: () => INVALID_SPANID,
+  INVALID_SPAN_CONTEXT: () => INVALID_SPAN_CONTEXT,
+  INVALID_TRACEID: () => INVALID_TRACEID,
+  ProxyTracer: () => ProxyTracer,
+  ProxyTracerProvider: () => ProxyTracerProvider,
+  ROOT_CONTEXT: () => ROOT_CONTEXT,
+  SamplingDecision: () => SamplingDecision,
+  SpanKind: () => SpanKind,
+  SpanStatusCode: () => SpanStatusCode,
+  TraceFlags: () => TraceFlags,
+  ValueType: () => ValueType,
+  baggageEntryMetadataFromString: () => baggageEntryMetadataFromString,
+  context: () => context,
+  createContextKey: () => createContextKey,
+  createNoopMeter: () => createNoopMeter,
+  createTraceState: () => createTraceState,
+  default: () => esm_default,
+  defaultTextMapGetter: () => defaultTextMapGetter,
+  defaultTextMapSetter: () => defaultTextMapSetter,
+  diag: () => diag2,
+  isSpanContextValid: () => isSpanContextValid,
+  isValidSpanId: () => isValidSpanId,
+  isValidTraceId: () => isValidTraceId,
+  metrics: () => metrics,
+  propagation: () => propagation,
+  trace: () => trace
+});
+var esm_default;
+var init_esm = __esm({
+  "node_modules/@opentelemetry/api/build/esm/index.js"() {
+    init_utils();
+    init_context();
+    init_consoleLogger();
+    init_types();
+    init_NoopMeter();
+    init_Metric();
+    init_TextMapPropagator();
+    init_ProxyTracer();
+    init_ProxyTracerProvider();
+    init_SamplingResult();
+    init_span_kind();
+    init_status();
+    init_trace_flags();
+    init_utils2();
+    init_spancontext_utils();
+    init_invalid_span_constants();
+    init_context_api();
+    init_diag_api();
+    init_metrics_api();
+    init_propagation_api();
+    init_trace_api();
+    esm_default = {
+      context,
+      diag: diag2,
+      metrics,
+      propagation,
+      trace
+    };
+  }
+});
+
+// node_modules/google-gax/build/src/observability/contextUtil.js
+var require_contextUtil = __commonJS({
+  "node_modules/google-gax/build/src/observability/contextUtil.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.ATTEMPT_SPAN_KEY = exports2.CLIENT_REQUEST_SPAN_KEY = exports2.DEFAULT_GCP_REPO = void 0;
+    exports2.setSettingsDefaultDomain = setSettingsDefaultDomain;
+    exports2.getSettingsDefaultDomain = getSettingsDefaultDomain;
+    exports2.extractClientServiceFromPackageName = extractClientServiceFromPackageName;
+    exports2.extractServiceFromApiName = extractServiceFromApiName;
+    exports2.extractFromSettings = extractFromSettings;
+    exports2.extractFromEnvironment = extractFromEnvironment;
+    exports2.clearMetadataCache = clearMetadataCache;
+    exports2.resolveStaticTraceContext = resolveStaticTraceContext;
+    exports2.resolveEndpointAndDomain = resolveEndpointAndDomain;
+    exports2.resolveRpcMethod = resolveRpcMethod;
+    exports2.buildInitialAttributes = buildInitialAttributes;
+    exports2.getActiveTraceContext = getActiveTraceContext;
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
+    var util_1 = require_util13();
+    exports2.DEFAULT_GCP_REPO = "googleapis/google-cloud-node";
+    exports2.CLIENT_REQUEST_SPAN_KEY = (0, api_1.createContextKey)("google-gax-client-request-span");
+    exports2.ATTEMPT_SPAN_KEY = (0, api_1.createContextKey)("google-gax-attempt-span");
+    var settingsDefaultDomain = /* @__PURE__ */ new WeakMap();
+    var staticContextDefaultDomain = /* @__PURE__ */ new WeakMap();
+    function normalizeDomainHost(value) {
+      if (!value || !value.includes(".")) {
+        return void 0;
+      }
+      const match = value.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+      return match ? match[1] : value;
+    }
+    function setSettingsDefaultDomain(settings, domain) {
+      const normalized = normalizeDomainHost(domain.trim());
+      if (normalized) {
+        settingsDefaultDomain.set(settings, normalized);
+      }
+    }
+    function getSettingsDefaultDomain(settings) {
+      return settings ? settingsDefaultDomain.get(settings) : void 0;
+    }
+    function extractClientServiceFromPackageName(name) {
+      const scopedMatch = name.match(/^@[^/]+\/(?:google-cloud-)?(.*)$/);
+      if (scopedMatch && scopedMatch[1]) {
+        return scopedMatch[1];
+      }
+      const unscopedMatch = name.match(/^google-cloud-(.*)$/);
+      if (unscopedMatch && unscopedMatch[1]) {
+        return unscopedMatch[1];
+      }
+      return name;
+    }
+    function extractServiceFromApiName(apiName) {
+      if (!apiName) {
+        return void 0;
+      }
+      const parts = apiName.split(".");
+      const versionIndex = parts.findIndex((p) => /^v\d+(?:[a-z\d_]+)?$/i.test(p));
+      if (versionIndex > 0) {
+        return parts[versionIndex - 1];
+      }
+      if (parts.length >= 2) {
+        const candidate = parts[parts.length - 2];
+        if (candidate && candidate !== "google" && candidate !== "cloud") {
+          return candidate;
+        }
+        const last = parts[parts.length - 1];
+        if (last) {
+          return last[0].toLowerCase() + last.slice(1);
+        }
+      }
+      return void 0;
+    }
+    function extractFromSettings(settings) {
+      const result = {};
+      if (!settings) {
+        return result;
+      }
+      const otherArgsWithMeta = settings.otherArgs;
+      let rawClientHeader = otherArgsWithMeta?.headers?.["x-goog-api-client"];
+      if (!rawClientHeader && typeof otherArgsWithMeta?.metadataBuilder === "function") {
+        try {
+          const built = otherArgsWithMeta.metadataBuilder();
+          if (built && typeof built.get === "function") {
+            rawClientHeader = built.get("x-goog-api-client");
+          } else if (built && typeof built === "object") {
+            rawClientHeader = built["x-goog-api-client"];
+          }
+        } catch {
+        }
+      }
+      const clientHeader = Array.isArray(rawClientHeader) ? rawClientHeader.join(" ") : rawClientHeader;
+      if (typeof clientHeader === "string") {
+        const tokens = clientHeader.trim().split(/\s+/);
+        for (const token of tokens) {
+          const match = token.match(/^([^/]+(?:\/[^/]+)?)\/([^\s]+)$/);
+          if (match) {
+            const [, name, ver] = match;
+            if (name === "gapic") {
+              result.gcpVersion = ver;
+            } else if (name === "gccl") {
+              if (!result.gcpVersion) {
+                result.gcpVersion = ver;
+              }
+            } else if (!util_1.ignoredClientHeaderTokens.includes(name)) {
+              result.gcpArtifact = name;
+              if (!result.gcpVersion) {
+                result.gcpVersion = ver;
+              }
+            }
+          }
+        }
+      }
+      if (typeof settings.apiName === "string" && settings.apiName) {
+        const serviceFromApi = extractServiceFromApiName(settings.apiName);
+        if (serviceFromApi) {
+          result.gcpClientService = serviceFromApi;
+          if (!result.gcpArtifact) {
+            result.gcpArtifact = serviceFromApi === "gax" ? "google-gax" : `@google-cloud/${serviceFromApi}`;
+          }
+        }
+      }
+      const otherArgs = settings.otherArgs;
+      const endpoint = settings.servicePath || settings.apiEndpoint || otherArgs?.servicePath || otherArgs?.apiEndpoint;
+      if (endpoint && typeof endpoint === "string") {
+        const match = endpoint.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+        if (match) {
+          result.serverAddress = match[1];
+          result.serverPort = Number(match[2]);
+        } else {
+          result.serverAddress = endpoint;
+        }
+      }
+      const rawPort = settings.port || settings.servicePort || otherArgs?.port || otherArgs?.servicePort;
+      const port = typeof rawPort === "string" ? parseInt(rawPort, 10) : rawPort;
+      if (port && typeof port === "number" && !result.serverPort) {
+        result.serverPort = port;
+      }
+      return result;
+    }
+    function extractFromEnvironment() {
+      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const result = {};
+      const service = env.GOOGLE_SDK_NODE_CLIENT_SERVICE || env.GCP_CLIENT_SERVICE;
+      if (service?.trim()) {
+        result.gcpClientService = service.trim();
+      }
+      const version = env.GOOGLE_SDK_NODE_CLIENT_VERSION || env.GCP_CLIENT_VERSION;
+      if (version?.trim()) {
+        result.gcpVersion = version.trim();
+      }
+      const artifact = env.GOOGLE_SDK_NODE_ARTIFACT || env.GCP_ARTIFACT;
+      if (artifact?.trim()) {
+        result.gcpArtifact = artifact.trim();
+      }
+      const serverAddress = env.GOOGLE_SDK_NODE_SERVER_ADDRESS || env.SERVER_ADDRESS;
+      if (serverAddress?.trim()) {
+        result.serverAddress = serverAddress.trim();
+      }
+      const serverPort = env.GOOGLE_SDK_NODE_SERVER_PORT || env.SERVER_PORT;
+      if (serverPort && !isNaN(Number(serverPort))) {
+        result.serverPort = Number(serverPort);
+      }
+      return result;
+    }
+    function clearMetadataCache() {
+    }
+    function resolveStaticTraceContext(settings, _callerFilePath) {
+      const envMeta = extractFromEnvironment();
+      const dynamic = extractFromSettings(settings);
+      const context2 = {
+        gcpClientService: envMeta.gcpClientService ?? dynamic.gcpClientService,
+        gcpVersion: envMeta.gcpVersion ?? dynamic.gcpVersion,
+        gcpRepo: exports2.DEFAULT_GCP_REPO,
+        gcpArtifact: envMeta.gcpArtifact ?? dynamic.gcpArtifact
+      };
+      const defaultDomain = getSettingsDefaultDomain(settings);
+      if (defaultDomain && !envMeta.gcpClientService?.includes(".")) {
+        staticContextDefaultDomain.set(context2, defaultDomain);
+      }
+      const serverAddress = envMeta.serverAddress ?? dynamic.serverAddress;
+      if (serverAddress !== void 0) {
+        context2.serverAddress = serverAddress;
+      }
+      const serverPort = envMeta.serverPort ?? dynamic.serverPort;
+      if (serverPort !== void 0) {
+        context2.serverPort = serverPort;
+      }
+      return context2;
+    }
+    function resolveEndpointAndDomain(dynamicArgs, staticArgs, defaultPort) {
+      let rawAddress = dynamicArgs.serverAddress ?? staticArgs.serverAddress;
+      let rawPort = dynamicArgs.serverPort ?? staticArgs.serverPort;
+      const splitHostAndPort = (addr) => {
+        const match = addr.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
+        if (match) {
+          rawAddress = match[1];
+          rawPort = rawPort ?? Number(match[2]);
+        } else {
+          rawAddress = addr;
+        }
+      };
+      if (rawAddress) {
+        splitHostAndPort(rawAddress);
+      }
+      const serviceDomain = normalizeDomainHost(staticArgs.gcpClientService);
+      const urlDomain = dynamicArgs.urlDomain ?? staticArgs.urlDomain ?? staticContextDefaultDomain.get(staticArgs) ?? serviceDomain ?? rawAddress;
+      if (defaultPort !== void 0) {
+        if (!rawAddress && urlDomain) {
+          splitHostAndPort(urlDomain);
+        }
+        if (rawAddress) {
+          rawPort = rawPort ?? defaultPort;
+        }
+      }
+      return { rawAddress, rawPort, urlDomain };
+    }
+    function resolveRpcMethod(dynamicArgs) {
+      return dynamicArgs.apiName ? `${dynamicArgs.apiName}/${dynamicArgs.methodName}` : dynamicArgs.methodName;
+    }
+    function buildInitialAttributes(dynamicArgs, staticArgs, urlDomain) {
+      const attributes = {
+        "gcp.client.service": staticArgs.gcpClientService,
+        "gcp.client.version": staticArgs.gcpVersion,
+        "gcp.client.repo": staticArgs.gcpRepo,
+        "gcp.client.artifact": staticArgs.gcpArtifact,
+        "rpc.system.name": dynamicArgs.rpcType
+      };
+      if (urlDomain !== void 0) {
+        attributes["url.domain"] = urlDomain;
+      }
+      return attributes;
+    }
+    function getValidSpan(span) {
+      return span && (0, api_1.isSpanContextValid)(span.spanContext()) ? span : void 0;
+    }
+    function getActiveTraceContext(activeContext = api_1.context.active()) {
+      const attemptSpan = getValidSpan(activeContext.getValue(exports2.ATTEMPT_SPAN_KEY));
+      const clientRequestSpan = getValidSpan(activeContext.getValue(exports2.CLIENT_REQUEST_SPAN_KEY));
+      const activeSpan = attemptSpan ?? clientRequestSpan ?? getValidSpan(api_1.trace.getSpan(activeContext));
+      if (!activeSpan) {
+        return void 0;
+      }
+      const spanContext = activeSpan.spanContext();
+      return {
+        traceId: spanContext.traceId,
+        spanId: spanContext.spanId,
+        span: activeSpan,
+        attemptSpan,
+        clientRequestSpan
+      };
+    }
+  }
+});
+
+// node_modules/google-gax/build/src/observability/util.js
+var require_util14 = __commonJS({
+  "node_modules/google-gax/build/src/observability/util.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.checkTracingEnabled = checkTracingEnabled;
+    exports2.checkLoggingEnabled = checkLoggingEnabled;
+    var contextUtil_1 = require_contextUtil();
+    function checkTracingEnabled(settings) {
+      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envOptIn = env.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
+      if (envOptIn !== void 0 && envOptIn !== "") {
+        const lower2 = envOptIn.toLowerCase();
+        return lower2 === "true" || lower2 === "1";
+      }
+      return Boolean(settings?.enableTelemetryTracing || settings?.otherArgs?.enableTelemetryTracing);
+    }
+    function matchesLoggingEnvFilter(envOptIn, namespace) {
+      if (!envOptIn || !namespace) {
+        return false;
+      }
+      const normalized = envOptIn.split(",").map((filter) => filter.trim()).filter((filter) => filter.length > 0).map((filter) => filter === "all" || filter === "true" ? "*" : filter);
+      if (normalized.length === 0) {
+        return false;
+      }
+      const regexp = normalized.map((filter) => filter.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*")).join("$|^");
+      return new RegExp(`^${regexp}$`, "i").test(namespace);
+    }
+    function checkLoggingEnabled(settings) {
+      if (typeof settings?.enableTelemetryLogging === "boolean") {
+        return settings.enableTelemetryLogging;
+      }
+      if (settings?.otherArgs?.enableTelemetryLogging === true) {
+        return true;
+      }
+      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envOptIn = env.GOOGLE_SDK_NODE_LOGGING;
+      if (!envOptIn) {
+        return false;
+      }
+      const envService = (env.GOOGLE_SDK_NODE_CLIENT_SERVICE || env.GCP_CLIENT_SERVICE)?.trim();
+      const apiService = typeof settings?.apiName === "string" && settings.apiName ? (0, contextUtil_1.extractServiceFromApiName)(settings.apiName) : void 0;
+      const namespace = envService || apiService || "google-gax";
+      return matchesLoggingEnvFilter(envOptIn, namespace);
+    }
   }
 });
 
@@ -68539,6 +70633,8 @@ var require_gax = __commonJS({
     exports2.createByteLengthFunction = createByteLengthFunction;
     var warnings_1 = require_warnings();
     var util_1 = require_util13();
+    var util_2 = require_util14();
+    var contextUtil_1 = require_contextUtil();
     var status_1 = require_status();
     var RetryOptions = class {
       retryCodes;
@@ -68568,7 +70664,9 @@ var require_gax = __commonJS({
       apiName;
       retryRequestOptions;
       enableTelemetryTracing;
+      enableTelemetryLogging;
       resumableUpload;
+      signal;
       /**
        * @param {Object} settings - An object containing parameters of this settings.
        * @param {number} settings.timeout - The client-side timeout for API calls.
@@ -68600,7 +70698,9 @@ var require_gax = __commonJS({
         this.apiName = settings.apiName ?? void 0;
         this.retryRequestOptions = settings.retryRequestOptions;
         this.enableTelemetryTracing = settings.enableTelemetryTracing;
+        this.enableTelemetryLogging = settings.enableTelemetryLogging;
         this.resumableUpload = "resumableUpload" in settings ? settings.resumableUpload : void 0;
+        this.signal = "signal" in settings ? settings.signal : void 0;
       }
       /**
        * Returns a new CallSettings merged from this and a CallOptions object.
@@ -68612,10 +70712,16 @@ var require_gax = __commonJS({
        */
       merge(options) {
         if (!options) {
-          return new _CallSettings(this);
+          const merged2 = new _CallSettings(this);
+          const defaultDomain2 = (0, contextUtil_1.getSettingsDefaultDomain)(this);
+          if (defaultDomain2) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(merged2, defaultDomain2);
+          }
+          return merged2;
         }
         let timeout = this.timeout;
         let retry = this.retry;
+        let retryCloned = false;
         let autoPaginate = this.autoPaginate;
         let maxResults = this.maxResults;
         let otherArgs = this.otherArgs;
@@ -68624,17 +70730,28 @@ var require_gax = __commonJS({
         let apiName = this.apiName;
         let retryRequestOptions = this.retryRequestOptions;
         let enableTelemetryTracing = this.enableTelemetryTracing;
+        let enableTelemetryLogging = this.enableTelemetryLogging;
         let resumableUpload = this.resumableUpload;
+        let signal = this.signal;
         if ("timeout" in options) {
           timeout = options.timeout;
         }
-        if (retry?.retryCodes) {
-          retry.backoffSettings.initialRpcTimeoutMillis = timeout;
-          retry.backoffSettings.maxRpcTimeoutMillis = timeout;
-          retry.backoffSettings.totalTimeoutMillis = timeout;
+        if (retry?.retryCodes && !("retry" in options && (!options.retry || options.retry.backoffSettings))) {
+          const backoff2 = retry.backoffSettings;
+          if (!backoff2 || backoff2.initialRpcTimeoutMillis !== timeout || backoff2.maxRpcTimeoutMillis !== timeout || backoff2.totalTimeoutMillis !== timeout) {
+            retry = cloneRetryOptions(retry);
+            retryCloned = true;
+            retry.backoffSettings.initialRpcTimeoutMillis = timeout;
+            retry.backoffSettings.maxRpcTimeoutMillis = timeout;
+            retry.backoffSettings.totalTimeoutMillis = timeout;
+          }
         }
         if ("retry" in options) {
-          retry = mergeRetryOptions(retry || {}, options.retry);
+          const mergedRetry = mergeRetryOptions(retry || {}, options.retry);
+          if (!mergedRetry || mergedRetry.backoffSettings !== retry?.backoffSettings) {
+            retryCloned = false;
+          }
+          retry = mergedRetry;
         }
         if ("autoPaginate" in options && !options.autoPaginate) {
           autoPaginate = false;
@@ -68655,6 +70772,10 @@ var require_gax = __commonJS({
           isBundling = options.isBundling;
         }
         if ("maxRetries" in options && options.maxRetries !== void 0) {
+          if (!retryCloned) {
+            retry = cloneRetryOptions(retry);
+            retryCloned = true;
+          }
           retry.backoffSettings.maxRetries = options.maxRetries;
           delete retry.backoffSettings.totalTimeoutMillis;
         }
@@ -68670,10 +70791,16 @@ var require_gax = __commonJS({
         if ("enableTelemetryTracing" in options) {
           enableTelemetryTracing = options.enableTelemetryTracing;
         }
+        if ("enableTelemetryLogging" in options) {
+          enableTelemetryLogging = options.enableTelemetryLogging;
+        }
         if ("resumableUpload" in options) {
           resumableUpload = options.resumableUpload;
         }
-        return new _CallSettings({
+        if ("signal" in options) {
+          signal = options.signal;
+        }
+        const merged = new _CallSettings({
           timeout,
           retry,
           bundleOptions: this.bundleOptions,
@@ -68685,8 +70812,15 @@ var require_gax = __commonJS({
           apiName,
           retryRequestOptions,
           enableTelemetryTracing,
-          resumableUpload
+          enableTelemetryLogging,
+          resumableUpload,
+          signal
         });
+        const defaultDomain = (options instanceof _CallSettings ? (0, contextUtil_1.getSettingsDefaultDomain)(options) : void 0) ?? (!("apiName" in options) || options.apiName === this.apiName ? (0, contextUtil_1.getSettingsDefaultDomain)(this) : void 0);
+        if (defaultDomain) {
+          (0, contextUtil_1.setSettingsDefaultDomain)(merged, defaultDomain);
+        }
+        return merged;
       }
     };
     exports2.CallSettings = CallSettings;
@@ -68822,6 +70956,12 @@ var require_gax = __commonJS({
       }
       return createRetryOptions(codes, backoffSettings);
     }
+    function cloneRetryOptions(retry) {
+      if (!retry) {
+        return retry;
+      }
+      return createRetryOptions(retry.retryCodes ? [...retry.retryCodes] : retry.retryCodes, retry.backoffSettings ? { ...retry.backoffSettings } : retry.backoffSettings, retry.shouldRetryFn, retry.getResumptionRequestFn);
+    }
     function mergeRetryOptions(retry, overrides) {
       if (!overrides) {
         return null;
@@ -68835,13 +70975,16 @@ var require_gax = __commonJS({
       const getResumptionRequestFn = overrides.getResumptionRequestFn ? overrides.getResumptionRequestFn : retry.getResumptionRequestFn;
       return createRetryOptions(retryCodes, backoffSettings, shouldRetryFn, getResumptionRequestFn);
     }
-    function constructSettings(serviceName, clientConfig, configOverrides, retryNames, otherArgs, enableTelemetryTracing, internalTelemetryInfo) {
+    function constructSettings(serviceName, clientConfig, configOverrides, retryNames, otherArgs, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
       const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
       const envTracing = env.GOOGLE_SDK_NODE_ENABLE_TRACING?.trim();
       const isEnvSet = envTracing !== void 0 && envTracing !== "";
-      const isEnvEnabled = (0, util_1.checkTelemetryEnabled)();
-      const tracingRequested = isEnvSet ? isEnvEnabled : Boolean(internalTelemetryInfo || enableTelemetryTracing);
-      otherArgs = internalTelemetryInfo ? { ...otherArgs, internalTelemetryInfo } : otherArgs || {};
+      const isEnvEnabled = (0, util_2.checkTracingEnabled)();
+      const tracingRequested = isEnvSet ? isEnvEnabled : Boolean(enableTelemetryTracing);
+      const isLoggingEnvEnabled = enableTelemetryLogging === void 0 ? (0, util_2.checkLoggingEnabled)(new CallSettings({ apiName: serviceName })) : false;
+      const resolvedLogging = enableTelemetryLogging !== void 0 ? enableTelemetryLogging : isLoggingEnvEnabled ? true : void 0;
+      const loggingRequested = Boolean(resolvedLogging);
+      otherArgs = otherArgs || {};
       const defaults = {};
       const serviceConfig = (clientConfig.interfaces || {})[serviceName];
       if (!serviceConfig) {
@@ -68873,9 +71016,15 @@ var require_gax = __commonJS({
           timeout,
           retry,
           bundleOptions: bundlingConfig ? createBundleOptions(bundlingConfig) : null,
-          otherArgs: tracingRequested ? { ...otherArgs, internalMethodName: methodName } : otherArgs,
+          otherArgs: tracingRequested || loggingRequested ? {
+            ...otherArgs,
+            internalMethodName: methodName,
+            enableTelemetryTracing: tracingRequested,
+            enableTelemetryLogging: loggingRequested
+          } : otherArgs,
           apiName,
-          enableTelemetryTracing: isEnvSet ? isEnvEnabled : enableTelemetryTracing
+          enableTelemetryTracing: isEnvSet ? isEnvEnabled : enableTelemetryTracing,
+          enableTelemetryLogging: resolvedLogging
         });
       }
       return defaults;
@@ -69094,6 +71243,8 @@ var require_grpc = __commonJS({
     var protobuf = __importStar(require_protobufjs());
     var object_hash_1 = __importDefault(require_object_hash());
     var gax = __importStar(require_gax());
+    var contextUtil_1 = require_contextUtil();
+    var util_1 = require_util13();
     var googleProtoFilesDir = path.join(__dirname, "..", "..", "build", "protos");
     var INCLUDE_DIRS = [];
     INCLUDE_DIRS.push(googleProtoFilesDir);
@@ -69129,6 +71280,10 @@ var require_grpc = __commonJS({
       fallback;
       static protoCache = /* @__PURE__ */ new Map();
       httpRules;
+      _servicePath;
+      _port;
+      _enableTelemetryTracing;
+      _enableTelemetryLogging;
       /**
        * Base directory for resolving client certificates.
        *
@@ -69159,9 +71314,11 @@ var require_grpc = __commonJS({
       /**
        * A class which keeps the context of gRPC and auth for the gRPC.
        *
-       * @param {Object=} options - The optional parameters. It will be directly
-       *   passed to google-auth-library library, so parameters like keyFile or
-       *   credentials will be valid.
+       * @param {Object=} options - The optional parameters. Forwarded to
+       *   `google-auth-library` (except `universeDomain`, which configures the
+       *   target service universe rather than overriding credential universe,
+       *   unless `apiKey` is the sole auth option and
+       *   `clientOptions.universeDomain` is unset).
        * @param {Object=} options.auth - An instance of google-auth-library.
        *   When specified, this auth instance will be used instead of creating
        *   a new one.
@@ -69171,8 +71328,23 @@ var require_grpc = __commonJS({
        * @constructor
        */
       constructor(options = {}) {
-        this.auth = options.auth || new google_auth_library_1.GoogleAuth(options);
+        if (options.auth) {
+          this.auth = options.auth;
+        } else {
+          const authOptions = { ...options };
+          const isApiKeyOnly = Boolean(options.apiKey && !options.credentials && !options.keyFilename && !options.keyFile && !options.authClient && !options.clientOptions?.universeDomain);
+          if (isApiKeyOnly) {
+            authOptions.universeDomain = (0, util_1.resolveUniverseDomain)(options.universeDomain, options.universe_domain);
+          } else {
+            delete authOptions.universeDomain;
+          }
+          this.auth = new google_auth_library_1.GoogleAuth(authOptions);
+        }
         this.fallback = false;
+        this._servicePath = options.servicePath || options.apiEndpoint;
+        this._port = typeof options.port === "string" ? parseInt(options.port, 10) : options.port;
+        this._enableTelemetryTracing = options.enableTelemetryTracing;
+        this._enableTelemetryLogging = options.enableTelemetryLogging;
         const minimumVersion = 10;
         const major2 = Number(process.version.match(/^v(\d+)/)?.[1]);
         if (Number.isNaN(major2) || major2 < minimumVersion) {
@@ -69335,11 +71507,28 @@ var require_grpc = __commonJS({
        * @param {Object} headers - A dictionary of additional HTTP header name to
        *   its value.
        * @param {boolean} [enableTelemetryTracing] - Flag to enable telemetry tracing.
-       * @param {StaticTraceContext} [internalTelemetryInfo] - Static trace context for telemetry.
+       * @param {unknown} [_legacyTelemetryInfo] - Unused legacy parameter kept for backward compatibility.
+       * @param {boolean} [enableTelemetryLogging] - Flag to enable telemetry logging.
        * @return {Object} A mapping of method names to CallSettings.
        */
-      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, internalTelemetryInfo) {
-        return gax.constructSettings(serviceName, clientConfig, configOverrides, this.grpc.status, { metadataBuilder: this.metadataBuilder(headers) }, enableTelemetryTracing, internalTelemetryInfo);
+      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
+        const otherArgs = {
+          metadataBuilder: this.metadataBuilder(headers)
+        };
+        if (this._servicePath) {
+          otherArgs.servicePath = this._servicePath;
+        }
+        if (this._port !== void 0) {
+          otherArgs.port = this._port;
+        }
+        const defaults = gax.constructSettings(serviceName, clientConfig, configOverrides, this.grpc.status, otherArgs, enableTelemetryTracing ?? this._enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging ?? this._enableTelemetryLogging);
+        const defaultServicePath = this.auth?.defaultServicePath;
+        if (typeof defaultServicePath === "string" && defaultServicePath.includes(".")) {
+          for (const methodName of Object.keys(defaults)) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(defaults[methodName], defaultServicePath);
+          }
+        }
+        return defaults;
       }
       /**
        * Creates a gRPC stub with current gRPC and auth.
@@ -69360,17 +71549,19 @@ var require_grpc = __commonJS({
           "grpc.channelFactoryOverride",
           "grpc.gcpApiConfig"
         ];
-        const [cert, key] = await this._detectClientCertificate(options, options.universeDomain);
-        const servicePath = this._mtlsServicePath(options.servicePath, customServicePath, cert && key);
+        const universeDomain = (0, util_1.resolveUniverseDomain)(options.universeDomain, options.universe_domain);
+        const [cert, key] = await this._detectClientCertificate(options, universeDomain);
+        const servicePath = this._mtlsServicePath(options.servicePath, customServicePath, cert && key, universeDomain);
         const opts = Object.assign({}, options, { cert, key, servicePath });
         const serviceAddress = servicePath + ":" + opts.port;
-        if (!options.universeDomain) {
-          options.universeDomain = "googleapis.com";
-        }
-        if (options.universeDomain) {
-          const universeFromAuth = await this.auth.getUniverseDomain();
-          if (universeFromAuth && options.universeDomain !== universeFromAuth) {
-            throw new Error(`The configured universe domain (${options.universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+        options.universeDomain = universeDomain;
+        if (!opts.sslCreds) {
+          const authClient = await this.auth.getClient();
+          if (!(0, util_1.shouldSkipUniverseValidation)(authClient)) {
+            const universeFromAuth = await this.auth.getUniverseDomain();
+            if (universeFromAuth && universeDomain !== universeFromAuth) {
+              throw new Error(`The configured universe domain (${universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+            }
           }
         }
         const creds = await this._getCredentials(opts);
@@ -69403,11 +71594,11 @@ var require_grpc = __commonJS({
        * @param {object} [options] - The configuration object.
        * @returns {Promise} Resolves array of strings representing cert and key.
        */
-      async _detectClientCertificate(opts, universeDomain) {
+      async _detectClientCertificate(opts, universeDomain = google_auth_library_1.DEFAULT_UNIVERSE) {
         const certRegex = /(?<cert>-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----)/s;
         const keyRegex = /(?<key>-----BEGIN PRIVATE KEY-----.*?-----END PRIVATE KEY-----)/s;
         if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_CLIENT_CERTIFICATE === "true") {
-          if (universeDomain && universeDomain !== "googleapis.com") {
+          if (universeDomain !== google_auth_library_1.DEFAULT_UNIVERSE) {
             throw new Error("mTLS is not supported outside of googleapis.com universe domain.");
           }
           if (opts?.cert && opts?.key) {
@@ -69438,9 +71629,12 @@ var require_grpc = __commonJS({
        * @param {boolean} hasCertificate - Was a certificate found.
        * @returns {string} The DNS address for this service.
        */
-      _mtlsServicePath(servicePath, customServicePath, hasCertificate) {
+      _mtlsServicePath(servicePath, customServicePath, hasCertificate, universeDomain = google_auth_library_1.DEFAULT_UNIVERSE) {
         if (customServicePath || !servicePath)
           return servicePath;
+        if (universeDomain !== google_auth_library_1.DEFAULT_UNIVERSE) {
+          return servicePath;
+        }
         if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_MTLS_ENDPOINT === "never") {
           return servicePath;
         } else if (typeof process !== "undefined" && process?.env?.GOOGLE_API_USE_MTLS_ENDPOINT === "always" || hasCertificate) {
@@ -90319,7 +92513,7 @@ var require_enum2 = __commonJS({
 });
 
 // node_modules/proto3-json-serializer/build/src/util.js
-var require_util14 = __commonJS({
+var require_util15 = __commonJS({
   "node_modules/proto3-json-serializer/build/src/util.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
@@ -90364,7 +92558,7 @@ var require_value = __commonJS({
     exports2.googleProtobufStructFromProto3JSON = googleProtobufStructFromProto3JSON;
     exports2.googleProtobufListValueFromProto3JSON = googleProtobufListValueFromProto3JSON;
     exports2.googleProtobufValueFromProto3JSON = googleProtobufValueFromProto3JSON;
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     function googleProtobufStructToProto3JSON(obj) {
       const result = {};
       const fields = obj.fields;
@@ -90531,7 +92725,7 @@ var require_wrappers2 = __commonJS({
     exports2.wrapperToProto3JSON = wrapperToProto3JSON;
     exports2.wrapperFromProto3JSON = wrapperFromProto3JSON;
     var bytes_1 = require_bytes();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     function wrapperToProto3JSON(obj) {
       if (!Object.prototype.hasOwnProperty.call(obj, "value")) {
         return null;
@@ -90598,7 +92792,7 @@ var require_fromproto3json = __commonJS({
     var bytes_1 = require_bytes();
     var enum_1 = require_enum2();
     var value_1 = require_value();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     var duration_1 = require_duration2();
     var timestamp_1 = require_timestamp();
     var wrappers_1 = require_wrappers2();
@@ -90812,7 +93006,7 @@ var require_toproto3json = __commonJS({
     exports2.toProto3JSON = toProto3JSON;
     var any_1 = require_any();
     var bytes_1 = require_bytes();
-    var util_1 = require_util14();
+    var util_1 = require_util15();
     var enum_1 = require_enum2();
     var value_1 = require_value();
     var duration_1 = require_duration2();
@@ -91005,6 +93199,7 @@ var require_transcoding = __commonJS({
   "node_modules/google-gax/build/src/transcoding.js"(exports2) {
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.getMatchedUrlTemplate = getMatchedUrlTemplate;
     exports2.getField = getField;
     exports2.deepCopyWithoutMatchedFields = deepCopyWithoutMatchedFields;
     exports2.deleteField = deleteField;
@@ -91018,6 +93213,10 @@ var require_transcoding = __commonJS({
     exports2.transcode = transcode;
     exports2.overrideHttpRules = overrideHttpRules;
     var util_1 = require_util13();
+    var matchedUrlTemplates = /* @__PURE__ */ new WeakMap();
+    function getMatchedUrlTemplate(transcoded) {
+      return matchedUrlTemplates.get(transcoded);
+    }
     var httpOptionName = "(google.api.http)";
     var proto3OptionalName = "proto3_optional";
     var supportedHttpMethods = ["get", "post", "put", "patch", "delete"];
@@ -91216,7 +93415,14 @@ var require_transcoding = __commonJS({
           const { url, matchedFields } = matchResult;
           let data = deepCopyWithoutMatchedFields(request, new Set(matchedFields));
           if (httpRule.body === "*") {
-            return { httpMethod, url, queryString: "", data };
+            const result2 = {
+              httpMethod,
+              url,
+              queryString: "",
+              data
+            };
+            matchedUrlTemplates.set(result2, pathTemplate);
+            return result2;
           }
           const queryStringObject = data;
           if (httpRule.body) {
@@ -91235,7 +93441,9 @@ var require_transcoding = __commonJS({
           if (!data || typeof data === "object" && Object.keys(data).length === 0) {
             data = "";
           }
-          return { httpMethod, url, queryString, data };
+          const result = { httpMethod, url, queryString, data };
+          matchedUrlTemplates.set(result, pathTemplate);
+          return result;
         }
       }
       return void 0;
@@ -91351,6 +93559,7 @@ var require_fallbackRest = __commonJS({
       return {
         method,
         url,
+        urlTemplate: (0, transcoding_1.getMatchedUrlTemplate)(transcoded),
         headers,
         body
       };
@@ -91380,18 +93589,23 @@ var require_fallbackRest = __commonJS({
         if (ok) {
           throw err;
         }
-        throw _undecodableErrorResponse(rpc, httpStatusCode, `the response body is not JSON: ${decodedString.length > MAX_ERROR_BODY_LENGTH ? `${decodedString.slice(0, MAX_ERROR_BODY_LENGTH)}\u2026 (truncated)` : decodedString}`, err);
+        const undecodableError = _undecodableErrorResponse(rpc, httpStatusCode, `the response body is not JSON: ${decodedString.length > MAX_ERROR_BODY_LENGTH ? `${decodedString.slice(0, MAX_ERROR_BODY_LENGTH)}\u2026 (truncated)` : decodedString}`, err);
+        (0, googleError_1.setRawHttpResponsePayload)(undecodableError, decodedString);
+        throw undecodableError;
       }
       if (!ok) {
         let error2;
         try {
           error2 = googleError_1.GoogleError.parseHttpError(json);
         } catch (err) {
-          throw _undecodableErrorResponse(rpc, httpStatusCode, "the response body is not a JSON error object", err);
+          const undecodableError = _undecodableErrorResponse(rpc, httpStatusCode, "the response body is not a JSON error object", err);
+          (0, googleError_1.setRawHttpResponsePayload)(undecodableError, decodedString);
+          throw undecodableError;
         }
         if (httpStatusCode !== void 0) {
           error2.httpStatusCode = httpStatusCode;
         }
+        (0, googleError_1.setRawHttpResponsePayload)(error2, decodedString);
         throw error2;
       }
       const message = serializer.fromProto3JSON(rpc.resolvedResponseType, json);
@@ -91526,6 +93740,9 @@ var require_streamArrayParser = __commonJS({
       _flush(callback) {
         callback();
       }
+      _destroy(err, callback) {
+        callback(this.cancelRequested ? null : err);
+      }
       cancel() {
         this._done = true;
         this.cancelRequested = true;
@@ -91534,6 +93751,860 @@ var require_streamArrayParser = __commonJS({
       }
     };
     exports2.StreamArrayParser = StreamArrayParser;
+  }
+});
+
+// node_modules/google-gax/build/src/observability/errorUtil.js
+var require_errorUtil = __commonJS({
+  "node_modules/google-gax/build/src/observability/errorUtil.js"(exports2) {
+    "use strict";
+    var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o, m2, k, k2) {
+      if (k2 === void 0) k2 = k;
+      var desc = Object.getOwnPropertyDescriptor(m2, k);
+      if (!desc || ("get" in desc ? !m2.__esModule : desc.writable || desc.configurable)) {
+        desc = { enumerable: true, get: function() {
+          return m2[k];
+        } };
+      }
+      Object.defineProperty(o, k2, desc);
+    }) : (function(o, m2, k, k2) {
+      if (k2 === void 0) k2 = k;
+      o[k2] = m2[k];
+    }));
+    var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? (function(o, v) {
+      Object.defineProperty(o, "default", { enumerable: true, value: v });
+    }) : function(o, v) {
+      o["default"] = v;
+    });
+    var __importStar = exports2 && exports2.__importStar || /* @__PURE__ */ (function() {
+      var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function(o2) {
+          var ar = [];
+          for (var k in o2) if (Object.prototype.hasOwnProperty.call(o2, k)) ar[ar.length] = k;
+          return ar;
+        };
+        return ownKeys(o);
+      };
+      return function(mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) {
+          for (var k = ownKeys(mod), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod, k[i2]);
+        }
+        __setModuleDefault(result, mod);
+        return result;
+      };
+    })();
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.DEPTH_TO_CHECK = exports2.preConnectionCodes = exports2.genericClasses = exports2.redirectCodes = exports2.decodeCodes = exports2.requestBodyCodes = exports2.requestCodes = exports2.connectionCodes = void 0;
+    exports2.ensureGrpcStatusDetailsParsed = ensureGrpcStatusDetailsParsed;
+    exports2.resolveErrorInfo = resolveErrorInfo;
+    exports2.resolveErrorInfoReason = resolveErrorInfoReason;
+    exports2.resolveErrorInfoDomain = resolveErrorInfoDomain;
+    exports2.resolveErrorInfoMetadataAttributes = resolveErrorInfoMetadataAttributes;
+    exports2.resolveServerErrorCode = resolveServerErrorCode;
+    exports2.resolveClientNetworkOrOperationalError = resolveClientNetworkOrOperationalError;
+    exports2.resolveLanguageSpecificErrorType = resolveLanguageSpecificErrorType;
+    exports2.resolveErrorType = resolveErrorType;
+    exports2.resolveExceptionType = resolveExceptionType;
+    exports2.resolveSystemErrorCode = resolveSystemErrorCode;
+    exports2.resolveRpcStatusName = resolveRpcStatusName;
+    exports2.resolveHttpStatusCode = resolveHttpStatusCode;
+    exports2.resolveResponseStatusCode = resolveResponseStatusCode;
+    exports2.isPreConnectionFailure = isPreConnectionFailure;
+    exports2.resolveErrorMessage = resolveErrorMessage;
+    exports2.isServerSideError = isServerSideError;
+    exports2.safeJsonStringify = safeJsonStringify;
+    exports2.resolveResponsePayload = resolveResponsePayload;
+    exports2.resolveErrorResponsePayload = resolveErrorResponsePayload;
+    exports2.resolveServerExceptionDetails = resolveServerExceptionDetails;
+    exports2.resolveExceptionMessage = resolveExceptionMessage;
+    exports2.resolveExceptionStacktrace = resolveExceptionStacktrace;
+    exports2.recordExceptionEvent = recordExceptionEvent;
+    var protobuf = __importStar(require_protobufjs());
+    var googleError_1 = require_googleError();
+    var status_1 = require_status();
+    exports2.connectionCodes = [
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "ENETDOWN",
+      "EPIPE",
+      "UND_ERR_CONNECT_TIMEOUT",
+      "UND_ERR_SOCKET",
+      "CERT_HAS_EXPIRED",
+      "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+      "DEPTH_ZERO_SELF_SIGNED_CERT",
+      "SELF_SIGNED_CERT_IN_CHAIN",
+      "ERR_TLS_CERT_ALTNAME_INVALID",
+      "UNABLE_TO_GET_ISSUER_CERT"
+    ];
+    exports2.requestCodes = [
+      "ERR_INVALID_ARG_TYPE",
+      "ERR_INVALID_URL",
+      "ERR_HTTP_INVALID_HEADER_VALUE",
+      "ERR_INVALID_HTTP_TOKEN",
+      "ERR_INVALID_PROTOCOL",
+      "ERR_INVALID_ARG_VALUE"
+    ];
+    exports2.requestBodyCodes = [
+      "ERR_STREAM_WRITE_AFTER_END",
+      "ERR_STREAM_DESTROYED",
+      "ERR_STREAM_ALREADY_FINISHED",
+      "ERR_STREAM_CANNOT_PIPE",
+      "ERR_STREAM_NULL_VALUES",
+      "ERR_STREAM_PREMATURE_CLOSE"
+    ];
+    exports2.decodeCodes = ["ERR_BUFFER_OUT_OF_BOUNDS"];
+    exports2.redirectCodes = [
+      "ERR_TOO_MANY_REDIRECTS",
+      "ERR_FR_TOO_MANY_REDIRECTS"
+    ];
+    exports2.genericClasses = [
+      "Error",
+      "GoogleError",
+      "Object",
+      "DOMException"
+    ];
+    exports2.preConnectionCodes = [
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "EHOSTUNREACH",
+      "ENETUNREACH",
+      "ERR_INVALID_ARG_TYPE",
+      "ERR_INVALID_URL"
+    ];
+    exports2.DEPTH_TO_CHECK = 10;
+    function ensureGrpcStatusDetailsParsed(e2) {
+      if (!e2 || typeof e2 !== "object") {
+        return;
+      }
+      const errWithMeta = e2;
+      if (!errWithMeta.reason && !errWithMeta.domain && !errWithMeta.errorInfoMetadata && !errWithMeta.statusDetails && errWithMeta.metadata && typeof errWithMeta.metadata.get === "function" && errWithMeta.metadata.get("grpc-status-details-bin")?.length > 0) {
+        try {
+          googleError_1.GoogleError.parseGRPCStatusDetails(errWithMeta);
+        } catch {
+        }
+      }
+    }
+    function readNonEmptyString(value) {
+      return typeof value === "string" && value.length > 0 ? value : void 0;
+    }
+    function readErrorInfoMetadataEntries(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return void 0;
+      }
+      const entries = [];
+      for (const [key, entryValue] of Object.entries(value)) {
+        if (key.length > 0 && typeof entryValue === "string") {
+          entries.push([key, entryValue]);
+        }
+      }
+      return entries;
+    }
+    function readErrorInfoFrom(obj, metadataField) {
+      if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
+        return void 0;
+      }
+      const record = obj;
+      const reason = readNonEmptyString(record.reason);
+      const domain = readNonEmptyString(record.domain);
+      const metadataEntries = readErrorInfoMetadataEntries(record[metadataField]);
+      if (reason === void 0 && domain === void 0 && metadataEntries === void 0) {
+        return void 0;
+      }
+      const metadataAttributes = {};
+      for (const [key, value] of metadataEntries ?? []) {
+        metadataAttributes[`gcp.errors.metadata.${key}`] = value;
+      }
+      return { reason, domain, metadataAttributes };
+    }
+    function resolveErrorInfo(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        ensureGrpcStatusDetailsParsed(current);
+        const err = current;
+        const info2 = readErrorInfoFrom(err, "errorInfoMetadata") ?? readErrorInfoFrom(err.errorInfo, "metadata");
+        if (info2 !== void 0) {
+          return info2;
+        }
+        if (Array.isArray(err.statusDetails)) {
+          for (const detail of err.statusDetails) {
+            if (detail && typeof detail === "object") {
+              const detailInfo = readErrorInfoFrom(detail, "metadata") ?? readErrorInfoFrom(detail.errorInfo, "metadata");
+              if (detailInfo !== void 0) {
+                return detailInfo;
+              }
+            }
+          }
+        }
+        current = err.cause;
+      }
+      return { metadataAttributes: {} };
+    }
+    function resolveErrorInfoReason(e2) {
+      return resolveErrorInfo(e2).reason;
+    }
+    function resolveErrorInfoDomain(e2) {
+      return resolveErrorInfo(e2).domain;
+    }
+    function resolveErrorInfoMetadataAttributes(e2) {
+      return resolveErrorInfo(e2).metadataAttributes;
+    }
+    function resolveServerErrorCode(e2, rpcType) {
+      if (rpcType === "http") {
+        const httpStatus = resolveHttpStatusCode(e2);
+        return httpStatus !== void 0 ? httpStatus.toString() : void 0;
+      }
+      if (rpcType === "grpc") {
+        if (isPreConnectionFailure(e2) || resolveClientNetworkOrOperationalError(e2) !== void 0) {
+          return void 0;
+        }
+        let current = e2;
+        const seen = /* @__PURE__ */ new Set();
+        for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+          if (!current || typeof current !== "object" || seen.has(current)) {
+            break;
+          }
+          seen.add(current);
+          const err = current;
+          if (err.name === "AbortError") {
+            return void 0;
+          }
+          current = err.cause;
+        }
+        return resolveRpcStatusName(e2);
+      }
+      return void 0;
+    }
+    function resolveClientNetworkOrOperationalError(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const err = current;
+        const name = typeof err.name === "string" ? err.name : void 0;
+        const constructorName = err.constructor?.name;
+        const code = typeof err.code === "string" ? err.code : void 0;
+        const message = typeof err.message === "string" ? err.message : "";
+        if (name === "TimeoutError" || code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || /timeout.*exceeded|deadline.*exceeded|total timeout/i.test(message)) {
+          return "CLIENT_TIMEOUT";
+        }
+        if (code && exports2.connectionCodes.includes(code) || code && code.startsWith("ERR_SSL") || name === "TLSError") {
+          return "CLIENT_CONNECTION_ERROR";
+        }
+        if (code && exports2.requestCodes.includes(code) || name === "URIError" || constructorName === "URIError") {
+          return "CLIENT_REQUEST_ERROR";
+        }
+        if (code && exports2.requestBodyCodes.includes(code)) {
+          return "CLIENT_REQUEST_BODY_ERROR";
+        }
+        if (code && exports2.decodeCodes.includes(code) || name === "DecodeError" || constructorName === "DecodeError" || name === "SyntaxError" || constructorName === "SyntaxError") {
+          return "CLIENT_RESPONSE_DECODE_ERROR";
+        }
+        if (code && exports2.redirectCodes.includes(code)) {
+          return "CLIENT_REDIRECT_ERROR";
+        }
+        if (name === "GoogleAuthError" || constructorName === "GoogleAuthError" || code === "ERR_NO_CREDENTIALS" || code === "MISSING_CREDENTIALS") {
+          return "CLIENT_AUTHENTICATION_ERROR";
+        }
+        current = err.cause;
+      }
+      return void 0;
+    }
+    function resolveLanguageSpecificErrorType(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const err = current;
+        if (err.name === "AbortError") {
+          return "AbortError";
+        }
+        const className = err.constructor?.name;
+        if (className && !exports2.genericClasses.includes(className)) {
+          return className;
+        }
+        if (typeof err.name === "string" && err.name.length > 0 && !exports2.genericClasses.includes(err.name)) {
+          return err.name;
+        }
+        current = err.cause;
+      }
+      return void 0;
+    }
+    function resolveErrorType(e2, rpcType, errorInfo = resolveErrorInfo(e2)) {
+      if (errorInfo.reason) {
+        return errorInfo.reason;
+      }
+      const serverErrorCode = resolveServerErrorCode(e2, rpcType);
+      if (serverErrorCode) {
+        return serverErrorCode;
+      }
+      const clientError = resolveClientNetworkOrOperationalError(e2);
+      if (clientError) {
+        return clientError;
+      }
+      const languageError = resolveLanguageSpecificErrorType(e2);
+      if (languageError) {
+        return languageError;
+      }
+      return "INTERNAL";
+    }
+    function resolveExceptionType(e2) {
+      if (!e2 || typeof e2 !== "object") {
+        return "Error";
+      }
+      const errObj = e2;
+      const name = typeof errObj.name === "string" && errObj.name.length > 0 ? errObj.name : void 0;
+      if (name === "AbortError" || name === "TimeoutError") {
+        return name;
+      }
+      const className = errObj.constructor?.name;
+      if (typeof className === "string" && className.length > 0 && className !== "Error" && className !== "Object" && className !== "DOMException") {
+        return className;
+      }
+      return name ?? "Error";
+    }
+    function resolveSystemErrorCode(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.code;
+        if (typeof code === "string" && code.length > 0) {
+          return code;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveRpcStatusName(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.code;
+        if (typeof code === "number" && code !== status_1.Status.OK && status_1.Status[code] !== void 0) {
+          return status_1.Status[code];
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveHttpStatusCode(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const code = current.httpStatusCode;
+        if (typeof code === "number") {
+          return code;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function resolveResponseStatusCode(rpcType, failed, e2) {
+      if (rpcType === "grpc") {
+        return {
+          rpcStatusName: failed ? resolveRpcStatusName(e2) : status_1.Status[status_1.Status.OK]
+        };
+      }
+      if (rpcType === "http") {
+        return { httpStatusCode: failed ? resolveHttpStatusCode(e2) : 200 };
+      }
+      return {};
+    }
+    function isPreConnectionFailure(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (resolveHttpStatusCode(current) !== void 0 || resolveRpcStatusName(current) !== void 0) {
+          return false;
+        }
+        if (!current || !(current instanceof Error || typeof current === "object" && "stack" in current)) {
+          return true;
+        }
+        if (seen.has(current)) {
+          return false;
+        }
+        seen.add(current);
+        const err = current;
+        if (current instanceof TypeError || current instanceof RangeError || current instanceof URIError || err.name === "TypeError" || err.name === "RangeError" || err.name === "URIError") {
+          return true;
+        }
+        const systemCode = resolveSystemErrorCode(current);
+        if (systemCode && exports2.preConnectionCodes.includes(systemCode)) {
+          return true;
+        }
+        if ((current instanceof googleError_1.GoogleError || current.constructor?.name === "GoogleError") && err.cause) {
+          current = err.cause;
+        } else {
+          return false;
+        }
+      }
+      return false;
+    }
+    function resolveErrorMessage(e2) {
+      const message = e2?.message;
+      return typeof message === "string" ? message : String(e2);
+    }
+    function isServerSideError(e2, rpcType) {
+      return resolveServerErrorCode(e2, rpcType) !== void 0;
+    }
+    function toBytes(value) {
+      if (ArrayBuffer.isView(value)) {
+        return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      }
+      if (value instanceof ArrayBuffer) {
+        return new Uint8Array(value);
+      }
+      return void 0;
+    }
+    function encodeBase64(bytes) {
+      if (typeof Buffer !== "undefined") {
+        return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      }
+      return protobuf.util.base64.encode(bytes, 0, bytes.length);
+    }
+    function safeJsonStringify(value) {
+      if (value === void 0) {
+        return void 0;
+      }
+      try {
+        const ancestors = [];
+        return JSON.stringify(value, function(key, val) {
+          if (typeof val === "bigint") {
+            return val.toString();
+          }
+          if (typeof val !== "object" || val === null) {
+            return val;
+          }
+          const bytes = toBytes(val.type === "Buffer" ? this[key] : val);
+          if (bytes) {
+            return encodeBase64(bytes);
+          }
+          if (ancestors.includes(this)) {
+            while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+              ancestors.pop();
+            }
+          }
+          if (ancestors.includes(val)) {
+            return "[Circular]";
+          }
+          ancestors.push(val);
+          return val;
+        });
+      } catch {
+        try {
+          return String(value);
+        } catch {
+          return void 0;
+        }
+      }
+    }
+    function resolveResponsePayload(response, rawResponse) {
+      const payload = rawResponse ?? response;
+      if (payload === void 0 || payload === null) {
+        return void 0;
+      }
+      if (typeof payload === "string") {
+        return payload;
+      }
+      const bytes = toBytes(payload);
+      return bytes ? encodeBase64(bytes) : safeJsonStringify(payload);
+    }
+    var GAXIOS_REDACTED_BODY = "<<REDACTED> - See `errorRedactor` option in `gaxios` for configuration>.";
+    function isStreamLike(value) {
+      if (!value || typeof value !== "object") {
+        return false;
+      }
+      const stream = value;
+      return typeof stream.pipe === "function" || typeof stream.getReader === "function";
+    }
+    function resolveErrorResponsePayload(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object" || seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const rawHttpPayload = (0, googleError_1.getRawHttpResponsePayload)(current);
+        if (rawHttpPayload !== void 0) {
+          return resolveResponsePayload(rawHttpPayload);
+        }
+        const errObj = current;
+        const responseData = errObj.response && typeof errObj.response === "object" ? errObj.response.data : void 0;
+        if (responseData !== void 0 && responseData !== null && responseData !== "" && responseData !== GAXIOS_REDACTED_BODY && !isStreamLike(responseData)) {
+          return resolveResponsePayload(responseData);
+        }
+        if (errObj.metadata !== void 0 && errObj.metadata !== null) {
+          if (typeof errObj.metadata === "string") {
+            if (errObj.metadata.length > 0) {
+              return errObj.metadata;
+            }
+          } else {
+            const bytes = toBytes(errObj.metadata);
+            if (bytes) {
+              if (bytes.byteLength > 0) {
+                return encodeBase64(bytes);
+              }
+            } else if (typeof errObj.metadata === "object") {
+              let map = errObj.metadata;
+              if (typeof errObj.metadata.getMap === "function") {
+                try {
+                  map = errObj.metadata.getMap();
+                } catch {
+                  map = errObj.metadata;
+                }
+              }
+              if (map && typeof map === "object" && Object.keys(map).length > 0) {
+                return resolveResponsePayload(map);
+              }
+            }
+          }
+        }
+        current = errObj.cause;
+      }
+      return void 0;
+    }
+    function resolveServerExceptionDetails(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const errObj = current;
+        if (typeof errObj.details === "string" && errObj.details.length > 0) {
+          return { message: errObj.details };
+        }
+        current = errObj.cause;
+      }
+      return { message: e2.message };
+    }
+    function resolveExceptionMessage(e2, rpcType) {
+      return e2 instanceof Error && isServerSideError(e2, rpcType) ? resolveServerExceptionDetails(e2).message : resolveErrorMessage(e2);
+    }
+    function resolveExceptionStacktrace(e2) {
+      let current = e2;
+      const seen = /* @__PURE__ */ new Set();
+      for (let depth = 0; depth < exports2.DEPTH_TO_CHECK; depth++) {
+        if (!current || typeof current !== "object") {
+          break;
+        }
+        if (seen.has(current)) {
+          break;
+        }
+        seen.add(current);
+        const stack = current.stack;
+        if (typeof stack === "string" && stack.length > 0) {
+          return stack;
+        }
+        current = current.cause;
+      }
+      return void 0;
+    }
+    function recordExceptionEvent(span, e2, rpcType, includeMessage = false) {
+      const attributes = {
+        "exception.type": resolveExceptionType(e2)
+      };
+      if (includeMessage) {
+        attributes["exception.message"] = resolveExceptionMessage(e2, rpcType);
+      }
+      span.addEvent("exception", attributes);
+    }
+  }
+});
+
+// node_modules/google-gax/build/src/observability/TracerHelper.js
+var require_TracerHelper = __commonJS({
+  "node_modules/google-gax/build/src/observability/TracerHelper.js"(exports2) {
+    "use strict";
+    Object.defineProperty(exports2, "__esModule", { value: true });
+    exports2.setAttemptHttpMethod = setAttemptHttpMethod;
+    exports2.getGaxTracer = getGaxTracer;
+    exports2.getPromiseTarget = getPromiseTarget;
+    exports2.handlePromise = handlePromise;
+    exports2.handleStream = handleStream;
+    exports2.traceCall = traceCall;
+    exports2.traceAttempt = traceAttempt;
+    var events_1 = require("events");
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
+    var contextUtil_1 = require_contextUtil();
+    var errorUtil_1 = require_errorUtil();
+    var attemptUrlTemplates = /* @__PURE__ */ new WeakMap();
+    var clientRequestFirstAttempt = /* @__PURE__ */ new WeakMap();
+    function formatHttpAttemptSpanName(httpMethod, urlTemplate) {
+      return urlTemplate ? `${httpMethod} ${urlTemplate}` : httpMethod;
+    }
+    function propagateUrlTemplateToClientSpan(clientRequestSpan, attemptSpan, urlTemplate) {
+      if (!clientRequestSpan || !urlTemplate) {
+        return;
+      }
+      const boundAttempt = clientRequestFirstAttempt.get(clientRequestSpan);
+      if (!boundAttempt) {
+        clientRequestFirstAttempt.set(clientRequestSpan, attemptSpan);
+        clientRequestSpan.setAttribute("url.template", urlTemplate);
+      } else if (boundAttempt === attemptSpan) {
+        clientRequestSpan.setAttribute("url.template", urlTemplate);
+      }
+    }
+    function setAttemptHttpMethod(httpMethod, urlTemplate) {
+      const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+      const attemptSpan = activeTrace?.attemptSpan;
+      const clientRequestSpan = activeTrace?.clientRequestSpan;
+      if (attemptSpan) {
+        attemptSpan.setAttribute("http.request.method", httpMethod);
+        if (urlTemplate) {
+          attemptUrlTemplates.set(attemptSpan, urlTemplate);
+          attemptSpan.setAttribute("url.template", urlTemplate);
+          propagateUrlTemplateToClientSpan(clientRequestSpan, attemptSpan, urlTemplate);
+        }
+        const resolvedUrlTemplate = urlTemplate || attemptUrlTemplates.get(attemptSpan);
+        attemptSpan.updateName(formatHttpAttemptSpanName(httpMethod, resolvedUrlTemplate));
+      }
+    }
+    function getGaxTracer() {
+      return api_1.trace.getTracer("google-gax");
+    }
+    function isPromiseLike(value) {
+      return value instanceof Promise || value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
+    }
+    function getPromiseTarget(value) {
+      if (isPromiseLike(value)) {
+        return value;
+      }
+      if (value !== null && (typeof value === "object" || typeof value === "function") && "promise" in value && isPromiseLike(value.promise)) {
+        return value.promise;
+      }
+      return null;
+    }
+    function handlePromise(promise, recordError, endSpan) {
+      let spanEnded = false;
+      const endSpanOnce = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          endSpan();
+        }
+      };
+      const target = getPromiseTarget(promise) ?? promise;
+      Promise.resolve(target).then(() => {
+        endSpanOnce();
+        return null;
+      }).catch((err) => {
+        if (!spanEnded) {
+          recordError(err);
+          endSpanOnce();
+        }
+      });
+    }
+    function handleStream(stream, recordError, endSpan, hasCallback = false) {
+      let spanEnded = false;
+      const isWriteOnly = "writable" in stream && stream.writable === true && (!("readable" in stream) || stream.readable !== true);
+      const useFinish = isWriteOnly && !hasCallback;
+      const cleanup = () => {
+        stream.removeListener("error", onError);
+        stream.removeListener("end", endSpanOnce);
+        stream.removeListener("close", endSpanOnce);
+        stream.removeListener("finish", endSpanOnce);
+      };
+      const endSpanOnce = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          cleanup();
+          endSpan();
+        }
+      };
+      const onError = (err) => {
+        if (!spanEnded) {
+          recordError(err);
+          endSpanOnce();
+        }
+      };
+      stream.on("error", onError);
+      stream.on("end", endSpanOnce);
+      stream.on("close", endSpanOnce);
+      if (useFinish) {
+        stream.on("finish", endSpanOnce);
+      }
+    }
+    function resolveResendCountAttribute(rpcType) {
+      return rpcType === "grpc" ? "gcp.grpc.resend_count" : "http.request.resend_count";
+    }
+    function setFinalStatusAttributes(span, rpcType, rpcStatusName, httpStatusCode, rawAddress, rawPort, errorRecorded, recordedError) {
+      const attributes = {};
+      if (rpcType === "grpc" && rpcStatusName !== void 0) {
+        attributes["rpc.response.status_code"] = rpcStatusName;
+      }
+      if (rpcType === "http" && httpStatusCode !== void 0) {
+        attributes["http.response.status_code"] = httpStatusCode;
+      }
+      if (rawAddress !== void 0 && (!errorRecorded || !(0, errorUtil_1.isPreConnectionFailure)(recordedError))) {
+        attributes["server.address"] = rawAddress;
+        if (rawPort !== void 0) {
+          attributes["server.port"] = rawPort;
+        }
+      }
+      span.setAttributes(attributes);
+    }
+    function recordSpanError(span, e2, rpcType, includeExceptionMessage = false) {
+      const message = e2 instanceof Error ? e2.message : (0, errorUtil_1.resolveErrorMessage)(e2);
+      span.setAttributes({
+        "error.type": (0, errorUtil_1.resolveErrorType)(e2, rpcType),
+        "status.message": message
+      });
+      if (e2 instanceof Error) {
+        (0, errorUtil_1.recordExceptionEvent)(span, e2, rpcType, includeExceptionMessage);
+      }
+      span.setStatus({ code: api_1.SpanStatusCode.ERROR, message });
+    }
+    function createSpanCompletionHandlers(options, callback) {
+      const { span, rpcType, rawAddress, rawPort, includeExceptionMessage } = options;
+      let spanEnded = false;
+      let errorRecorded = false;
+      let recordedError;
+      const recordError = (e2) => {
+        recordedError = e2;
+        errorRecorded = true;
+        recordSpanError(span, e2, rpcType, includeExceptionMessage);
+      };
+      const endSpan = () => {
+        if (!spanEnded) {
+          spanEnded = true;
+          const { rpcStatusName, httpStatusCode } = (0, errorUtil_1.resolveResponseStatusCode)(rpcType, errorRecorded, recordedError);
+          setFinalStatusAttributes(span, rpcType, rpcStatusName, httpStatusCode, rawAddress, rawPort, errorRecorded, recordedError);
+          span.end();
+        }
+      };
+      const tracedCallback = callback ? function(...args) {
+        const err = args[0];
+        if (err) {
+          recordError(err);
+        }
+        endSpan();
+        callback.apply(this, args);
+      } : void 0;
+      return { recordError, endSpan, tracedCallback };
+    }
+    function executeTracedOperation(executionContext, fn, isStreamCall, options, callback) {
+      const { recordError, endSpan, tracedCallback } = createSpanCompletionHandlers(options, callback);
+      try {
+        const result = api_1.context.with(executionContext, () => fn(tracedCallback));
+        const promiseTarget = !isStreamCall ? getPromiseTarget(result) : null;
+        if (isStreamCall && result instanceof events_1.EventEmitter) {
+          handleStream(result, recordError, endSpan, !!tracedCallback);
+        } else if (promiseTarget) {
+          handlePromise(promiseTarget, recordError, endSpan);
+        } else if (!tracedCallback) {
+          endSpan();
+        }
+        return result;
+      } catch (e2) {
+        recordError(e2);
+        endSpan();
+        throw e2;
+      }
+    }
+    function traceCall(dynamicArgs, staticArgs, fn, isStreamCall = false, callback) {
+      const spanName = `${dynamicArgs.clientName}.${dynamicArgs.methodName}`;
+      return getGaxTracer().startActiveSpan(spanName, {}, (span) => {
+        const { rawAddress, rawPort, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs);
+        span.setAttributes((0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain));
+        const activeContext = api_1.context.active().setValue(contextUtil_1.CLIENT_REQUEST_SPAN_KEY, span);
+        return executeTracedOperation(activeContext, fn, isStreamCall, {
+          span,
+          rpcType: dynamicArgs.rpcType,
+          rawAddress,
+          rawPort
+        }, callback);
+      });
+    }
+    function traceAttempt(dynamicArgs, staticArgs, fn, isStreamCall = false, callback, parentContext) {
+      const rpcMethod = (0, contextUtil_1.resolveRpcMethod)(dynamicArgs);
+      const httpMethod = dynamicArgs.httpMethod ?? "POST";
+      const urlTemplate = dynamicArgs.urlTemplate;
+      const spanName = dynamicArgs.rpcType === "http" ? formatHttpAttemptSpanName(httpMethod, urlTemplate) : rpcMethod;
+      const baseContext = parentContext ?? api_1.context.active();
+      const clientRequestSpan = (0, contextUtil_1.getActiveTraceContext)(baseContext)?.clientRequestSpan;
+      return getGaxTracer().startActiveSpan(spanName, { kind: api_1.SpanKind.CLIENT }, baseContext, (span) => {
+        if (clientRequestSpan && rpcMethod) {
+          clientRequestSpan.setAttribute("rpc.method", rpcMethod);
+        }
+        const { rawAddress, rawPort, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs, 443);
+        const initialAttributes = (0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain);
+        if (dynamicArgs.rpcType === "grpc") {
+          initialAttributes["rpc.method"] = rpcMethod;
+        } else {
+          initialAttributes["http.request.method"] = httpMethod;
+          if (urlTemplate) {
+            attemptUrlTemplates.set(span, urlTemplate);
+            initialAttributes["url.template"] = urlTemplate;
+            propagateUrlTemplateToClientSpan(clientRequestSpan, span, urlTemplate);
+          }
+        }
+        if (dynamicArgs.resendCount !== void 0 && dynamicArgs.resendCount > 0) {
+          initialAttributes[resolveResendCountAttribute(dynamicArgs.rpcType)] = dynamicArgs.resendCount;
+        }
+        span.setAttributes(initialAttributes);
+        const attemptContext = api_1.context.active().setValue(contextUtil_1.ATTEMPT_SPAN_KEY, span);
+        return executeTracedOperation(attemptContext, fn, isStreamCall, {
+          span,
+          rpcType: dynamicArgs.rpcType,
+          rawAddress,
+          rawPort,
+          includeExceptionMessage: true
+        }, callback);
+      });
+    }
   }
 });
 
@@ -91585,6 +94656,7 @@ var require_fallbackServiceStub = __commonJS({
     var streamArrayParser_1 = require_streamArrayParser();
     var fallback_1 = require_fallback();
     var googleError_1 = require_googleError();
+    var TracerHelper_1 = require_TracerHelper();
     var status_1 = require_status();
     var stream_1 = require("stream");
     var agentOption = null;
@@ -91605,6 +94677,84 @@ var require_fallbackServiceStub = __commonJS({
       const resp = rpc.resolvedResponseType.toObject(emptyMessage, fallback_1.defaultToObjectOptions);
       return resp;
     }
+    function _isPlainObject(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return false;
+      }
+      const proto = Object.getPrototypeOf(value);
+      return proto === Object.prototype || proto === null;
+    }
+    function _isGoogleErrorStatusObject(value, wrapped) {
+      if (!_isPlainObject(value)) {
+        return false;
+      }
+      const hasProtoDetails = Array.isArray(value.details) && value.details.some((detail) => _isPlainObject(detail) && typeof detail["@type"] === "string");
+      if (hasProtoDetails) {
+        return true;
+      }
+      if (typeof value.message === "string") {
+        return wrapped || value.code === void 0 || typeof value.code === "number" && value.code >= 100 && value.code < 600;
+      }
+      return wrapped && (typeof value.status === "string" || typeof value.code === "number" || Array.isArray(value.details));
+    }
+    function _isHttpErrorPayload(json) {
+      if (Array.isArray(json)) {
+        const entry = json.find((item) => _isPlainObject(item) && "error" in item);
+        return entry !== void 0 && _isGoogleErrorStatusObject(entry.error, true);
+      }
+      if (!_isPlainObject(json)) {
+        return false;
+      }
+      if ("error" in json) {
+        return _isGoogleErrorStatusObject(json.error, true);
+      }
+      return _isGoogleErrorStatusObject(json, false);
+    }
+    function _parseHttpErrorFromRejection(err, responseData) {
+      for (const candidate of [responseData, err.message]) {
+        let json;
+        if (typeof candidate === "string") {
+          try {
+            json = JSON.parse(candidate);
+          } catch {
+            continue;
+          }
+        } else if (_isHttpErrorPayload(candidate)) {
+          try {
+            json = JSON.parse(JSON.stringify(candidate));
+          } catch {
+            continue;
+          }
+        } else {
+          continue;
+        }
+        if (!_isHttpErrorPayload(json)) {
+          continue;
+        }
+        try {
+          return googleError_1.GoogleError.parseHttpError(json);
+        } catch {
+        }
+      }
+      return void 0;
+    }
+    var GAXIOS_REDACTED_BODY = "<<REDACTED> - See `errorRedactor` option in `gaxios` for configuration>.";
+    function _isStreamLike(value) {
+      if (!value || typeof value !== "object") {
+        return false;
+      }
+      const stream = value;
+      return typeof stream.pipe === "function" || typeof stream.getReader === "function";
+    }
+    function _extractRawPayloadFromRejection(err, responseData, httpStatus) {
+      if (responseData !== void 0 && responseData !== null && responseData !== "" && responseData !== GAXIOS_REDACTED_BODY && !_isStreamLike(responseData)) {
+        return responseData;
+      }
+      if (err.message.length > 0 && err.message !== GAXIOS_REDACTED_BODY && err.message !== `Request failed with status code ${httpStatus}`) {
+        return err.message;
+      }
+      return void 0;
+    }
     function _toGoogleError(err, outcome) {
       if (err instanceof googleError_1.GoogleError) {
         return err;
@@ -91617,9 +94767,18 @@ var require_fallbackServiceStub = __commonJS({
       const fetchError = err;
       const httpStatus = typeof fetchError.status === "number" ? fetchError.status : fetchError.response?.status;
       if (typeof httpStatus === "number") {
-        error2.code = (0, status_1.rpcCodeFromHttpStatusCode)(httpStatus);
-        error2.httpStatusCode = httpStatus;
-        return error2;
+        const responseData = fetchError.response?.data;
+        const parsedError = _parseHttpErrorFromRejection(err, responseData) ?? error2;
+        parsedError.cause = err;
+        if (typeof parsedError.code !== "number") {
+          parsedError.code = (0, status_1.rpcCodeFromHttpStatusCode)(httpStatus);
+        }
+        parsedError.httpStatusCode = httpStatus;
+        const rawPayload = _extractRawPayloadFromRejection(err, responseData, httpStatus);
+        if (rawPayload !== void 0) {
+          (0, googleError_1.setRawHttpResponsePayload)(parsedError, rawPayload);
+        }
+        return parsedError;
       }
       if (outcome.timedOut) {
         const timedOutError = new googleError_1.GoogleError(`Deadline exceeded: ${outcome.rpcName} did not respond within ${outcome.timeoutMs} milliseconds.`, { cause: err });
@@ -91671,6 +94830,7 @@ var require_fallbackServiceStub = __commonJS({
               }
             };
           }
+          (0, TracerHelper_1.setAttemptHttpMethod)(fetchParameters.method, fetchParameters.urlTemplate);
           const cancelController = new AbortController();
           const cancelSignal = cancelController.signal;
           let cancelRequested = false;
@@ -91712,12 +94872,9 @@ var require_fallbackServiceStub = __commonJS({
             // ensure gaxios returns the data directly so that it handle data/streams itself
             // Error responses must resolve so that they are decoded below into a
             // GoogleError carrying a gRPC status code. 401 and 403 keep rejecting
-            // so that the auth client can refresh credentials and retry.
-            //
-            // Those two therefore never reach the decoder: they are mapped from the
-            // HTTP status alone, so an ErrorInfo or statusDetails payload in a 401
-            // or 403 body is not promoted onto the error the way it is for every
-            // other failing status.
+            // so that the auth client can refresh credentials and retry; if they
+            // still fail, `_toGoogleError` decodes their error payload off the
+            // rejection.
             validateStatus: (status) => status !== 401 && status !== 403,
             agent: agentOption || void 0
           };
@@ -95656,7 +98813,7 @@ var require_package4 = __commonJS({
   "node_modules/google-gax/package.json"(exports2, module2) {
     module2.exports = {
       name: "google-gax",
-      version: "6.10.0",
+      version: "6.18.1",
       description: "Google API Extensions",
       main: "build/src/index.js",
       types: "build/src/index.d.ts",
@@ -95670,44 +98827,41 @@ var require_package4 = __commonJS({
         "@grpc/proto-loader": "^0.8.0",
         "@opentelemetry/api": "^1.9.0",
         duplexify: "^4.1.3",
-        "google-auth-library": "^11.0.0",
-        "google-logging-utils": "^2.0.0",
+        "google-auth-library": "^11.3.1",
+        "google-logging-utils": "^2.3.0",
         "node-fetch": "^3.3.2",
         "object-hash": "^3.0.0",
-        "proto3-json-serializer": "^4.0.0",
+        "proto3-json-serializer": "^4.1.0",
         protobufjs: "^7.5.4",
-        "retry-request": "^9.0.0"
+        "retry-request": "^9.1.0"
       },
       devDependencies: {
         "@babel/plugin-proposal-private-methods": "^7.18.6",
-        "@google-cloud/dialogflow-cx": "^6.0.1",
+        "@google-cloud/dialogflow-cx": "6.0.1",
         "@opentelemetry/sdk-trace-base": "^2.10.0",
         "@types/mocha": "^10.0.10",
         "@types/ncp": "^2.0.8",
         "@types/node": "^24.0.0",
         "@types/object-hash": "^3.0.6",
-        "@types/proxyquire": "^1.3.31",
         "@types/pumpify": "^1.4.4",
         "@types/sinon": "^21.0.0",
         "@types/uglify-js": "^3.17.5",
         c8: "^10.1.3",
         codecov: "^3.8.3",
         execa: "^5.0.0",
-        glob: "10.5.0",
-        "google-proto-files": "^6.0.0",
+        glob: "14.0.6",
+        "google-proto-files": "^6.1.0",
         gts: "^6.0.2",
         jackspeak: "^3.0.2",
         jsdoc: "^4.0.4",
-        "jsdoc-fresh": "^6.0.0",
-        "jsdoc-region-tag": "^5.0.0",
+        "jsdoc-fresh": "^6.1.0",
+        "jsdoc-region-tag": "^5.1.0",
         long: "^5.2.4",
         "lru-cache": "^10.0.0",
         mkdirp: "^3.0.1",
         mocha: "^11.1.0",
         ncp: "^2.0.0",
         "null-loader": "^4.0.1",
-        pdfmake: "^0.2.18",
-        proxyquire: "^2.1.3",
         pumpify: "^2.0.1",
         sinon: "21.0.3",
         "stream-events": "^1.0.5",
@@ -95717,31 +98871,6 @@ var require_package4 = __commonJS({
         walkdir: "^0.4.1",
         webpack: "^5.97.1",
         "webpack-cli": "^6.0.1"
-      },
-      scripts: {
-        docs: "jsdoc -c .jsdoc.js",
-        pretest: "pnpm run compile",
-        test: "node ../../../bin/run-test.cjs build/test/unit",
-        lint: "gts check src samples test",
-        clean: "gts clean",
-        compile: "node ./scripts/copy-protos.js && tsc -p . && cp src/*.json build/src && cp -r test/fixtures build/test && cp -r protos build/",
-        "compile-operation-protos": "pbjs -t json google/longrunning/operations.proto -p ./protos > protos/operations.json && pbjs -t static-module -r operations_protos google/longrunning/operations.proto -p ./protos > protos/operations.js && pbts protos/operations.js -o protos/operations.d.ts",
-        "compile-compute-operations-protos": "pbjs -t json google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.json && pbjs -t static-module -r compute_operations_protos google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.js && pbts protos/compute_operations.js -o protos/compute_operations.d.ts",
-        "compile-iam-protos": "pbjs -t json google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.json && pbjs -t static-module -r iam_protos google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.js && pbts protos/iam_service.js -o protos/iam_service.d.ts",
-        "compile-location-protos": "pbjs -t json google/cloud/location/locations.proto -p ./protos > protos/locations.json && pbjs -t static-module -r locations_protos google/cloud/location/locations.proto -p ./protos > protos/locations.js && pbts protos/locations.js -o protos/locations.d.ts",
-        "compile-status-protos": "pbjs -t json google/rpc/status.proto google/rpc/error_details.proto -p ./protos > protos/status.json",
-        "compile-http-protos": "pbjs -t static-module -r http_proto --keep-case google/api/http.proto -p ./protos > protos/http.js && pbts protos/http.js -o protos/http.d.ts",
-        fix: "gts fix",
-        prepare: "npm run compile",
-        "system-test": "node ../../../bin/run-test.cjs build/test/system-test --timeout 600000 && pnpm run test-application && pnpm run showcase-resumable-upload",
-        "samples-test": "cd samples/ && pnpm link ../ && pnpm test && cd ../",
-        "browser-test": "cd test/browser-test && pnpm run prefetch && pnpm install && pnpm test",
-        "test-application": "cd test/test-application && pnpm run prefetch && pnpm install && pnpm start",
-        "showcase-resumable-upload": "./test/showcase-resumable-upload/run.sh",
-        prelint: "cd samples; pnpm link ../; pnpm install",
-        precompile: "gts clean",
-        "update-protos": "cd ../tools && rm -rf node_modules build && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/listProtos.js .",
-        "minify-proto-json": "cd ../tools && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/minify.js"
       },
       keywords: [
         "grpc"
@@ -95767,7 +98896,31 @@ var require_package4 = __commonJS({
       engines: {
         node: ">=22"
       },
-      browser: "build/src/fallback.js"
+      browser: "build/src/fallback.js",
+      scripts: {
+        docs: "jsdoc -c .jsdoc.js",
+        pretest: "pnpm run compile",
+        test: "node ../../../bin/run-test.cjs build/test/unit",
+        lint: "gts check src samples test",
+        clean: "gts clean",
+        compile: "node ./scripts/copy-protos.js && tsc -p . && cp src/*.json build/src && cp -r test/fixtures build/test && cp -r protos build/",
+        "compile-operation-protos": "pbjs -t json google/longrunning/operations.proto -p ./protos > protos/operations.json && pbjs -t static-module -r operations_protos google/longrunning/operations.proto -p ./protos > protos/operations.js && pbts protos/operations.js -o protos/operations.d.ts",
+        "compile-compute-operations-protos": "pbjs -t json google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.json && pbjs -t static-module -r compute_operations_protos google/longrunning/compute_operations.proto -p ./protos > protos/compute_operations.js && pbts protos/compute_operations.js -o protos/compute_operations.d.ts",
+        "compile-iam-protos": "pbjs -t json google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.json && pbjs -t static-module -r iam_protos google/iam/v1/iam_policy.proto google/iam/v1/options.proto google/iam/v1/policy.proto google/iam/v1/logging/audit_data.proto -p ./protos > protos/iam_service.js && pbts protos/iam_service.js -o protos/iam_service.d.ts",
+        "compile-location-protos": "pbjs -t json google/cloud/location/locations.proto -p ./protos > protos/locations.json && pbjs -t static-module -r locations_protos google/cloud/location/locations.proto -p ./protos > protos/locations.js && pbts protos/locations.js -o protos/locations.d.ts",
+        "compile-status-protos": "pbjs -t json google/rpc/status.proto google/rpc/error_details.proto -p ./protos > protos/status.json",
+        "compile-http-protos": "pbjs -t static-module -r http_proto --keep-case google/api/http.proto -p ./protos > protos/http.js && pbts protos/http.js -o protos/http.d.ts",
+        fix: "gts fix",
+        "system-test": "node ../../../bin/run-test.cjs build/test/system-test --timeout 600000 && pnpm run test-application && pnpm run showcase-resumable-upload",
+        "samples-test": "cd samples/ && pnpm link ../ && pnpm test && cd ../",
+        "browser-test": "cd test/browser-test && pnpm run prefetch && pnpm install && pnpm test",
+        "test-application": "cd test/test-application && pnpm run prefetch && pnpm install && pnpm start",
+        "showcase-resumable-upload": "./test/showcase-resumable-upload/run.sh",
+        prelint: "cd samples; pnpm link ../; pnpm install",
+        precompile: "gts clean",
+        "update-protos": "cd ../tools && rm -rf node_modules build && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/listProtos.js .",
+        "minify-proto-json": "cd ../tools && pnpm i && pnpm run compile && cd ../gax && node ../tools/build/src/minify.js"
+      }
     };
   }
 });
@@ -97192,6 +100345,10 @@ var require_resumableUpload = __commonJS({
       const parsed = parseInt(value, 10);
       return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
     }
+    function parsePositiveHeaderInt(value) {
+      const parsed = parseHeaderInt(value);
+      return parsed === null || parsed <= 0 ? null : parsed;
+    }
     var ResumableUploadDescriptor = class {
       uploadPrefix;
       constructor(uploadPrefix = "/resumable/upload") {
@@ -97259,6 +100416,7 @@ var require_resumableUpload = __commonJS({
       startTimeMs = 0;
       globalDeadlineMs = exports2.DEFAULT_GLOBAL_DEADLINE_MS;
       effectiveChunkSize_ = exports2.DEFAULT_CHUNK_SIZE;
+      negotiatedGranularity_ = null;
       activeAbortController = null;
       activeStream_ = null;
       activeIterator_ = null;
@@ -97350,7 +100508,6 @@ var require_resumableUpload = __commonJS({
         this.globalDeadlineMs = this.computeGlobalDeadlineMs(params);
         this.armDeadlineTimer();
         let sessionUrl;
-        let granularity = null;
         let finalResponse;
         try {
           if (params.resumeUrl) {
@@ -97358,6 +100515,7 @@ var require_resumableUpload = __commonJS({
             const queried = await this.queryOffset(params.resumeUrl);
             this.uploadUrl_ = params.resumeUrl;
             this.committedBytes_ = queried.offset;
+            this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, queried.granularity);
             this.reportProgress();
             sessionUrl = params.resumeUrl;
             finalResponse = queried.finalResponse;
@@ -97365,8 +100523,8 @@ var require_resumableUpload = __commonJS({
             this.state_ = ResumableUploadState.STARTING;
             const started = await this.sendStart();
             sessionUrl = started.uploadUrl;
-            granularity = started.granularity;
             this.uploadUrl_ = sessionUrl;
+            this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, started.granularity);
             if (started.committedOffset !== void 0) {
               this.committedBytes_ = started.committedOffset;
               this.reportProgress();
@@ -97379,7 +100537,6 @@ var require_resumableUpload = __commonJS({
           this.rejectFinished_(err);
           throw err;
         }
-        this.effectiveChunkSize_ = this.computeEffectiveChunkSize(params.chunkSize, granularity);
         if (finalResponse !== void 0) {
           this.state_ = ResumableUploadState.FINALIZING;
           this.done_ = true;
@@ -97421,6 +100578,7 @@ var require_resumableUpload = __commonJS({
         if (!granularity || granularity <= 0) {
           return requested;
         }
+        this.negotiatedGranularity_ = granularity;
         const effective = Math.floor(requested / granularity) * granularity;
         return effective > 0 ? effective : granularity;
       }
@@ -97469,13 +100627,13 @@ var require_resumableUpload = __commonJS({
         if (!uploadUrl) {
           throw new Category3Error(`The resumable upload start response did not include a ${UPLOAD_URL_HEADER} header.`);
         }
-        const granularity = parseHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
+        const granularity = parsePositiveHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
         if (response.headers.get(UPLOAD_STATUS_HEADER) === null) {
           this.state_ = ResumableUploadState.RECOVERY;
           const queried = await this.queryOffset(uploadUrl);
           return {
             uploadUrl,
-            granularity,
+            granularity: granularity ?? queried.granularity,
             committedOffset: queried.offset,
             finalResponse: queried.finalResponse
           };
@@ -97505,15 +100663,16 @@ var require_resumableUpload = __commonJS({
         }
         const uploadStatus = response.headers.get(UPLOAD_STATUS_HEADER);
         const size = parseHeaderInt(response.headers.get(UPLOAD_SIZE_RECEIVED_HEADER));
+        const granularity = parsePositiveHeaderInt(response.headers.get(UPLOAD_CHUNK_GRANULARITY_HEADER));
         if (uploadStatus === "final") {
           const finalResponse = this.decodeFinalResponse(response);
           const offset = size ?? (this.params ? this.uploadSizeForDeadline(this.params) : 0) ?? this.committedBytes_;
-          return { offset, finalResponse };
+          return { offset, granularity, finalResponse };
         }
         if (size === null) {
           throw new Category3Error(`The resumable upload recovery query did not include a ${UPLOAD_SIZE_RECEIVED_HEADER} header.`);
         }
-        return { offset: size };
+        return { offset: size, granularity };
       }
       async runTransmission(sessionUrl) {
         try {
@@ -97562,7 +100721,6 @@ var require_resumableUpload = __commonJS({
           if (err instanceof RestartUploadError) {
             try {
               this.committedBytes_ = err.offset;
-              this.reportProgress();
               this.state_ = ResumableUploadState.TRANSMISSION;
               await this.runTransmission(sessionUrl);
               return;
@@ -97728,7 +100886,12 @@ var require_resumableUpload = __commonJS({
               throw err;
             }
             this.state_ = ResumableUploadState.RECOVERY;
+            const prevEffectiveChunkSize = this.effectiveChunkSize_;
             const queried = await this.queryOffset(sessionUrl);
+            if (queried.granularity !== null && queried.granularity > 0) {
+              this.effectiveChunkSize_ = this.computeEffectiveChunkSize(this.params?.chunkSize, queried.granularity);
+            }
+            const chunkSizeChanged = this.effectiveChunkSize_ !== prevEffectiveChunkSize;
             const serverOffset = queried.offset;
             this.committedBytes_ = serverOffset;
             this.reportProgress();
@@ -97747,8 +100910,11 @@ var require_resumableUpload = __commonJS({
               throw new RestartUploadError(serverOffset);
             }
             if (serverOffset === currentOffset) {
+              if (!isFinal && (chunkSizeChanged || this.negotiatedGranularity_ !== null && currentChunk.length % this.negotiatedGranularity_ !== 0)) {
+                throw new RestartUploadError(serverOffset);
+              }
               if (sameOffsetAttempts >= retry.maxRetries) {
-                throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) without forward progress at byte offset ${currentOffset}.`, status_1.Status.DEADLINE_EXCEEDED);
+                throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) without forward progress at byte offset ${currentOffset}: ${err.message}`, status_1.Status.DEADLINE_EXCEEDED);
               }
               this.assertDeadline();
               await sleep3(sameOffsetDelay);
@@ -97791,7 +100957,11 @@ var require_resumableUpload = __commonJS({
                   skipAhead: serverOffset - (currentOffset + currentChunk.length)
                 };
               }
-              currentChunk = currentChunk.subarray(serverOffset - currentOffset);
+              const tail = currentChunk.subarray(serverOffset - currentOffset);
+              if (!isFinal && (chunkSizeChanged || this.negotiatedGranularity_ !== null && tail.length % this.negotiatedGranularity_ !== 0)) {
+                throw new RestartUploadError(serverOffset);
+              }
+              currentChunk = tail;
               currentOffset = serverOffset;
               sameOffsetAttempts = 0;
               sameOffsetDelay = retry.initialDelayMs;
@@ -97826,6 +100996,9 @@ var require_resumableUpload = __commonJS({
             }
             this.state_ = ResumableUploadState.RECOVERY;
             const queried = await this.queryOffset(sessionUrl);
+            if (queried.granularity !== null && queried.granularity > 0) {
+              this.effectiveChunkSize_ = this.computeEffectiveChunkSize(this.params?.chunkSize, queried.granularity);
+            }
             const serverOffset = queried.offset;
             this.committedBytes_ = serverOffset;
             this.reportProgress();
@@ -97840,7 +101013,7 @@ var require_resumableUpload = __commonJS({
             if (serverOffset >= currentOffset) {
               if (serverOffset === currentOffset) {
                 if (sameOffsetAttempts >= retry.maxRetries) {
-                  throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) while finalizing at byte offset ${currentOffset}.`, status_1.Status.DEADLINE_EXCEEDED);
+                  throw createGoogleError(`Exceeded the maximum number of recovery retries (${retry.maxRetries}) while finalizing at byte offset ${currentOffset}: ${err.message}`, status_1.Status.DEADLINE_EXCEEDED);
                 }
                 this.assertDeadline();
                 await sleep3(sameOffsetDelay);
@@ -97886,7 +101059,7 @@ var require_resumableUpload = __commonJS({
               throw err;
             }
             if (attempt >= retry.maxRetries) {
-              throw createGoogleError(`Exceeded the maximum number of retries (${retry.maxRetries}) while sending the resumable upload command "${command}".`, status_1.Status.DEADLINE_EXCEEDED);
+              throw createGoogleError(`Exceeded the maximum number of retries (${retry.maxRetries}) while sending the resumable upload command "${command}": ${err.message}`, status_1.Status.DEADLINE_EXCEEDED);
             }
             this.assertDeadline();
             await sleep3(delay);
@@ -97951,10 +101124,10 @@ var require_resumableUpload = __commonJS({
           if (stalled) {
             throw new StallError(`The resumable upload request stalled: no progress was made within ${this.params?.stallTimeoutMs ?? exports2.DEFAULT_STALL_TIMEOUT_MS} ms.`);
           }
-          if (err instanceof Category2Error || err instanceof Category3Error || err instanceof googleError_1.GoogleError) {
+          if (err instanceof Category2Error || err instanceof Category3Error || err instanceof googleError_1.GoogleError || err instanceof TransientError) {
             throw err;
           }
-          throw new TransientError(`Transient failure while sending the resumable upload command "${command}": ${err.message}`);
+          throw new TransientError(err instanceof Error ? err.message : String(err));
         } finally {
           this.clearStallTimer();
           if (this.activeAbortController === controller) {
@@ -97975,7 +101148,10 @@ var require_resumableUpload = __commonJS({
               throw new Category3Error(`The resumable upload ${command} response did not include a ${UPLOAD_STATUS_HEADER} header while in recovery.`);
             }
             if (command === COMMAND_START) {
-              return;
+              if (response.headers.get(UPLOAD_URL_HEADER)) {
+                return;
+              }
+              throw new TransientError(`The resumable upload start response did not include ${UPLOAD_STATUS_HEADER} or ${UPLOAD_URL_HEADER} headers.`);
             }
             if (this.state_ === ResumableUploadState.STARTING || this.state_ === ResumableUploadState.TRANSMISSION || this.state_ === ResumableUploadState.FINALIZING) {
               throw new Category2Error(`The resumable upload response did not include a ${UPLOAD_STATUS_HEADER} header.`);
@@ -99650,6 +102826,9 @@ var require_iamService = __commonJS({
           apiEndpoint: options.apiEndpoint,
           fallback: options.fallback
         }, options);
+        if (!opts.fallback && gaxGrpc.fallback) {
+          opts.fallback = gaxGrpc.fallback;
+        }
         version = opts.fallback ? fallback.version : version;
         opts.scopes = this.constructor.scopes;
         this._opts = opts;
@@ -99667,7 +102846,24 @@ var require_iamService = __commonJS({
           clientHeader.push(`${opts.libName}/${opts.libVersion}`);
         }
         this._protos = this.gaxGrpc.loadProtoJSON(jsonProtos);
-        this._defaults = gaxGrpc.constructSettings("google.iam.v1.IAMPolicy", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") });
+        this._defaults = gaxGrpc.constructSettings("google.iam.v1.IAMPolicy", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const gaxGrpcEndpoint = gaxGrpc;
+        const servicePath = opts.servicePath || opts.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        if (servicePath && !opts.servicePath) {
+          opts.servicePath = servicePath;
+        }
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(this._defaults)) {
+          const otherArgs = this._defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (servicePath) {
+              otherArgs.servicePath = servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.innerApiCalls = {};
       }
       /**
@@ -99701,7 +102897,7 @@ var require_iamService = __commonJS({
           }, (err) => () => {
             throw err;
           });
-          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, this._defaults[methodName], this.descriptors.page[methodName]);
+          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, this._defaults[methodName], this.descriptors.page[methodName], this._opts.fallback || this.gaxGrpc.fallback);
         }
         return this.iamPolicyStub;
       }
@@ -101067,6 +104263,8 @@ var require_locationService = __commonJS({
     var gax = __importStar(require_gax());
     var warnings_1 = require_warnings();
     var createApiCall_1 = require_createApiCall();
+    var google_auth_library_1 = require_src8();
+    var util_1 = require_util13();
     var routingHeader = __importStar(require_routingHeader());
     var pageDescriptor_1 = require_pageDescriptor();
     var jsonProtos = require_locations2();
@@ -101128,12 +104326,23 @@ var require_locationService = __commonJS({
       constructor(gaxGrpc, opts) {
         this.gaxGrpc = gaxGrpc;
         const staticMembers = this.constructor;
-        const servicePath = opts?.servicePath || opts?.apiEndpoint || staticMembers.servicePath;
-        this._providedCustomServicePath = !!(opts?.servicePath || opts?.apiEndpoint);
-        const port = opts?.port || staticMembers.port;
+        const gaxGrpcEndpoint = gaxGrpc;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(opts?.universeDomain, opts?.universe_domain);
+        const explicitServicePath = opts?.servicePath || opts?.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        const servicePath = explicitServicePath || (universeDomain === google_auth_library_1.DEFAULT_UNIVERSE ? staticMembers.servicePath : void 0);
+        if (!servicePath) {
+          throw new Error("Cannot determine service API path for service Locations. Provide servicePath or apiEndpoint when using a non-default universe domain.");
+        }
+        this._providedCustomServicePath = !!explicitServicePath;
+        const port = opts?.port ?? gaxGrpcEndpoint._port ?? staticMembers.port;
         const clientConfig = opts?.clientConfig ?? {};
-        const fallback = opts?.fallback ?? (typeof window !== "undefined" && typeof window?.fetch === "function");
-        opts = Object.assign({ servicePath, port, clientConfig, fallback }, opts);
+        const fallback = opts?.fallback ?? (gaxGrpc.fallback || typeof window !== "undefined" && typeof window?.fetch === "function");
+        opts = Object.assign({ clientConfig }, opts, {
+          servicePath,
+          port,
+          fallback,
+          universeDomain
+        });
         if (servicePath !== staticMembers.servicePath && !("scopes" in opts)) {
           opts["scopes"] = staticMembers.scopes;
         }
@@ -101160,7 +104369,19 @@ var require_locationService = __commonJS({
         this.descriptors.page = {
           listLocations: new pageDescriptor_1.PageDescriptor("pageToken", "nextPageToken", "locations")
         };
-        this._defaults = gaxGrpc.constructSettings("google.cloud.location.Locations", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") });
+        this._defaults = gaxGrpc.constructSettings("google.cloud.location.Locations", gapicConfig, opts.clientConfig || {}, { "x-goog-api-client": clientHeader.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(this._defaults)) {
+          const otherArgs = this._defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (opts.servicePath) {
+              otherArgs.servicePath = opts.servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.innerApiCalls = {};
         this.warn = warnings_1.warn;
       }
@@ -101195,7 +104416,7 @@ var require_locationService = __commonJS({
             throw err;
           });
           const descriptor = this.descriptors.page[methodName] || void 0;
-          const apiCall = (0, createApiCall_1.createApiCall)(callPromise, this._defaults[methodName], descriptor);
+          const apiCall = (0, createApiCall_1.createApiCall)(callPromise, this._defaults[methodName], descriptor, this._opts.fallback || this.gaxGrpc.fallback);
           this.innerApiCalls[methodName] = apiCall;
         }
         return this.locationsStub;
@@ -101432,6 +104653,7 @@ var require_fallback = __commonJS({
     var protobuf = __importStar(require_protobufjs());
     exports2.protobuf = protobuf;
     var gax = __importStar(require_gax());
+    var contextUtil_1 = require_contextUtil();
     var routingHeader = __importStar(require_routingHeader());
     exports2.routingHeader = routingHeader;
     var status_1 = require_status();
@@ -101537,6 +104759,10 @@ var require_fallback = __commonJS({
       httpRules;
       numericEnums;
       minifyJson;
+      _servicePath;
+      _port;
+      _enableTelemetryTracing;
+      _enableTelemetryLogging;
       /**
        * In rare cases users might need to deallocate all memory consumed by loaded protos.
        * This method will delete the proto cache content.
@@ -101556,9 +104782,16 @@ var require_fallback = __commonJS({
         } else if ("authClient" in options) {
           this.auth = options.authClient;
         } else {
+          const authOptions = { ...options };
+          const isApiKeyOnly = Boolean(authOptions.apiKey && !authOptions.credentials && !authOptions.keyFilename && !authOptions.keyFile && !authOptions.clientOptions?.universeDomain);
+          if (isApiKeyOnly) {
+            authOptions.universeDomain = (0, util_1.resolveUniverseDomain)(authOptions.universeDomain, authOptions.universe_domain);
+          } else {
+            delete authOptions.universeDomain;
+          }
           this.auth = new google_auth_library_1.GoogleAuth({
             authClient: options.auth,
-            ...options
+            ...authOptions
           });
         }
         this.fallback = options.fallback ? true : false;
@@ -101566,6 +104799,11 @@ var require_fallback = __commonJS({
         this.httpRules = options.httpRules;
         this.numericEnums = options.numericEnums ?? false;
         this.minifyJson = options.minifyJson ?? false;
+        this._servicePath = options.servicePath || options.apiEndpoint;
+        const rawPort = options.port;
+        this._port = typeof rawPort === "string" ? parseInt(rawPort, 10) : rawPort;
+        this._enableTelemetryTracing = options.enableTelemetryTracing;
+        this._enableTelemetryLogging = options.enableTelemetryLogging;
       }
       /**
        * gRPC-fallback version of loadProto
@@ -101615,10 +104853,11 @@ var require_fallback = __commonJS({
        * @param {Object} headers - A dictionary of additional HTTP header name to
        *   its value.
        * @param {boolean} [enableTelemetryTracing] - Flag to enable telemetry tracing.
-       * @param {StaticTraceContext} [internalTelemetryInfo] - Static trace context for telemetry.
+       * @param {unknown} [_legacyTelemetryInfo] - Unused legacy parameter kept for backward compatibility.
+       * @param {boolean} [enableTelemetryLogging] - Flag to enable telemetry logging.
        * @return {Object} A mapping of method names to CallSettings.
        */
-      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, internalTelemetryInfo) {
+      constructSettings(serviceName, clientConfig, configOverrides, headers, enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging) {
         function buildMetadata(abTests, moreHeaders) {
           const metadata = {};
           if (!headers) {
@@ -101656,7 +104895,23 @@ var require_fallback = __commonJS({
           }
           return metadata;
         }
-        return gax.constructSettings(serviceName, clientConfig, configOverrides, status_1.Status, { metadataBuilder: buildMetadata }, enableTelemetryTracing, internalTelemetryInfo);
+        const otherArgs = {
+          metadataBuilder: buildMetadata
+        };
+        if (this._servicePath) {
+          otherArgs.servicePath = this._servicePath;
+        }
+        if (this._port !== void 0) {
+          otherArgs.port = this._port;
+        }
+        const defaults = gax.constructSettings(serviceName, clientConfig, configOverrides, status_1.Status, otherArgs, enableTelemetryTracing ?? this._enableTelemetryTracing, _legacyTelemetryInfo, enableTelemetryLogging ?? this._enableTelemetryLogging);
+        const defaultServicePath = this.auth?.defaultServicePath;
+        if (typeof defaultServicePath === "string" && defaultServicePath.includes(".")) {
+          for (const methodName of Object.keys(defaults)) {
+            (0, contextUtil_1.setSettingsDefaultDomain)(defaults[methodName], defaultServicePath);
+          }
+        }
+        return defaults;
       }
       /**
        * gRPC-fallback version of createStub
@@ -101670,30 +104925,31 @@ var require_fallback = __commonJS({
        * @return {Promise} A promise which resolves to a gRPC-fallback service stub, which is a protobuf.js service stub instance modified to match the gRPC stub API
        */
       async createStub(service, opts, customServicePath) {
-        if (!this.authClient) {
-          if (this.auth && "getClient" in this.auth) {
-            this.authClient = await this.auth.getClient();
-          } else if (this.auth && "getRequestHeaders" in this.auth) {
-            this.authClient = this.auth;
+        let authClient = this.authClient;
+        if (this.auth) {
+          if ("getClient" in this.auth) {
+            authClient = await this.auth.getClient();
+          } else if ("getRequestHeaders" in this.auth) {
+            authClient = this.auth;
           }
         }
-        if (!this.authClient) {
+        if (!authClient) {
           throw new Error("No authentication was provided");
         }
-        if (!opts.universeDomain) {
-          opts.universeDomain = "googleapis.com";
-        }
-        if (opts.universeDomain) {
-          const universeFromAuth = this.authClient.universeDomain;
-          if (universeFromAuth && opts.universeDomain !== universeFromAuth) {
-            throw new Error(`The configured universe domain (${opts.universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
+        this.authClient ??= authClient;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(opts.universeDomain, opts.universe_domain);
+        opts.universeDomain = universeDomain;
+        if (!(0, util_1.shouldSkipUniverseValidation)(authClient)) {
+          const universeFromAuth = this.auth && "getUniverseDomain" in this.auth ? await this.auth.getUniverseDomain() : authClient.universeDomain;
+          if (universeFromAuth && universeDomain !== universeFromAuth) {
+            throw new Error(`The configured universe domain (${universeDomain}) does not match the universe domain found in the credentials (${universeFromAuth}). If you haven't configured the universe domain explicitly, googleapis.com is the default.`);
           }
         }
         service.resolveAll();
         const methods = _GrpcClient.getServiceMethods(service);
         const protocol = opts.protocol || "https";
         let servicePath = opts.servicePath;
-        if (!servicePath && service.options && service.options["(google.api.default_host)"]) {
+        if (!servicePath && universeDomain === google_auth_library_1.DEFAULT_UNIVERSE && service.options && service.options["(google.api.default_host)"]) {
           servicePath = service.options["(google.api.default_host)"];
         }
         if (!servicePath) {
@@ -101706,7 +104962,7 @@ var require_fallback = __commonJS({
           servicePort = parseInt(match[2]);
         }
         if (opts.port) {
-          servicePort = opts.port;
+          servicePort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
         } else if (!servicePort) {
           servicePort = 443;
         }
@@ -102065,6 +105321,8 @@ var require_googleError = __commonJS({
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.GoogleErrorDecoder = exports2.GoogleError = void 0;
+    exports2.setRawHttpResponsePayload = setRawHttpResponsePayload;
+    exports2.getRawHttpResponsePayload = getRawHttpResponsePayload;
     var status_1 = require_status();
     var protobuf = __importStar(require_protobufjs());
     var serializer = __importStar(require_src9());
@@ -102076,6 +105334,25 @@ var require_googleError = __commonJS({
     var UNKNOWN_TYPE_ENCONDED_ERROR_PREFIX = "Unknown type encoded in";
     var UNKNOWN_TYPE_NO_SUCH_TYPE = "no such type";
     var NUM_OF_PARTS_IN_PROTO_TYPE_NAME = 2;
+    var RAW_HTTP_RESPONSE_PAYLOAD = /* @__PURE__ */ Symbol.for("google-gax.rawHttpResponsePayload");
+    function setRawHttpResponsePayload(err, payload) {
+      try {
+        Object.defineProperty(err, RAW_HTTP_RESPONSE_PAYLOAD, {
+          value: payload,
+          configurable: true,
+          enumerable: false,
+          writable: true
+        });
+      } catch {
+      }
+    }
+    function getRawHttpResponsePayload(err) {
+      try {
+        return err[RAW_HTTP_RESPONSE_PAYLOAD];
+      } catch {
+        return void 0;
+      }
+    }
     var GoogleError = class _GoogleError extends Error {
       code;
       /**
@@ -102556,10 +105833,12 @@ var require_retries = __commonJS({
       return (argument, callback) => {
         let canceller;
         let timeoutId;
+        let cancelled = false;
         let now = /* @__PURE__ */ new Date();
         let deadline;
-        if (retry.backoffSettings.totalTimeoutMillis) {
-          deadline = now.getTime() + retry.backoffSettings.totalTimeoutMillis;
+        const totalTimeoutMillis = retry.backoffSettings.totalTimeoutMillis;
+        if (totalTimeoutMillis !== void 0 && totalTimeoutMillis !== null) {
+          deadline = now.getTime() + totalTimeoutMillis;
         }
         let retries = 0;
         const maxRetries = retry.backoffSettings.maxRetries;
@@ -102582,7 +105861,7 @@ var require_retries = __commonJS({
             errorsEncountered.push(err);
           }
           timeoutId = null;
-          if (deadline && now.getTime() >= deadline) {
+          if (deadline !== void 0 && (retries > 0 || totalTimeoutMillis > 0) && now.getTime() >= deadline) {
             const error2 = new googleError_1.GoogleError(`Total timeout of API ${apiName} exceeded ${retry.backoffSettings.totalTimeoutMillis} milliseconds ${err ? `retrying error ${err} ` : ""} before any response was received.${errorDetailsSuffix(errorsEncountered)}`);
             error2.code = status_1.Status.DEADLINE_EXCEEDED;
             callback(error2);
@@ -102609,17 +105888,26 @@ var require_retries = __commonJS({
               return;
             }
             canceller = null;
+            if (cancelled) {
+              callback(err2);
+              return;
+            }
             if (retry.retryCodes.length > 0 && retry.retryCodes.indexOf(err2.code) < 0) {
               err2.note = "Exception occurred in retry method that was not classified as transient";
               callback(err2);
             } else {
+              now = /* @__PURE__ */ new Date();
+              if (deadline !== void 0 && now.getTime() >= deadline) {
+                repeat(lastError);
+                return;
+              }
               const toSleep = Math.random() * delay;
               timeoutId = setTimeout(() => {
                 now = /* @__PURE__ */ new Date();
                 delay = Math.min(delay * delayMult, maxDelay);
                 const timeoutCal = timeout && timeoutMult ? timeout * timeoutMult : 0;
                 const rpcTimeout = maxTimeout ? maxTimeout : 0;
-                const newDeadline = deadline ? deadline - now.getTime() : Infinity;
+                const newDeadline = deadline !== void 0 ? deadline - now.getTime() : Infinity;
                 timeout = Math.min(timeoutCal, rpcTimeout, newDeadline);
                 repeat(lastError);
               }, toSleep);
@@ -102631,7 +105919,7 @@ var require_retries = __commonJS({
             });
           }
         }
-        if (maxRetries && deadline) {
+        if (maxRetries && deadline !== void 0) {
           const error2 = new googleError_1.GoogleError("Cannot set both totalTimeoutMillis and maxRetries in backoffSettings.");
           error2.code = status_1.Status.INVALID_ARGUMENT;
           callback(error2);
@@ -102640,6 +105928,7 @@ var require_retries = __commonJS({
         }
         return {
           cancel() {
+            cancelled = true;
             if (timeoutId) {
               clearTimeout(timeoutId);
             }
@@ -102657,2316 +105946,318 @@ var require_retries = __commonJS({
   }
 });
 
-// node_modules/@opentelemetry/api/build/esm/version.js
-var VERSION;
-var init_version = __esm({
-  "node_modules/@opentelemetry/api/build/esm/version.js"() {
-    VERSION = "1.9.1";
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/internal/semver.js
-function _makeCompatibilityCheck(ownVersion) {
-  const acceptedVersions = /* @__PURE__ */ new Set([ownVersion]);
-  const rejectedVersions = /* @__PURE__ */ new Set();
-  const myVersionMatch = ownVersion.match(re);
-  if (!myVersionMatch) {
-    return () => false;
-  }
-  const ownVersionParsed = {
-    major: +myVersionMatch[1],
-    minor: +myVersionMatch[2],
-    patch: +myVersionMatch[3],
-    prerelease: myVersionMatch[4]
-  };
-  if (ownVersionParsed.prerelease != null) {
-    return function isExactmatch(globalVersion) {
-      return globalVersion === ownVersion;
-    };
-  }
-  function _reject(v) {
-    rejectedVersions.add(v);
-    return false;
-  }
-  function _accept(v) {
-    acceptedVersions.add(v);
-    return true;
-  }
-  return function isCompatible2(globalVersion) {
-    if (acceptedVersions.has(globalVersion)) {
-      return true;
-    }
-    if (rejectedVersions.has(globalVersion)) {
-      return false;
-    }
-    const globalVersionMatch = globalVersion.match(re);
-    if (!globalVersionMatch) {
-      return _reject(globalVersion);
-    }
-    const globalVersionParsed = {
-      major: +globalVersionMatch[1],
-      minor: +globalVersionMatch[2],
-      patch: +globalVersionMatch[3],
-      prerelease: globalVersionMatch[4]
-    };
-    if (globalVersionParsed.prerelease != null) {
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.major !== globalVersionParsed.major) {
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.major === 0) {
-      if (ownVersionParsed.minor === globalVersionParsed.minor && ownVersionParsed.patch <= globalVersionParsed.patch) {
-        return _accept(globalVersion);
-      }
-      return _reject(globalVersion);
-    }
-    if (ownVersionParsed.minor <= globalVersionParsed.minor) {
-      return _accept(globalVersion);
-    }
-    return _reject(globalVersion);
-  };
-}
-var re, isCompatible;
-var init_semver = __esm({
-  "node_modules/@opentelemetry/api/build/esm/internal/semver.js"() {
-    init_version();
-    re = /^(\d+)\.(\d+)\.(\d+)(-(.+))?$/;
-    isCompatible = _makeCompatibilityCheck(VERSION);
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/internal/global-utils.js
-function registerGlobal(type, instance, diag3, allowOverride = false) {
-  var _a;
-  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY] = (_a = _global[GLOBAL_OPENTELEMETRY_API_KEY]) !== null && _a !== void 0 ? _a : {
-    version: VERSION
-  };
-  if (!allowOverride && api[type]) {
-    const err = new Error(`@opentelemetry/api: Attempted duplicate registration of API: ${type}`);
-    diag3.error(err.stack || err.message);
-    return false;
-  }
-  if (api.version !== VERSION) {
-    const err = new Error(`@opentelemetry/api: Registration of version v${api.version} for ${type} does not match previously registered API v${VERSION}`);
-    diag3.error(err.stack || err.message);
-    return false;
-  }
-  api[type] = instance;
-  diag3.debug(`@opentelemetry/api: Registered a global for ${type} v${VERSION}.`);
-  return true;
-}
-function getGlobal(type) {
-  var _a, _b;
-  const globalVersion = (_a = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _a === void 0 ? void 0 : _a.version;
-  if (!globalVersion || !isCompatible(globalVersion)) {
-    return;
-  }
-  return (_b = _global[GLOBAL_OPENTELEMETRY_API_KEY]) === null || _b === void 0 ? void 0 : _b[type];
-}
-function unregisterGlobal(type, diag3) {
-  diag3.debug(`@opentelemetry/api: Unregistering a global for ${type} v${VERSION}.`);
-  const api = _global[GLOBAL_OPENTELEMETRY_API_KEY];
-  if (api) {
-    delete api[type];
-  }
-}
-var major, GLOBAL_OPENTELEMETRY_API_KEY, _global;
-var init_global_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/internal/global-utils.js"() {
-    init_version();
-    init_semver();
-    major = VERSION.split(".")[0];
-    GLOBAL_OPENTELEMETRY_API_KEY = /* @__PURE__ */ Symbol.for(`opentelemetry.js.api.${major}`);
-    _global = typeof globalThis === "object" ? globalThis : typeof self === "object" ? self : typeof window === "object" ? window : typeof global === "object" ? global : {};
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js
-function logProxy(funcName, namespace, args) {
-  const logger = getGlobal("diag");
-  if (!logger) {
-    return;
-  }
-  return logger[funcName](namespace, ...args);
-}
-var DiagComponentLogger;
-var init_ComponentLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/ComponentLogger.js"() {
-    init_global_utils();
-    DiagComponentLogger = class {
-      constructor(props) {
-        this._namespace = props.namespace || "DiagComponentLogger";
-      }
-      debug(...args) {
-        return logProxy("debug", this._namespace, args);
-      }
-      error(...args) {
-        return logProxy("error", this._namespace, args);
-      }
-      info(...args) {
-        return logProxy("info", this._namespace, args);
-      }
-      warn(...args) {
-        return logProxy("warn", this._namespace, args);
-      }
-      verbose(...args) {
-        return logProxy("verbose", this._namespace, args);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/types.js
-var DiagLogLevel;
-var init_types = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/types.js"() {
-    (function(DiagLogLevel2) {
-      DiagLogLevel2[DiagLogLevel2["NONE"] = 0] = "NONE";
-      DiagLogLevel2[DiagLogLevel2["ERROR"] = 30] = "ERROR";
-      DiagLogLevel2[DiagLogLevel2["WARN"] = 50] = "WARN";
-      DiagLogLevel2[DiagLogLevel2["INFO"] = 60] = "INFO";
-      DiagLogLevel2[DiagLogLevel2["DEBUG"] = 70] = "DEBUG";
-      DiagLogLevel2[DiagLogLevel2["VERBOSE"] = 80] = "VERBOSE";
-      DiagLogLevel2[DiagLogLevel2["ALL"] = 9999] = "ALL";
-    })(DiagLogLevel || (DiagLogLevel = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js
-function createLogLevelDiagLogger(maxLevel, logger) {
-  if (maxLevel < DiagLogLevel.NONE) {
-    maxLevel = DiagLogLevel.NONE;
-  } else if (maxLevel > DiagLogLevel.ALL) {
-    maxLevel = DiagLogLevel.ALL;
-  }
-  logger = logger || {};
-  function _filterFunc(funcName, theLevel) {
-    const theFunc = logger[funcName];
-    if (typeof theFunc === "function" && maxLevel >= theLevel) {
-      return theFunc.bind(logger);
-    }
-    return function() {
-    };
-  }
-  return {
-    error: _filterFunc("error", DiagLogLevel.ERROR),
-    warn: _filterFunc("warn", DiagLogLevel.WARN),
-    info: _filterFunc("info", DiagLogLevel.INFO),
-    debug: _filterFunc("debug", DiagLogLevel.DEBUG),
-    verbose: _filterFunc("verbose", DiagLogLevel.VERBOSE)
-  };
-}
-var init_logLevelLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/internal/logLevelLogger.js"() {
-    init_types();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/diag.js
-var API_NAME, DiagAPI;
-var init_diag = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/diag.js"() {
-    init_ComponentLogger();
-    init_logLevelLogger();
-    init_types();
-    init_global_utils();
-    API_NAME = "diag";
-    DiagAPI = class _DiagAPI {
-      /** Get the singleton instance of the DiagAPI API */
-      static instance() {
-        if (!this._instance) {
-          this._instance = new _DiagAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Private internal constructor
-       * @private
-       */
-      constructor() {
-        function _logProxy(funcName) {
-          return function(...args) {
-            const logger = getGlobal("diag");
-            if (!logger)
-              return;
-            return logger[funcName](...args);
-          };
-        }
-        const self2 = this;
-        const setLogger = (logger, optionsOrLogLevel = { logLevel: DiagLogLevel.INFO }) => {
-          var _a, _b, _c;
-          if (logger === self2) {
-            const err = new Error("Cannot use diag as the logger for itself. Please use a DiagLogger implementation like ConsoleDiagLogger or a custom implementation");
-            self2.error((_a = err.stack) !== null && _a !== void 0 ? _a : err.message);
-            return false;
-          }
-          if (typeof optionsOrLogLevel === "number") {
-            optionsOrLogLevel = {
-              logLevel: optionsOrLogLevel
-            };
-          }
-          const oldLogger = getGlobal("diag");
-          const newLogger = createLogLevelDiagLogger((_b = optionsOrLogLevel.logLevel) !== null && _b !== void 0 ? _b : DiagLogLevel.INFO, logger);
-          if (oldLogger && !optionsOrLogLevel.suppressOverrideMessage) {
-            const stack = (_c = new Error().stack) !== null && _c !== void 0 ? _c : "<failed to generate stacktrace>";
-            oldLogger.warn(`Current logger will be overwritten from ${stack}`);
-            newLogger.warn(`Current logger will overwrite one already registered from ${stack}`);
-          }
-          return registerGlobal("diag", newLogger, self2, true);
-        };
-        self2.setLogger = setLogger;
-        self2.disable = () => {
-          unregisterGlobal(API_NAME, self2);
-        };
-        self2.createComponentLogger = (options) => {
-          return new DiagComponentLogger(options);
-        };
-        self2.verbose = _logProxy("verbose");
-        self2.debug = _logProxy("debug");
-        self2.info = _logProxy("info");
-        self2.warn = _logProxy("warn");
-        self2.error = _logProxy("error");
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js
-var BaggageImpl;
-var init_baggage_impl = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/internal/baggage-impl.js"() {
-    BaggageImpl = class _BaggageImpl {
-      constructor(entries) {
-        this._entries = entries ? new Map(entries) : /* @__PURE__ */ new Map();
-      }
-      getEntry(key) {
-        const entry = this._entries.get(key);
-        if (!entry) {
-          return void 0;
-        }
-        return Object.assign({}, entry);
-      }
-      getAllEntries() {
-        return Array.from(this._entries.entries());
-      }
-      setEntry(key, entry) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        newBaggage._entries.set(key, entry);
-        return newBaggage;
-      }
-      removeEntry(key) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        newBaggage._entries.delete(key);
-        return newBaggage;
-      }
-      removeEntries(...keys) {
-        const newBaggage = new _BaggageImpl(this._entries);
-        for (const key of keys) {
-          newBaggage._entries.delete(key);
-        }
-        return newBaggage;
-      }
-      clear() {
-        return new _BaggageImpl();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js
-var baggageEntryMetadataSymbol;
-var init_symbol = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/internal/symbol.js"() {
-    baggageEntryMetadataSymbol = /* @__PURE__ */ Symbol("BaggageEntryMetadata");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/utils.js
-function createBaggage(entries = {}) {
-  return new BaggageImpl(new Map(Object.entries(entries)));
-}
-function baggageEntryMetadataFromString(str) {
-  if (typeof str !== "string") {
-    diag.error(`Cannot create baggage metadata from unknown type: ${typeof str}`);
-    str = "";
-  }
-  return {
-    __TYPE__: baggageEntryMetadataSymbol,
-    toString() {
-      return str;
-    }
-  };
-}
-var diag;
-var init_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/utils.js"() {
-    init_diag();
-    init_baggage_impl();
-    init_symbol();
-    diag = DiagAPI.instance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context/context.js
-function createContextKey(description) {
-  return Symbol.for(description);
-}
-var BaseContext, ROOT_CONTEXT;
-var init_context = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context/context.js"() {
-    BaseContext = class _BaseContext {
-      /**
-       * Construct a new context which inherits values from an optional parent context.
-       *
-       * @param parentContext a context from which to inherit values
-       */
-      constructor(parentContext) {
-        const self2 = this;
-        self2._currentContext = parentContext ? new Map(parentContext) : /* @__PURE__ */ new Map();
-        self2.getValue = (key) => self2._currentContext.get(key);
-        self2.setValue = (key, value) => {
-          const context2 = new _BaseContext(self2._currentContext);
-          context2._currentContext.set(key, value);
-          return context2;
-        };
-        self2.deleteValue = (key) => {
-          const context2 = new _BaseContext(self2._currentContext);
-          context2._currentContext.delete(key);
-          return context2;
-        };
-      }
-    };
-    ROOT_CONTEXT = new BaseContext();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js
-var consoleMap, _originalConsoleMethods, DiagConsoleLogger;
-var init_consoleLogger = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag/consoleLogger.js"() {
-    consoleMap = [
-      { n: "error", c: "error" },
-      { n: "warn", c: "warn" },
-      { n: "info", c: "info" },
-      { n: "debug", c: "debug" },
-      { n: "verbose", c: "trace" }
-    ];
-    _originalConsoleMethods = {};
-    if (typeof console !== "undefined") {
-      const keys = [
-        "error",
-        "warn",
-        "info",
-        "debug",
-        "trace",
-        "log"
-      ];
-      for (const key of keys) {
-        if (typeof console[key] === "function") {
-          _originalConsoleMethods[key] = console[key];
-        }
-      }
-    }
-    DiagConsoleLogger = class {
-      constructor() {
-        function _consoleFunc(funcName) {
-          return function(...args) {
-            let theFunc = _originalConsoleMethods[funcName];
-            if (typeof theFunc !== "function") {
-              theFunc = _originalConsoleMethods["log"];
-            }
-            if (typeof theFunc !== "function" && console) {
-              theFunc = console[funcName];
-              if (typeof theFunc !== "function") {
-                theFunc = console.log;
-              }
-            }
-            if (typeof theFunc === "function") {
-              return theFunc.apply(console, args);
-            }
-          };
-        }
-        for (let i2 = 0; i2 < consoleMap.length; i2++) {
-          this[consoleMap[i2].n] = _consoleFunc(consoleMap[i2].c);
-        }
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js
-function createNoopMeter() {
-  return NOOP_METER;
-}
-var NoopMeter, NoopMetric, NoopCounterMetric, NoopUpDownCounterMetric, NoopGaugeMetric, NoopHistogramMetric, NoopObservableMetric, NoopObservableCounterMetric, NoopObservableGaugeMetric, NoopObservableUpDownCounterMetric, NOOP_METER, NOOP_COUNTER_METRIC, NOOP_GAUGE_METRIC, NOOP_HISTOGRAM_METRIC, NOOP_UP_DOWN_COUNTER_METRIC, NOOP_OBSERVABLE_COUNTER_METRIC, NOOP_OBSERVABLE_GAUGE_METRIC, NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
-var init_NoopMeter = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeter.js"() {
-    NoopMeter = class {
-      constructor() {
-      }
-      /**
-       * @see {@link Meter.createGauge}
-       */
-      createGauge(_name, _options) {
-        return NOOP_GAUGE_METRIC;
-      }
-      /**
-       * @see {@link Meter.createHistogram}
-       */
-      createHistogram(_name, _options) {
-        return NOOP_HISTOGRAM_METRIC;
-      }
-      /**
-       * @see {@link Meter.createCounter}
-       */
-      createCounter(_name, _options) {
-        return NOOP_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createUpDownCounter}
-       */
-      createUpDownCounter(_name, _options) {
-        return NOOP_UP_DOWN_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableGauge}
-       */
-      createObservableGauge(_name, _options) {
-        return NOOP_OBSERVABLE_GAUGE_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableCounter}
-       */
-      createObservableCounter(_name, _options) {
-        return NOOP_OBSERVABLE_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.createObservableUpDownCounter}
-       */
-      createObservableUpDownCounter(_name, _options) {
-        return NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC;
-      }
-      /**
-       * @see {@link Meter.addBatchObservableCallback}
-       */
-      addBatchObservableCallback(_callback, _observables) {
-      }
-      /**
-       * @see {@link Meter.removeBatchObservableCallback}
-       */
-      removeBatchObservableCallback(_callback) {
-      }
-    };
-    NoopMetric = class {
-    };
-    NoopCounterMetric = class extends NoopMetric {
-      add(_value, _attributes) {
-      }
-    };
-    NoopUpDownCounterMetric = class extends NoopMetric {
-      add(_value, _attributes) {
-      }
-    };
-    NoopGaugeMetric = class extends NoopMetric {
-      record(_value, _attributes) {
-      }
-    };
-    NoopHistogramMetric = class extends NoopMetric {
-      record(_value, _attributes) {
-      }
-    };
-    NoopObservableMetric = class {
-      addCallback(_callback) {
-      }
-      removeCallback(_callback) {
-      }
-    };
-    NoopObservableCounterMetric = class extends NoopObservableMetric {
-    };
-    NoopObservableGaugeMetric = class extends NoopObservableMetric {
-    };
-    NoopObservableUpDownCounterMetric = class extends NoopObservableMetric {
-    };
-    NOOP_METER = new NoopMeter();
-    NOOP_COUNTER_METRIC = new NoopCounterMetric();
-    NOOP_GAUGE_METRIC = new NoopGaugeMetric();
-    NOOP_HISTOGRAM_METRIC = new NoopHistogramMetric();
-    NOOP_UP_DOWN_COUNTER_METRIC = new NoopUpDownCounterMetric();
-    NOOP_OBSERVABLE_COUNTER_METRIC = new NoopObservableCounterMetric();
-    NOOP_OBSERVABLE_GAUGE_METRIC = new NoopObservableGaugeMetric();
-    NOOP_OBSERVABLE_UP_DOWN_COUNTER_METRIC = new NoopObservableUpDownCounterMetric();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/Metric.js
-var ValueType;
-var init_Metric = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/Metric.js"() {
-    (function(ValueType2) {
-      ValueType2[ValueType2["INT"] = 0] = "INT";
-      ValueType2[ValueType2["DOUBLE"] = 1] = "DOUBLE";
-    })(ValueType || (ValueType = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js
-var defaultTextMapGetter, defaultTextMapSetter;
-var init_TextMapPropagator = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation/TextMapPropagator.js"() {
-    defaultTextMapGetter = {
-      get(carrier, key) {
-        if (carrier == null) {
-          return void 0;
-        }
-        return carrier[key];
-      },
-      keys(carrier) {
-        if (carrier == null) {
-          return [];
-        }
-        return Object.keys(carrier);
-      }
-    };
-    defaultTextMapSetter = {
-      set(carrier, key, value) {
-        if (carrier == null) {
-          return;
-        }
-        carrier[key] = value;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js
-var NoopContextManager;
-var init_NoopContextManager = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context/NoopContextManager.js"() {
-    init_context();
-    NoopContextManager = class {
-      active() {
-        return ROOT_CONTEXT;
-      }
-      with(_context, fn, thisArg, ...args) {
-        return fn.call(thisArg, ...args);
-      }
-      bind(_context, target) {
-        return target;
-      }
-      enable() {
-        return this;
-      }
-      disable() {
-        return this;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/context.js
-var API_NAME2, NOOP_CONTEXT_MANAGER, ContextAPI;
-var init_context2 = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/context.js"() {
-    init_NoopContextManager();
-    init_global_utils();
-    init_diag();
-    API_NAME2 = "context";
-    NOOP_CONTEXT_MANAGER = new NoopContextManager();
-    ContextAPI = class _ContextAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-      }
-      /** Get the singleton instance of the Context API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _ContextAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current context manager.
-       *
-       * @returns true if the context manager was successfully registered, else false
-       */
-      setGlobalContextManager(contextManager) {
-        return registerGlobal(API_NAME2, contextManager, DiagAPI.instance());
-      }
-      /**
-       * Get the currently active context
-       */
-      active() {
-        return this._getContextManager().active();
-      }
-      /**
-       * Execute a function with an active context
-       *
-       * @param context context to be active during function execution
-       * @param fn function to execute in a context
-       * @param thisArg optional receiver to be used for calling fn
-       * @param args optional arguments forwarded to fn
-       */
-      with(context2, fn, thisArg, ...args) {
-        return this._getContextManager().with(context2, fn, thisArg, ...args);
-      }
-      /**
-       * Bind a context to a target function or event emitter
-       *
-       * @param context context to bind to the event emitter or function. Defaults to the currently active context
-       * @param target function or event emitter to bind
-       */
-      bind(context2, target) {
-        return this._getContextManager().bind(context2, target);
-      }
-      _getContextManager() {
-        return getGlobal(API_NAME2) || NOOP_CONTEXT_MANAGER;
-      }
-      /** Disable and remove the global context manager */
-      disable() {
-        this._getContextManager().disable();
-        unregisterGlobal(API_NAME2, DiagAPI.instance());
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js
-var TraceFlags;
-var init_trace_flags = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/trace_flags.js"() {
-    (function(TraceFlags2) {
-      TraceFlags2[TraceFlags2["NONE"] = 0] = "NONE";
-      TraceFlags2[TraceFlags2["SAMPLED"] = 1] = "SAMPLED";
-    })(TraceFlags || (TraceFlags = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js
-var INVALID_SPANID, INVALID_TRACEID, INVALID_SPAN_CONTEXT;
-var init_invalid_span_constants = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/invalid-span-constants.js"() {
-    init_trace_flags();
-    INVALID_SPANID = "0000000000000000";
-    INVALID_TRACEID = "00000000000000000000000000000000";
-    INVALID_SPAN_CONTEXT = {
-      traceId: INVALID_TRACEID,
-      spanId: INVALID_SPANID,
-      traceFlags: TraceFlags.NONE
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js
-var NonRecordingSpan;
-var init_NonRecordingSpan = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NonRecordingSpan.js"() {
-    init_invalid_span_constants();
-    NonRecordingSpan = class {
-      constructor(spanContext = INVALID_SPAN_CONTEXT) {
-        this._spanContext = spanContext;
-      }
-      // Returns a SpanContext.
-      spanContext() {
-        return this._spanContext;
-      }
-      // By default does nothing
-      setAttribute(_key, _value) {
-        return this;
-      }
-      // By default does nothing
-      setAttributes(_attributes) {
-        return this;
-      }
-      // By default does nothing
-      addEvent(_name, _attributes) {
-        return this;
-      }
-      addLink(_link) {
-        return this;
-      }
-      addLinks(_links) {
-        return this;
-      }
-      // By default does nothing
-      setStatus(_status) {
-        return this;
-      }
-      // By default does nothing
-      updateName(_name) {
-        return this;
-      }
-      // By default does nothing
-      end(_endTime) {
-      }
-      // isRecording always returns false for NonRecordingSpan.
-      isRecording() {
-        return false;
-      }
-      // By default does nothing
-      recordException(_exception, _time) {
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/context-utils.js
-function getSpan(context2) {
-  return context2.getValue(SPAN_KEY) || void 0;
-}
-function getActiveSpan() {
-  return getSpan(ContextAPI.getInstance().active());
-}
-function setSpan(context2, span) {
-  return context2.setValue(SPAN_KEY, span);
-}
-function deleteSpan(context2) {
-  return context2.deleteValue(SPAN_KEY);
-}
-function setSpanContext(context2, spanContext) {
-  return setSpan(context2, new NonRecordingSpan(spanContext));
-}
-function getSpanContext(context2) {
-  var _a;
-  return (_a = getSpan(context2)) === null || _a === void 0 ? void 0 : _a.spanContext();
-}
-var SPAN_KEY;
-var init_context_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/context-utils.js"() {
-    init_context();
-    init_NonRecordingSpan();
-    init_context2();
-    SPAN_KEY = createContextKey("OpenTelemetry Context Key SPAN");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js
-function isValidHex(id, length) {
-  if (typeof id !== "string" || id.length !== length)
-    return false;
-  let r2 = 0;
-  for (let i2 = 0; i2 < id.length; i2 += 4) {
-    r2 += (isHex[id.charCodeAt(i2)] | 0) + (isHex[id.charCodeAt(i2 + 1)] | 0) + (isHex[id.charCodeAt(i2 + 2)] | 0) + (isHex[id.charCodeAt(i2 + 3)] | 0);
-  }
-  return r2 === length;
-}
-function isValidTraceId(traceId) {
-  return isValidHex(traceId, 32) && traceId !== INVALID_TRACEID;
-}
-function isValidSpanId(spanId) {
-  return isValidHex(spanId, 16) && spanId !== INVALID_SPANID;
-}
-function isSpanContextValid(spanContext) {
-  return isValidTraceId(spanContext.traceId) && isValidSpanId(spanContext.spanId);
-}
-function wrapSpanContext(spanContext) {
-  return new NonRecordingSpan(spanContext);
-}
-var isHex;
-var init_spancontext_utils = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/spancontext-utils.js"() {
-    init_invalid_span_constants();
-    init_NonRecordingSpan();
-    isHex = new Uint8Array([
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      1,
-      1,
-      1,
-      1,
-      1,
-      1
-    ]);
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js
-function isSpanContext(spanContext) {
-  return spanContext !== null && typeof spanContext === "object" && "spanId" in spanContext && typeof spanContext["spanId"] === "string" && "traceId" in spanContext && typeof spanContext["traceId"] === "string" && "traceFlags" in spanContext && typeof spanContext["traceFlags"] === "number";
-}
-var contextApi, NoopTracer;
-var init_NoopTracer = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracer.js"() {
-    init_context2();
-    init_context_utils();
-    init_NonRecordingSpan();
-    init_spancontext_utils();
-    contextApi = ContextAPI.getInstance();
-    NoopTracer = class {
-      // startSpan starts a noop span.
-      startSpan(name, options, context2 = contextApi.active()) {
-        const root = Boolean(options === null || options === void 0 ? void 0 : options.root);
-        if (root) {
-          return new NonRecordingSpan();
-        }
-        const parentFromContext = context2 && getSpanContext(context2);
-        if (isSpanContext(parentFromContext) && isSpanContextValid(parentFromContext)) {
-          return new NonRecordingSpan(parentFromContext);
-        } else {
-          return new NonRecordingSpan();
-        }
-      }
-      startActiveSpan(name, arg2, arg3, arg4) {
-        let opts;
-        let ctx;
-        let fn;
-        if (arguments.length < 2) {
-          return;
-        } else if (arguments.length === 2) {
-          fn = arg2;
-        } else if (arguments.length === 3) {
-          opts = arg2;
-          fn = arg3;
-        } else {
-          opts = arg2;
-          ctx = arg3;
-          fn = arg4;
-        }
-        const parentContext = ctx !== null && ctx !== void 0 ? ctx : contextApi.active();
-        const span = this.startSpan(name, opts, parentContext);
-        const contextWithSpanSet = setSpan(parentContext, span);
-        return contextApi.with(contextWithSpanSet, fn, void 0, span);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js
-var NOOP_TRACER, ProxyTracer;
-var init_ProxyTracer = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracer.js"() {
-    init_NoopTracer();
-    NOOP_TRACER = new NoopTracer();
-    ProxyTracer = class {
-      constructor(provider, name, version, options) {
-        this._provider = provider;
-        this.name = name;
-        this.version = version;
-        this.options = options;
-      }
-      startSpan(name, options, context2) {
-        return this._getTracer().startSpan(name, options, context2);
-      }
-      startActiveSpan(_name, _options, _context, _fn) {
-        const tracer = this._getTracer();
-        return Reflect.apply(tracer.startActiveSpan, tracer, arguments);
-      }
-      /**
-       * Try to get a tracer from the proxy tracer provider.
-       * If the proxy tracer provider has no delegate, return a noop tracer.
-       */
-      _getTracer() {
-        if (this._delegate) {
-          return this._delegate;
-        }
-        const tracer = this._provider.getDelegateTracer(this.name, this.version, this.options);
-        if (!tracer) {
-          return NOOP_TRACER;
-        }
-        this._delegate = tracer;
-        return this._delegate;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js
-var NoopTracerProvider;
-var init_NoopTracerProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/NoopTracerProvider.js"() {
-    init_NoopTracer();
-    NoopTracerProvider = class {
-      getTracer(_name, _version, _options) {
-        return new NoopTracer();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js
-var NOOP_TRACER_PROVIDER, ProxyTracerProvider;
-var init_ProxyTracerProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/ProxyTracerProvider.js"() {
-    init_ProxyTracer();
-    init_NoopTracerProvider();
-    NOOP_TRACER_PROVIDER = new NoopTracerProvider();
-    ProxyTracerProvider = class {
-      /**
-       * Get a {@link ProxyTracer}
-       */
-      getTracer(name, version, options) {
-        var _a;
-        return (_a = this.getDelegateTracer(name, version, options)) !== null && _a !== void 0 ? _a : new ProxyTracer(this, name, version, options);
-      }
-      getDelegate() {
-        var _a;
-        return (_a = this._delegate) !== null && _a !== void 0 ? _a : NOOP_TRACER_PROVIDER;
-      }
-      /**
-       * Set the delegate tracer provider
-       */
-      setDelegate(delegate) {
-        this._delegate = delegate;
-      }
-      getDelegateTracer(name, version, options) {
-        var _a;
-        return (_a = this._delegate) === null || _a === void 0 ? void 0 : _a.getTracer(name, version, options);
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js
-var SamplingDecision;
-var init_SamplingResult = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/SamplingResult.js"() {
-    (function(SamplingDecision2) {
-      SamplingDecision2[SamplingDecision2["NOT_RECORD"] = 0] = "NOT_RECORD";
-      SamplingDecision2[SamplingDecision2["RECORD"] = 1] = "RECORD";
-      SamplingDecision2[SamplingDecision2["RECORD_AND_SAMPLED"] = 2] = "RECORD_AND_SAMPLED";
-    })(SamplingDecision || (SamplingDecision = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/span_kind.js
-var SpanKind;
-var init_span_kind = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/span_kind.js"() {
-    (function(SpanKind2) {
-      SpanKind2[SpanKind2["INTERNAL"] = 0] = "INTERNAL";
-      SpanKind2[SpanKind2["SERVER"] = 1] = "SERVER";
-      SpanKind2[SpanKind2["CLIENT"] = 2] = "CLIENT";
-      SpanKind2[SpanKind2["PRODUCER"] = 3] = "PRODUCER";
-      SpanKind2[SpanKind2["CONSUMER"] = 4] = "CONSUMER";
-    })(SpanKind || (SpanKind = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/status.js
-var SpanStatusCode;
-var init_status = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/status.js"() {
-    (function(SpanStatusCode2) {
-      SpanStatusCode2[SpanStatusCode2["UNSET"] = 0] = "UNSET";
-      SpanStatusCode2[SpanStatusCode2["OK"] = 1] = "OK";
-      SpanStatusCode2[SpanStatusCode2["ERROR"] = 2] = "ERROR";
-    })(SpanStatusCode || (SpanStatusCode = {}));
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js
-function validateKey(key) {
-  return VALID_KEY_REGEX.test(key);
-}
-function validateValue(value) {
-  return VALID_VALUE_BASE_REGEX.test(value) && !INVALID_VALUE_COMMA_EQUAL_REGEX.test(value);
-}
-var VALID_KEY_CHAR_RANGE, VALID_KEY, VALID_VENDOR_KEY, VALID_KEY_REGEX, VALID_VALUE_BASE_REGEX, INVALID_VALUE_COMMA_EQUAL_REGEX;
-var init_tracestate_validators = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-validators.js"() {
-    VALID_KEY_CHAR_RANGE = "[_0-9a-z-*/]";
-    VALID_KEY = `[a-z]${VALID_KEY_CHAR_RANGE}{0,255}`;
-    VALID_VENDOR_KEY = `[a-z0-9]${VALID_KEY_CHAR_RANGE}{0,240}@[a-z]${VALID_KEY_CHAR_RANGE}{0,13}`;
-    VALID_KEY_REGEX = new RegExp(`^(?:${VALID_KEY}|${VALID_VENDOR_KEY})$`);
-    VALID_VALUE_BASE_REGEX = /^[ -~]{0,255}[!-~]$/;
-    INVALID_VALUE_COMMA_EQUAL_REGEX = /,|=/;
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js
-var MAX_TRACE_STATE_ITEMS, MAX_TRACE_STATE_LEN, LIST_MEMBERS_SEPARATOR, LIST_MEMBER_KEY_VALUE_SPLITTER, TraceStateImpl;
-var init_tracestate_impl = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/tracestate-impl.js"() {
-    init_tracestate_validators();
-    MAX_TRACE_STATE_ITEMS = 32;
-    MAX_TRACE_STATE_LEN = 512;
-    LIST_MEMBERS_SEPARATOR = ",";
-    LIST_MEMBER_KEY_VALUE_SPLITTER = "=";
-    TraceStateImpl = class _TraceStateImpl {
-      constructor(rawTraceState) {
-        this._internalState = /* @__PURE__ */ new Map();
-        if (rawTraceState)
-          this._parse(rawTraceState);
-      }
-      set(key, value) {
-        const traceState = this._clone();
-        if (traceState._internalState.has(key)) {
-          traceState._internalState.delete(key);
-        }
-        traceState._internalState.set(key, value);
-        return traceState;
-      }
-      unset(key) {
-        const traceState = this._clone();
-        traceState._internalState.delete(key);
-        return traceState;
-      }
-      get(key) {
-        return this._internalState.get(key);
-      }
-      serialize() {
-        return Array.from(this._internalState.keys()).reduceRight((agg, key) => {
-          agg.push(key + LIST_MEMBER_KEY_VALUE_SPLITTER + this.get(key));
-          return agg;
-        }, []).join(LIST_MEMBERS_SEPARATOR);
-      }
-      _parse(rawTraceState) {
-        if (rawTraceState.length > MAX_TRACE_STATE_LEN)
-          return;
-        this._internalState = rawTraceState.split(LIST_MEMBERS_SEPARATOR).reduceRight((agg, part) => {
-          const listMember = part.trim();
-          const i2 = listMember.indexOf(LIST_MEMBER_KEY_VALUE_SPLITTER);
-          if (i2 !== -1) {
-            const key = listMember.slice(0, i2);
-            const value = listMember.slice(i2 + 1, part.length);
-            if (validateKey(key) && validateValue(value)) {
-              agg.set(key, value);
-            } else {
-            }
-          }
-          return agg;
-        }, /* @__PURE__ */ new Map());
-        if (this._internalState.size > MAX_TRACE_STATE_ITEMS) {
-          this._internalState = new Map(Array.from(this._internalState.entries()).reverse().slice(0, MAX_TRACE_STATE_ITEMS));
-        }
-      }
-      // @ts-expect-error TS6133 Accessed in tests only.
-      _keys() {
-        return Array.from(this._internalState.keys()).reverse();
-      }
-      _clone() {
-        const traceState = new _TraceStateImpl();
-        traceState._internalState = new Map(this._internalState);
-        return traceState;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js
-function createTraceState(rawTraceState) {
-  return new TraceStateImpl(rawTraceState);
-}
-var init_utils2 = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace/internal/utils.js"() {
-    init_tracestate_impl();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/context-api.js
-var context;
-var init_context_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/context-api.js"() {
-    init_context2();
-    context = ContextAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/diag-api.js
-var diag2;
-var init_diag_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/diag-api.js"() {
-    init_diag();
-    diag2 = DiagAPI.instance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js
-var NoopMeterProvider, NOOP_METER_PROVIDER;
-var init_NoopMeterProvider = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics/NoopMeterProvider.js"() {
-    init_NoopMeter();
-    NoopMeterProvider = class {
-      getMeter(_name, _version, _options) {
-        return NOOP_METER;
-      }
-    };
-    NOOP_METER_PROVIDER = new NoopMeterProvider();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/metrics.js
-var API_NAME3, MetricsAPI;
-var init_metrics = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/metrics.js"() {
-    init_NoopMeterProvider();
-    init_global_utils();
-    init_diag();
-    API_NAME3 = "metrics";
-    MetricsAPI = class _MetricsAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-      }
-      /** Get the singleton instance of the Metrics API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _MetricsAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current global meter provider.
-       * Returns true if the meter provider was successfully registered, else false.
-       */
-      setGlobalMeterProvider(provider) {
-        return registerGlobal(API_NAME3, provider, DiagAPI.instance());
-      }
-      /**
-       * Returns the global meter provider.
-       */
-      getMeterProvider() {
-        return getGlobal(API_NAME3) || NOOP_METER_PROVIDER;
-      }
-      /**
-       * Returns a meter from the global meter provider.
-       */
-      getMeter(name, version, options) {
-        return this.getMeterProvider().getMeter(name, version, options);
-      }
-      /** Remove the global meter provider */
-      disable() {
-        unregisterGlobal(API_NAME3, DiagAPI.instance());
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/metrics-api.js
-var metrics;
-var init_metrics_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/metrics-api.js"() {
-    init_metrics();
-    metrics = MetricsAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js
-var NoopTextMapPropagator;
-var init_NoopTextMapPropagator = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation/NoopTextMapPropagator.js"() {
-    NoopTextMapPropagator = class {
-      /** Noop inject function does nothing */
-      inject(_context, _carrier) {
-      }
-      /** Noop extract function does nothing and returns the input context */
-      extract(context2, _carrier) {
-        return context2;
-      }
-      fields() {
-        return [];
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js
-function getBaggage(context2) {
-  return context2.getValue(BAGGAGE_KEY) || void 0;
-}
-function getActiveBaggage() {
-  return getBaggage(ContextAPI.getInstance().active());
-}
-function setBaggage(context2, baggage) {
-  return context2.setValue(BAGGAGE_KEY, baggage);
-}
-function deleteBaggage(context2) {
-  return context2.deleteValue(BAGGAGE_KEY);
-}
-var BAGGAGE_KEY;
-var init_context_helpers = __esm({
-  "node_modules/@opentelemetry/api/build/esm/baggage/context-helpers.js"() {
-    init_context2();
-    init_context();
-    BAGGAGE_KEY = createContextKey("OpenTelemetry Baggage Key");
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/propagation.js
-var API_NAME4, NOOP_TEXT_MAP_PROPAGATOR, PropagationAPI;
-var init_propagation = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/propagation.js"() {
-    init_global_utils();
-    init_NoopTextMapPropagator();
-    init_TextMapPropagator();
-    init_context_helpers();
-    init_utils();
-    init_diag();
-    API_NAME4 = "propagation";
-    NOOP_TEXT_MAP_PROPAGATOR = new NoopTextMapPropagator();
-    PropagationAPI = class _PropagationAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-        this.createBaggage = createBaggage;
-        this.getBaggage = getBaggage;
-        this.getActiveBaggage = getActiveBaggage;
-        this.setBaggage = setBaggage;
-        this.deleteBaggage = deleteBaggage;
-      }
-      /** Get the singleton instance of the Propagator API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _PropagationAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current propagator.
-       *
-       * @returns true if the propagator was successfully registered, else false
-       */
-      setGlobalPropagator(propagator) {
-        return registerGlobal(API_NAME4, propagator, DiagAPI.instance());
-      }
-      /**
-       * Inject context into a carrier to be propagated inter-process
-       *
-       * @param context Context carrying tracing data to inject
-       * @param carrier carrier to inject context into
-       * @param setter Function used to set values on the carrier
-       */
-      inject(context2, carrier, setter = defaultTextMapSetter) {
-        return this._getGlobalPropagator().inject(context2, carrier, setter);
-      }
-      /**
-       * Extract context from a carrier
-       *
-       * @param context Context which the newly created context will inherit from
-       * @param carrier Carrier to extract context from
-       * @param getter Function used to extract keys from a carrier
-       */
-      extract(context2, carrier, getter = defaultTextMapGetter) {
-        return this._getGlobalPropagator().extract(context2, carrier, getter);
-      }
-      /**
-       * Return a list of all fields which may be used by the propagator.
-       */
-      fields() {
-        return this._getGlobalPropagator().fields();
-      }
-      /** Remove the global propagator */
-      disable() {
-        unregisterGlobal(API_NAME4, DiagAPI.instance());
-      }
-      _getGlobalPropagator() {
-        return getGlobal(API_NAME4) || NOOP_TEXT_MAP_PROPAGATOR;
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/propagation-api.js
-var propagation;
-var init_propagation_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/propagation-api.js"() {
-    init_propagation();
-    propagation = PropagationAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/api/trace.js
-var API_NAME5, TraceAPI;
-var init_trace = __esm({
-  "node_modules/@opentelemetry/api/build/esm/api/trace.js"() {
-    init_global_utils();
-    init_ProxyTracerProvider();
-    init_spancontext_utils();
-    init_context_utils();
-    init_diag();
-    API_NAME5 = "trace";
-    TraceAPI = class _TraceAPI {
-      /** Empty private constructor prevents end users from constructing a new instance of the API */
-      constructor() {
-        this._proxyTracerProvider = new ProxyTracerProvider();
-        this.wrapSpanContext = wrapSpanContext;
-        this.isSpanContextValid = isSpanContextValid;
-        this.deleteSpan = deleteSpan;
-        this.getSpan = getSpan;
-        this.getActiveSpan = getActiveSpan;
-        this.getSpanContext = getSpanContext;
-        this.setSpan = setSpan;
-        this.setSpanContext = setSpanContext;
-      }
-      /** Get the singleton instance of the Trace API */
-      static getInstance() {
-        if (!this._instance) {
-          this._instance = new _TraceAPI();
-        }
-        return this._instance;
-      }
-      /**
-       * Set the current global tracer.
-       *
-       * @returns true if the tracer provider was successfully registered, else false
-       */
-      setGlobalTracerProvider(provider) {
-        const success = registerGlobal(API_NAME5, this._proxyTracerProvider, DiagAPI.instance());
-        if (success) {
-          this._proxyTracerProvider.setDelegate(provider);
-        }
-        return success;
-      }
-      /**
-       * Returns the global tracer provider.
-       */
-      getTracerProvider() {
-        return getGlobal(API_NAME5) || this._proxyTracerProvider;
-      }
-      /**
-       * Returns a tracer from the global tracer provider.
-       */
-      getTracer(name, version) {
-        return this.getTracerProvider().getTracer(name, version);
-      }
-      /** Remove the global tracer provider */
-      disable() {
-        unregisterGlobal(API_NAME5, DiagAPI.instance());
-        this._proxyTracerProvider = new ProxyTracerProvider();
-      }
-    };
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/trace-api.js
-var trace;
-var init_trace_api = __esm({
-  "node_modules/@opentelemetry/api/build/esm/trace-api.js"() {
-    init_trace();
-    trace = TraceAPI.getInstance();
-  }
-});
-
-// node_modules/@opentelemetry/api/build/esm/index.js
-var esm_exports = {};
-__export(esm_exports, {
-  DiagConsoleLogger: () => DiagConsoleLogger,
-  DiagLogLevel: () => DiagLogLevel,
-  INVALID_SPANID: () => INVALID_SPANID,
-  INVALID_SPAN_CONTEXT: () => INVALID_SPAN_CONTEXT,
-  INVALID_TRACEID: () => INVALID_TRACEID,
-  ProxyTracer: () => ProxyTracer,
-  ProxyTracerProvider: () => ProxyTracerProvider,
-  ROOT_CONTEXT: () => ROOT_CONTEXT,
-  SamplingDecision: () => SamplingDecision,
-  SpanKind: () => SpanKind,
-  SpanStatusCode: () => SpanStatusCode,
-  TraceFlags: () => TraceFlags,
-  ValueType: () => ValueType,
-  baggageEntryMetadataFromString: () => baggageEntryMetadataFromString,
-  context: () => context,
-  createContextKey: () => createContextKey,
-  createNoopMeter: () => createNoopMeter,
-  createTraceState: () => createTraceState,
-  default: () => esm_default,
-  defaultTextMapGetter: () => defaultTextMapGetter,
-  defaultTextMapSetter: () => defaultTextMapSetter,
-  diag: () => diag2,
-  isSpanContextValid: () => isSpanContextValid,
-  isValidSpanId: () => isValidSpanId,
-  isValidTraceId: () => isValidTraceId,
-  metrics: () => metrics,
-  propagation: () => propagation,
-  trace: () => trace
-});
-var esm_default;
-var init_esm = __esm({
-  "node_modules/@opentelemetry/api/build/esm/index.js"() {
-    init_utils();
-    init_context();
-    init_consoleLogger();
-    init_types();
-    init_NoopMeter();
-    init_Metric();
-    init_TextMapPropagator();
-    init_ProxyTracer();
-    init_ProxyTracerProvider();
-    init_SamplingResult();
-    init_span_kind();
-    init_status();
-    init_trace_flags();
-    init_utils2();
-    init_spancontext_utils();
-    init_invalid_span_constants();
-    init_context_api();
-    init_diag_api();
-    init_metrics_api();
-    init_propagation_api();
-    init_trace_api();
-    esm_default = {
-      context,
-      diag: diag2,
-      metrics,
-      propagation,
-      trace
-    };
-  }
-});
-
-// node_modules/google-gax/build/src/observability/TracerHelper.js
-var require_TracerHelper = __commonJS({
-  "node_modules/google-gax/build/src/observability/TracerHelper.js"(exports2) {
+// node_modules/google-gax/build/src/observability/LoggerHelper.js
+var require_LoggerHelper = __commonJS({
+  "node_modules/google-gax/build/src/observability/LoggerHelper.js"(exports2) {
     "use strict";
+    var __createBinding = exports2 && exports2.__createBinding || (Object.create ? (function(o, m2, k, k2) {
+      if (k2 === void 0) k2 = k;
+      var desc = Object.getOwnPropertyDescriptor(m2, k);
+      if (!desc || ("get" in desc ? !m2.__esModule : desc.writable || desc.configurable)) {
+        desc = { enumerable: true, get: function() {
+          return m2[k];
+        } };
+      }
+      Object.defineProperty(o, k2, desc);
+    }) : (function(o, m2, k, k2) {
+      if (k2 === void 0) k2 = k;
+      o[k2] = m2[k];
+    }));
+    var __setModuleDefault = exports2 && exports2.__setModuleDefault || (Object.create ? (function(o, v) {
+      Object.defineProperty(o, "default", { enumerable: true, value: v });
+    }) : function(o, v) {
+      o["default"] = v;
+    });
+    var __importStar = exports2 && exports2.__importStar || /* @__PURE__ */ (function() {
+      var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function(o2) {
+          var ar = [];
+          for (var k in o2) if (Object.prototype.hasOwnProperty.call(o2, k)) ar[ar.length] = k;
+          return ar;
+        };
+        return ownKeys(o);
+      };
+      return function(mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) {
+          for (var k = ownKeys(mod), i2 = 0; i2 < k.length; i2++) if (k[i2] !== "default") __createBinding(result, mod, k[i2]);
+        }
+        __setModuleDefault(result, mod);
+        return result;
+      };
+    })();
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.getGaxTracer = getGaxTracer;
-    exports2.resolveErrorInfoReason = resolveErrorInfoReason;
-    exports2.resolveServerErrorCode = resolveServerErrorCode;
-    exports2.resolveClientNetworkOrOperationalError = resolveClientNetworkOrOperationalError;
-    exports2.resolveLanguageSpecificErrorType = resolveLanguageSpecificErrorType;
-    exports2.resolveErrorType = resolveErrorType;
-    exports2.isPreConnectionFailure = isPreConnectionFailure;
-    exports2.isServerSideError = isServerSideError;
-    exports2.safeJsonStringify = safeJsonStringify;
-    exports2.resolveServerExceptionDetails = resolveServerExceptionDetails;
-    exports2.handlePromise = handlePromise;
-    exports2.handleStream = handleStream;
-    exports2.traceCall = traceCall;
+    exports2.getGaxLogger = getGaxLogger;
+    exports2.buildLogAttributes = buildLogAttributes;
+    exports2.logCall = logCall;
+    exports2.logNetworkAttempt = logNetworkAttempt;
     var events_1 = require("events");
     var api_1 = (init_esm(), __toCommonJS(esm_exports));
-    var googleError_1 = require_googleError();
+    var loggingUtils = __importStar(require_src6());
     var status_1 = require_status();
-    var util_1 = require_util13();
-    function getGaxTracer() {
-      return api_1.trace.getTracer("google-gax");
-    }
-    function resolveErrorInfoReason(e2) {
-      if (!e2 || typeof e2 !== "object") {
-        return void 0;
+    var contextUtil_1 = require_contextUtil();
+    var errorUtil_1 = require_errorUtil();
+    var TracerHelper_1 = require_TracerHelper();
+    var gaxLoggerCache = /* @__PURE__ */ new Map();
+    var fallbackNodeBackend;
+    var fallbackStructuredBackend;
+    var fallbackStructuredByUpstream = /* @__PURE__ */ new WeakMap();
+    var nodeBackendPrototype;
+    var structuredBackendPrototype;
+    function getFallbackNodeBackend() {
+      if (!fallbackNodeBackend) {
+        const backend = loggingUtils.getNodeBackend();
+        backend.setFilters(["*"]);
+        fallbackNodeBackend = backend;
       }
-      if (e2 instanceof googleError_1.GoogleError && e2.metadata && typeof e2.metadata.get === "function" && e2.metadata.get("grpc-status-details-bin")?.length > 0 && !e2.reason) {
+      return fallbackNodeBackend;
+    }
+    function getNodeBackendPrototype() {
+      if (nodeBackendPrototype === void 0) {
         try {
-          googleError_1.GoogleError.parseGRPCStatusDetails(e2);
+          const proto = Object.getPrototypeOf(loggingUtils.getNodeBackend());
+          nodeBackendPrototype = proto ?? null;
         } catch {
+          nodeBackendPrototype = null;
         }
       }
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err = current;
-        if (typeof err.reason === "string" && err.reason.length > 0) {
-          return err.reason;
-        }
-        if (err.errorInfo && typeof err.errorInfo === "object") {
-          const infoReason = err.errorInfo.reason;
-          if (typeof infoReason === "string" && infoReason.length > 0) {
-            return infoReason;
-          }
-        }
-        if (Array.isArray(err.statusDetails)) {
-          for (const detail of err.statusDetails) {
-            if (detail && typeof detail === "object") {
-              if ("reason" in detail && typeof detail.reason === "string" && detail.reason.length > 0) {
-                return detail.reason;
-              }
-              if ("errorInfo" in detail && detail.errorInfo && typeof detail.errorInfo.reason === "string") {
-                return detail.errorInfo.reason;
-              }
-            }
-          }
-        }
-        current = err.cause;
-      }
-      return void 0;
+      return nodeBackendPrototype;
     }
-    function resolveServerErrorCode(e2, rpcType) {
-      if (!isServerSideError(e2, rpcType)) {
-        return void 0;
+    function getStructuredBackendPrototype() {
+      if (structuredBackendPrototype === void 0) {
+        try {
+          const proto = Object.getPrototypeOf(loggingUtils.getStructuredBackend());
+          structuredBackendPrototype = proto ?? null;
+        } catch {
+          structuredBackendPrototype = null;
+        }
       }
-      if (rpcType === "http") {
-        const httpStatus = resolveHttpStatusCode(e2);
-        return httpStatus !== void 0 ? httpStatus.toString() : void 0;
-      }
-      if (rpcType === "grpc") {
-        return resolveRpcStatusName(e2);
-      }
-      return void 0;
+      return structuredBackendPrototype;
     }
-    function resolveClientNetworkOrOperationalError(e2) {
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
+    function getFallbackStructuredBackend(rawUpstream) {
+      if (!rawUpstream || typeof rawUpstream !== "object") {
+        if (!fallbackStructuredBackend) {
+          const backend = loggingUtils.getStructuredBackend();
+          backend.setFilters(["*"]);
+          fallbackStructuredBackend = backend;
         }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err = current;
-        const name = typeof err.name === "string" ? err.name : void 0;
-        const constructorName = err.constructor?.name;
-        const code = typeof err.code === "string" ? err.code : void 0;
-        const message = typeof err.message === "string" ? err.message : "";
-        if (name === "TimeoutError" || code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || /timeout.*exceeded|deadline.*exceeded|total timeout/i.test(message)) {
-          return "CLIENT_TIMEOUT";
-        }
-        if (code && util_1.connectionCodes.includes(code) || code && code.startsWith("ERR_SSL") || name === "TLSError") {
-          return "CLIENT_CONNECTION_ERROR";
-        }
-        if (code && util_1.requestCodes.includes(code) || name === "URIError" || constructorName === "URIError") {
-          return "CLIENT_REQUEST_ERROR";
-        }
-        if (code && util_1.requestBodyCodes.includes(code)) {
-          return "CLIENT_REQUEST_BODY_ERROR";
-        }
-        if (code && util_1.decodeCodes.includes(code) || name === "DecodeError" || constructorName === "DecodeError" || name === "SyntaxError" || constructorName === "SyntaxError") {
-          return "CLIENT_RESPONSE_DECODE_ERROR";
-        }
-        if (code && util_1.redirectCodes.includes(code)) {
-          return "CLIENT_REDIRECT_ERROR";
-        }
-        if (name === "GoogleAuthError" || constructorName === "GoogleAuthError" || code === "ERR_NO_CREDENTIALS" || code === "MISSING_CREDENTIALS") {
-          return "CLIENT_AUTHENTICATION_ERROR";
-        }
-        current = err.cause;
+        return fallbackStructuredBackend;
       }
-      return void 0;
+      const nodeProto = getNodeBackendPrototype();
+      const structuredProto = getStructuredBackendPrototype();
+      const rawProto = Object.getPrototypeOf(rawUpstream);
+      const resolvedUpstream = nodeProto && rawProto === nodeProto ? getFallbackNodeBackend() : structuredProto && rawProto === structuredProto ? getFallbackStructuredBackend(rawUpstream.upstream) : rawUpstream;
+      let cached = fallbackStructuredByUpstream.get(resolvedUpstream);
+      if (!cached) {
+        const backend = loggingUtils.getStructuredBackend();
+        backend.setFilters(["*"]);
+        backend.upstream = resolvedUpstream;
+        cached = backend;
+        fallbackStructuredByUpstream.set(resolvedUpstream, backend);
+      }
+      return cached;
     }
-    function resolveLanguageSpecificErrorType(e2) {
-      if (!e2 || typeof e2 !== "object") {
-        return void 0;
+    function didBuiltinUpstreamDrop(upstream, namespace, nodeProto, structuredProto) {
+      if (!upstream || typeof upstream !== "object") {
+        return false;
       }
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err = current;
-        if (err.name === "AbortError") {
-          return "AbortError";
-        }
-        const className = err.constructor?.name;
-        if (className && !util_1.genericClasses.includes(className)) {
-          return className;
-        }
-        if (typeof err.name === "string" && err.name.length > 0 && !util_1.genericClasses.includes(err.name)) {
-          return err.name;
-        }
-        current = err.cause;
+      const proto = Object.getPrototypeOf(upstream);
+      const internal = upstream;
+      if (nodeProto !== null && proto === nodeProto) {
+        return typeof internal.isEnabled === "function" && !internal.isEnabled(namespace);
       }
-      return void 0;
-    }
-    function resolveErrorType(e2, rpcType) {
-      const errorInfoReason = resolveErrorInfoReason(e2);
-      if (errorInfoReason) {
-        return errorInfoReason;
-      }
-      const serverErrorCode = resolveServerErrorCode(e2, rpcType);
-      if (serverErrorCode) {
-        return serverErrorCode;
-      }
-      const clientError = resolveClientNetworkOrOperationalError(e2);
-      if (clientError) {
-        return clientError;
-      }
-      const languageError = resolveLanguageSpecificErrorType(e2);
-      if (languageError) {
-        return languageError;
-      }
-      return "INTERNAL";
-    }
-    function resolveExceptionType(e2) {
-      if (e2.name && (e2.name === "AbortError" || e2.name === "TimeoutError")) {
-        return e2.name;
-      }
-      const className = e2.constructor?.name;
-      if (className && className !== "Error" && className !== "Object" && className !== "DOMException") {
-        return className;
-      }
-      return e2.name || "Error";
-    }
-    function resolveSystemErrorCode(e2) {
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.code;
-        if (typeof code === "string" && code.length > 0) {
-          return code;
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function resolveRpcStatusName(e2) {
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.code;
-        if (typeof code === "number" && code !== status_1.Status.OK && status_1.Status[code] !== void 0) {
-          return status_1.Status[code];
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function resolveHttpStatusCode(e2) {
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
-        }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const code = current.httpStatusCode;
-        if (typeof code === "number") {
-          return code;
-        }
-        current = current.cause;
-      }
-      return void 0;
-    }
-    function isPreConnectionFailure(e2) {
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (resolveHttpStatusCode(current) !== void 0 || resolveRpcStatusName(current) !== void 0) {
-          return false;
-        }
-        if (!current || !(current instanceof Error || typeof current === "object" && "stack" in current)) {
-          return true;
-        }
-        if (seen.has(current)) {
-          return false;
-        }
-        seen.add(current);
-        const err = current;
-        if (current instanceof TypeError || current instanceof RangeError || current instanceof URIError || err.name === "TypeError" || err.name === "RangeError" || err.name === "URIError") {
-          return true;
-        }
-        const systemCode = resolveSystemErrorCode(current);
-        if (systemCode && util_1.preConnectionCodes.includes(systemCode)) {
-          return true;
-        }
-        if ((current instanceof googleError_1.GoogleError || current.constructor?.name === "GoogleError") && err.cause) {
-          current = err.cause;
-        } else {
-          return false;
-        }
+      if (structuredProto !== null && structuredProto !== nodeProto && proto === structuredProto) {
+        return typeof internal.isEnabled === "function" && !internal.isEnabled(namespace) || didBuiltinUpstreamDrop(internal.upstream, namespace, nodeProto, structuredProto);
       }
       return false;
     }
-    function resolveErrorMessage(e2) {
-      const message = e2?.message;
-      return typeof message === "string" ? message : String(e2);
-    }
-    function isServerSideError(e2, rpcType) {
-      if (rpcType === "http") {
-        return resolveHttpStatusCode(e2) !== void 0;
-      }
-      if (!e2 || typeof e2 !== "object") {
-        return false;
-      }
-      if (isPreConnectionFailure(e2)) {
-        return false;
-      }
-      if (resolveClientNetworkOrOperationalError(e2) !== void 0) {
-        return false;
-      }
-      let current = e2;
-      const seen = /* @__PURE__ */ new Set();
-      for (let depth = 0; depth < util_1.DEPTH_TO_CHECK; depth++) {
-        if (!current || typeof current !== "object") {
-          break;
+    function rescueIfDroppedByBuiltinBackend(activeBackend, namespace, fields, args) {
+      const nodeProto = getNodeBackendPrototype();
+      const structuredProto = getStructuredBackendPrototype();
+      const backendProto = Object.getPrototypeOf(activeBackend);
+      const internalBackend = activeBackend;
+      if (structuredProto !== null && structuredProto !== nodeProto && backendProto === structuredProto) {
+        const upstreamDropped = didBuiltinUpstreamDrop(internalBackend.upstream, namespace, nodeProto, structuredProto);
+        const dropped = typeof internalBackend.isEnabled === "function" && !internalBackend.isEnabled(namespace) || upstreamDropped;
+        if (dropped) {
+          getFallbackStructuredBackend(internalBackend.upstream).log(namespace, fields, ...args);
         }
-        if (seen.has(current)) {
-          break;
-        }
-        seen.add(current);
-        const err = current;
-        if (err.name === "AbortError" || err.name === "TimeoutError") {
-          return false;
-        }
-        current = err.cause;
+        return;
       }
-      if (rpcType === "grpc") {
-        return resolveRpcStatusName(e2) !== void 0;
-      }
-      return false;
-    }
-    function isBuffer(val) {
-      return typeof Buffer !== "undefined" && Buffer.isBuffer(val);
-    }
-    function safeJsonStringify(value) {
-      if (value === void 0) {
-        return void 0;
-      }
-      try {
-        const ancestors = [];
-        return JSON.stringify(value, function(_key, val) {
-          if (typeof val === "bigint") {
-            return val.toString();
-          }
-          if (typeof val !== "object" || val === null) {
-            return val;
-          }
-          if (ancestors.includes(this)) {
-            while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
-              ancestors.pop();
-            }
-          }
-          if (ancestors.includes(val)) {
-            return "[Circular]";
-          }
-          ancestors.push(val);
-          return val;
-        });
-      } catch {
-        try {
-          return String(value);
-        } catch {
-          return void 0;
+      if (nodeProto !== null && backendProto === nodeProto) {
+        if (typeof internalBackend.isEnabled === "function" && !internalBackend.isEnabled(namespace)) {
+          getFallbackNodeBackend().log(namespace, fields, ...args);
         }
       }
     }
-    function resolveServerExceptionDetails(e2) {
-      const errObj = e2;
-      const causeObj = errObj.cause && typeof errObj.cause === "object" ? errObj.cause : void 0;
-      if (!errObj.statusDetails && e2 instanceof googleError_1.GoogleError && e2.metadata && typeof e2.metadata.get === "function" && e2.metadata.get("grpc-status-details-bin")?.length > 0) {
-        try {
-          googleError_1.GoogleError.parseGRPCStatusDetails(e2);
-        } catch {
+    function emitGaxLog(namespace, fields, ...args) {
+      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
+      const envKey = loggingUtils.env?.nodeEnables ?? "GOOGLE_SDK_NODE_LOGGING";
+      const envValue = env[envKey];
+      const target = loggingUtils.log(namespace);
+      if (target === loggingUtils.placeholder) {
+        if (loggingUtils.getBackend() !== null && !envValue) {
+          getFallbackNodeBackend().log(namespace, fields, ...args);
         }
+        return;
       }
-      const serverDetails = errObj.details ?? causeObj?.details;
-      const message = typeof serverDetails === "string" && serverDetails.length > 0 ? serverDetails : e2.message;
-      const rawStatusDetails = errObj.statusDetails ?? causeObj?.statusDetails;
-      let statusDetailsStr;
-      if (rawStatusDetails !== void 0 && rawStatusDetails !== null) {
-        statusDetailsStr = typeof rawStatusDetails === "string" ? rawStatusDetails : safeJsonStringify(rawStatusDetails);
+      target(fields, ...args);
+      const activeBackend = loggingUtils.getBackend();
+      if (activeBackend && typeof activeBackend === "object") {
+        rescueIfDroppedByBuiltinBackend(activeBackend, namespace, fields, args);
       }
-      const rawMetadata = errObj.metadata ?? causeObj?.metadata;
-      let metadataStr;
-      if (rawMetadata && typeof rawMetadata === "object") {
-        try {
-          let map;
-          if (typeof rawMetadata.getMap === "function") {
-            map = rawMetadata.getMap();
-          } else {
-            map = rawMetadata;
-          }
-          const cleanMap = {};
-          for (const [key, val] of Object.entries(map)) {
-            if (isBuffer(val)) {
-              cleanMap[key] = val.toString("base64");
-            } else if (Array.isArray(val)) {
-              cleanMap[key] = val.map((item) => isBuffer(item) ? item.toString("base64") : item);
-            } else {
-              cleanMap[key] = val;
-            }
-          }
-          metadataStr = safeJsonStringify(cleanMap);
-        } catch {
-          metadataStr = safeJsonStringify(rawMetadata);
-        }
-      }
-      const stacktraceParts = [];
-      if (statusDetailsStr) {
-        stacktraceParts.push(`status_details: ${statusDetailsStr}`);
-      }
-      if (metadataStr) {
-        stacktraceParts.push(`metadata: ${metadataStr}`);
-      }
-      const stacktrace = stacktraceParts.length > 0 ? stacktraceParts.join("\n") : void 0;
-      return {
-        message,
-        stacktrace
-      };
     }
-    function recordExceptionEvent(span, e2, rpcType) {
-      const exceptionType = resolveExceptionType(e2);
-      if (isServerSideError(e2, rpcType)) {
-        const { message, stacktrace } = resolveServerExceptionDetails(e2);
-        const attributes = {
-          "exception.type": exceptionType,
-          "exception.message": message
-        };
-        if (stacktrace) {
+    function getGaxLogger(serviceName) {
+      const namespace = serviceName || "google-gax";
+      const existing = gaxLoggerCache.get(namespace);
+      if (existing) {
+        return existing;
+      }
+      const wrapper = new loggingUtils.AdhocDebugLogger(namespace, (fields, ...args) => {
+        emitGaxLog(namespace, fields, ...args);
+      }).func;
+      wrapper.sublog = (sub) => getGaxLogger(`${namespace}:${sub}`);
+      gaxLoggerCache.set(namespace, wrapper);
+      return wrapper;
+    }
+    function buildLogAttributes(err, dynamicArgs, staticArgs = {}, includeExceptionAttributes = true) {
+      const { rawAddress, urlDomain } = (0, contextUtil_1.resolveEndpointAndDomain)(dynamicArgs, staticArgs);
+      const initialAttributes = (0, contextUtil_1.buildInitialAttributes)(dynamicArgs, staticArgs, urlDomain);
+      const attributes = {};
+      for (const [key, value] of Object.entries(initialAttributes)) {
+        if (value !== void 0) {
+          attributes[key] = value;
+        }
+      }
+      if (rawAddress !== void 0 && !(0, errorUtil_1.isPreConnectionFailure)(err)) {
+        attributes["server.address"] = rawAddress;
+      }
+      const rpcMethod = (0, contextUtil_1.resolveRpcMethod)(dynamicArgs);
+      if (rpcMethod) {
+        attributes["rpc.method"] = rpcMethod;
+      }
+      const { rpcStatusName, httpStatusCode } = (0, errorUtil_1.resolveResponseStatusCode)(dynamicArgs.rpcType, true, err);
+      const normalizedRpcStatusName = dynamicArgs.rpcType === "http" ? httpStatusCode !== void 0 ? (0, errorUtil_1.resolveRpcStatusName)(err) ?? status_1.Status[(0, status_1.rpcCodeFromHttpStatusCode)(httpStatusCode)] : void 0 : rpcStatusName;
+      if (normalizedRpcStatusName !== void 0) {
+        attributes["rpc.response.status_code"] = normalizedRpcStatusName;
+      }
+      if (httpStatusCode !== void 0) {
+        attributes["http.response.status_code"] = httpStatusCode;
+      }
+      attributes["error.type"] = (0, errorUtil_1.resolveErrorType)(err, dynamicArgs.rpcType);
+      const errorDomain = (0, errorUtil_1.resolveErrorInfoDomain)(err);
+      if (errorDomain !== void 0) {
+        attributes["gcp.errors.domain"] = errorDomain;
+      }
+      Object.assign(attributes, (0, errorUtil_1.resolveErrorInfoMetadataAttributes)(err));
+      if (includeExceptionAttributes) {
+        attributes["exception.type"] = (0, errorUtil_1.resolveExceptionType)(err);
+        attributes["exception.message"] = (0, errorUtil_1.resolveExceptionMessage)(err, dynamicArgs.rpcType);
+        const stacktrace = (0, errorUtil_1.resolveExceptionStacktrace)(err);
+        if (stacktrace !== void 0) {
           attributes["exception.stacktrace"] = stacktrace;
         }
-        span.addEvent("exception", attributes);
-      } else {
-        const attributes = {
-          "exception.type": exceptionType,
-          "exception.message": e2.message
-        };
-        if (e2.stack) {
-          attributes["exception.stacktrace"] = e2.stack;
-        }
-        span.addEvent("exception", attributes);
       }
+      return attributes;
     }
-    function isPromiseLike(value) {
-      return value instanceof Promise || value !== null && (typeof value === "object" || typeof value === "function") && typeof value.then === "function";
-    }
-    function getPromiseTarget(value) {
-      if (isPromiseLike(value)) {
-        return value;
-      }
-      if (value !== null && (typeof value === "object" || typeof value === "function") && "promise" in value && isPromiseLike(value.promise)) {
-        return value.promise;
-      }
-      return null;
-    }
-    function handlePromise(promise, recordError, endSpan) {
-      let spanEnded = false;
-      const endSpanOnce = () => {
-        if (!spanEnded) {
-          spanEnded = true;
-          endSpan();
+    function executeLoggedOperation(fn, onError, isStreamCall, userCallback) {
+      let hasLogged = false;
+      const logOnce = (err) => {
+        if (hasLogged) {
+          return;
         }
-      };
-      const target = getPromiseTarget(promise) ?? promise;
-      Promise.resolve(target).then(() => {
-        endSpanOnce();
-        return null;
-      }).catch((err) => {
-        if (!spanEnded) {
-          recordError(err);
-          endSpanOnce();
-        }
-      });
-    }
-    function handleStream(stream, recordError, endSpan, hasCallback = false) {
-      let spanEnded = false;
-      const isWriteOnly = "writable" in stream && stream.writable === true && (!("readable" in stream) || stream.readable !== true);
-      const useFinish = isWriteOnly && !hasCallback;
-      const cleanup = () => {
-        stream.removeListener("error", onError);
-        stream.removeListener("end", onEnd);
-        stream.removeListener("close", onClose);
-        stream.removeListener("finish", onFinish);
-      };
-      const endSpanOnce = () => {
-        if (!spanEnded) {
-          spanEnded = true;
-          cleanup();
-          endSpan();
-        }
-      };
-      const onError = (err) => {
-        if (!spanEnded) {
-          recordError(err);
-          endSpanOnce();
-        }
-      };
-      const onEnd = () => {
-        endSpanOnce();
-      };
-      const onClose = () => {
-        endSpanOnce();
-      };
-      const onFinish = () => {
-        endSpanOnce();
-      };
-      stream.on("error", onError);
-      stream.on("end", onEnd);
-      stream.on("close", onClose);
-      if (useFinish) {
-        stream.on("finish", onFinish);
-      }
-    }
-    function traceCall(dynamicArgs, staticArgs, fn, isStreamCall = false, callback) {
-      const spanName = `${dynamicArgs.clientName}.${dynamicArgs.methodName}`;
-      return getGaxTracer().startActiveSpan(spanName, {}, (span) => {
-        span.setAttributes({
-          "gcp.client.service": staticArgs.gcpClientService,
-          "gcp.client.version": staticArgs.gcpVersion,
-          "gcp.repo": staticArgs.gcpRepo,
-          "gcp.artifact": staticArgs.gcpArtifact,
-          "gcp.method.name": dynamicArgs.methodName,
-          "gcp.method.type": dynamicArgs.rpcType
-        });
-        let rawAddress = dynamicArgs.serverAddress ?? staticArgs.serverAddress;
-        let rawPort = dynamicArgs.serverPort ?? staticArgs.serverPort;
-        if (rawAddress) {
-          const match = rawAddress.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
-          if (match) {
-            rawAddress = match[1];
-            rawPort = rawPort ?? Number(match[2]);
-          }
-        }
-        let spanEnded = false;
-        let errorRecorded = false;
-        let recordedError;
-        let rpcStatusName;
-        let httpStatusCode;
-        let resendCount = 0;
-        const recordResend = () => {
-          resendCount++;
-        };
-        const resendCountAttribute = dynamicArgs.rpcType === "grpc" ? "gcp.grpc.resend_count" : "http.request.resend_count";
-        const setErrorStatus = (message) => {
-          errorRecorded = true;
-          span.setStatus({ code: api_1.SpanStatusCode.ERROR, message });
-        };
-        const setStatusAttributes = () => {
-          const attributes = {};
-          if (rpcStatusName !== void 0) {
-            attributes["rpc.response.status_code"] = rpcStatusName;
-            if (dynamicArgs.rpcType === "grpc") {
-              attributes["grpc.response.status_code"] = rpcStatusName;
-            }
-          }
-          if (dynamicArgs.rpcType === "http" && httpStatusCode !== void 0) {
-            attributes["http.response.status_code"] = httpStatusCode;
-          }
-          if (rawAddress !== void 0 && (!errorRecorded || !isPreConnectionFailure(recordedError))) {
-            attributes["server.address"] = rawAddress;
-            if (rawPort !== void 0) {
-              attributes["server.port"] = rawPort;
-            }
-          }
-          span.setAttributes(attributes);
-        };
-        const endSpan = () => {
-          if (!spanEnded) {
-            spanEnded = true;
-            if (!errorRecorded) {
-              rpcStatusName = status_1.Status[status_1.Status.OK];
-              httpStatusCode = 200;
-            }
-            setStatusAttributes();
-            if (resendCount > 0) {
-              span.setAttribute(resendCountAttribute, resendCount);
-            }
-            span.end();
-          }
-        };
-        const recordError = (e2) => {
-          recordedError = e2;
-          rpcStatusName = resolveRpcStatusName(e2);
-          httpStatusCode = resolveHttpStatusCode(e2);
-          span.setAttributes({
-            "error.type": resolveErrorType(e2, dynamicArgs.rpcType)
-          });
-          if (e2 instanceof Error) {
-            recordExceptionEvent(span, e2, dynamicArgs.rpcType);
-            setErrorStatus(e2.message);
-          } else {
-            setErrorStatus(resolveErrorMessage(e2));
-          }
-        };
-        const tracedCallback = callback ? function(...args) {
-          const err = args[0];
-          if (err) {
-            recordError(err);
-          }
-          endSpan();
-          callback.apply(this, args);
-        } : void 0;
+        hasLogged = true;
         try {
-          const result = api_1.context.with(api_1.trace.setSpan(api_1.context.active(), span), () => fn(tracedCallback, recordResend));
-          const promiseTarget = !isStreamCall ? getPromiseTarget(result) : null;
-          if (isStreamCall && result instanceof events_1.EventEmitter) {
-            handleStream(result, recordError, endSpan, !!callback);
-          } else if (promiseTarget) {
-            handlePromise(promiseTarget, recordError, endSpan);
-          } else if (tracedCallback) {
-          } else {
-            endSpan();
-          }
-          return result;
-        } catch (e2) {
-          recordError(e2);
-          endSpan();
-          throw e2;
+          onError(err);
+        } catch {
         }
-      });
-    }
-  }
-});
-
-// node_modules/google-gax/build/src/observability/metadataResolver.js
-var require_metadataResolver = __commonJS({
-  "node_modules/google-gax/build/src/observability/metadataResolver.js"(exports2) {
-    "use strict";
-    Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.DEFAULT_GCP_REPO = void 0;
-    exports2.extractClientServiceFromPackageName = extractClientServiceFromPackageName;
-    exports2.extractServiceFromApiName = extractServiceFromApiName;
-    exports2.extractFromSettings = extractFromSettings;
-    exports2.extractFromEnvironment = extractFromEnvironment;
-    exports2.clearMetadataCache = clearMetadataCache;
-    exports2.resolveStaticTraceContext = resolveStaticTraceContext;
-    var util_1 = require_util13();
-    exports2.DEFAULT_GCP_REPO = "googleapis/google-cloud-node";
-    function extractClientServiceFromPackageName(name) {
-      const scopedMatch = name.match(/^@[^/]+\/(?:google-cloud-)?(.*)$/);
-      if (scopedMatch && scopedMatch[1]) {
-        return scopedMatch[1];
-      }
-      const unscopedMatch = name.match(/^google-cloud-(.*)$/);
-      if (unscopedMatch && unscopedMatch[1]) {
-        return unscopedMatch[1];
-      }
-      return name;
-    }
-    function extractServiceFromApiName(apiName) {
-      if (!apiName) {
-        return void 0;
-      }
-      const parts = apiName.split(".");
-      const versionIndex = parts.findIndex((p) => /^v\d+(?:[a-z\d_]+)?$/i.test(p));
-      if (versionIndex > 0) {
-        return parts[versionIndex - 1];
-      }
-      if (parts.length >= 2) {
-        const candidate = parts[parts.length - 2];
-        if (candidate && candidate !== "google" && candidate !== "cloud") {
-          return candidate;
+      };
+      let callbackInvoked = false;
+      const loggedCallback = userCallback ? function(...args) {
+        callbackInvoked = true;
+        const err = args[0];
+        if (err) {
+          logOnce(err);
         }
-        const last = parts[parts.length - 1];
-        if (last) {
-          return last[0].toLowerCase() + last.slice(1);
-        }
-      }
-      return void 0;
-    }
-    var fallbackVersion;
-    try {
-      fallbackVersion = require("../../package.json").version;
-    } catch {
+        userCallback.apply(this, args);
+      } : void 0;
       try {
-        fallbackVersion = require_package4().version;
+        const result = fn(loggedCallback);
+        const promiseTarget = !isStreamCall ? (0, TracerHelper_1.getPromiseTarget)(result) : null;
+        if (isStreamCall && result instanceof events_1.EventEmitter) {
+          (0, TracerHelper_1.handleStream)(result, logOnce, () => {
+          }, Boolean(loggedCallback));
+        } else if (promiseTarget) {
+          (0, TracerHelper_1.handlePromise)(promiseTarget, logOnce, () => {
+          });
+        }
+        return result;
+      } catch (syncErr) {
+        if (!callbackInvoked) {
+          logOnce(syncErr);
+        }
+        throw syncErr;
+      }
+    }
+    function logCall(dynamicArgs, staticArgs, fn, isStreamCall = false, userCallback) {
+      let initialContext;
+      try {
+        initialContext = api_1.context.active();
       } catch {
       }
-    }
-    function extractFromSettings(settings) {
-      const result = {};
-      if (!settings) {
-        return result;
-      }
-      const headers = settings.otherArgs?.headers;
-      const clientHeader = headers?.["x-goog-api-client"];
-      if (typeof clientHeader === "string") {
-        const tokens = clientHeader.trim().split(/\s+/);
-        for (const token of tokens) {
-          const match = token.match(/^([^/]+(?:\/[^/]+)?)\/([^\s]+)$/);
-          if (match) {
-            const [, name, ver] = match;
-            if (name === "gapic") {
-              result.gcpVersion = ver;
-            } else if (name === "gccl") {
-              if (!result.gcpVersion) {
-                result.gcpVersion = ver;
-              }
-            } else if (!util_1.ignoredClientHeaderTokens.includes(name)) {
-              result.gcpArtifact = name;
-              if (!result.gcpVersion) {
-                result.gcpVersion = ver;
-              }
-            }
-          }
-        }
-      }
-      if (typeof settings.apiName === "string" && settings.apiName) {
-        const serviceFromApi = extractServiceFromApiName(settings.apiName);
-        if (serviceFromApi) {
-          result.gcpClientService = serviceFromApi;
-          if (!result.gcpArtifact) {
-            result.gcpArtifact = serviceFromApi === "gax" ? "google-gax" : `@google-cloud/${serviceFromApi}`;
-          }
-        }
-      }
-      if (!result.gcpVersion && fallbackVersion) {
-        result.gcpVersion = fallbackVersion;
-      }
-      const otherArgs = settings.otherArgs;
-      const endpoint = settings.servicePath || settings.apiEndpoint || otherArgs?.servicePath || otherArgs?.apiEndpoint;
-      if (endpoint && typeof endpoint === "string") {
-        const match = endpoint.match(/^(\[[^\]]+\]|[^:]+):(\d+)$/);
-        if (match) {
-          result.serverAddress = match[1];
-          result.serverPort = Number(match[2]);
-        } else {
-          result.serverAddress = endpoint;
-        }
-      }
-      const port = settings.port || settings.servicePort || otherArgs?.port || otherArgs?.servicePort;
-      if (port && typeof port === "number" && !result.serverPort) {
-        result.serverPort = port;
-      }
-      return result;
-    }
-    function extractFromEnvironment() {
-      const env = typeof process === "object" && typeof process.env === "object" ? process.env : {};
-      const result = {};
-      const service = env.GOOGLE_SDK_NODE_CLIENT_SERVICE || env.GCP_CLIENT_SERVICE;
-      if (service?.trim()) {
-        result.gcpClientService = service.trim();
-      }
-      const version = env.GOOGLE_SDK_NODE_CLIENT_VERSION || env.GCP_CLIENT_VERSION;
-      if (version?.trim()) {
-        result.gcpVersion = version.trim();
-      }
-      const artifact = env.GOOGLE_SDK_NODE_ARTIFACT || env.GCP_ARTIFACT;
-      if (artifact?.trim()) {
-        result.gcpArtifact = artifact.trim();
-      }
-      const serverAddress = env.GOOGLE_SDK_NODE_SERVER_ADDRESS || env.SERVER_ADDRESS;
-      if (serverAddress?.trim()) {
-        result.serverAddress = serverAddress.trim();
-      }
-      const serverPort = env.GOOGLE_SDK_NODE_SERVER_PORT || env.SERVER_PORT;
-      if (serverPort && !isNaN(Number(serverPort))) {
-        result.serverPort = Number(serverPort);
-      }
-      return result;
-    }
-    var metadataCache = /* @__PURE__ */ new Map();
-    function clearMetadataCache() {
-      metadataCache.clear();
-    }
-    function resolveStaticTraceContext(settings, _callerFilePath) {
-      const envMeta = extractFromEnvironment();
-      const explicit = settings?.otherArgs?.internalTelemetryInfo;
-      let dynamic;
-      if (settings?.apiName) {
-        let cached = metadataCache.get(settings.apiName);
-        if (!cached) {
-          cached = extractFromSettings(settings);
-          metadataCache.set(settings.apiName, cached);
-        }
-        dynamic = cached;
-      } else {
-        dynamic = extractFromSettings(settings);
-      }
-      const context2 = {
-        gcpClientService: envMeta.gcpClientService ?? explicit?.gcpClientService ?? dynamic.gcpClientService,
-        gcpVersion: envMeta.gcpVersion ?? explicit?.gcpVersion ?? dynamic.gcpVersion,
-        gcpRepo: exports2.DEFAULT_GCP_REPO,
-        gcpArtifact: envMeta.gcpArtifact ?? explicit?.gcpArtifact ?? dynamic.gcpArtifact
+      const emitL3WarnLog = (err) => {
+        const logger = getGaxLogger(staticArgs?.gcpClientService);
+        const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+        const initialTrace = initialContext ? (0, contextUtil_1.getActiveTraceContext)(initialContext) : void 0;
+        const activeSpan = activeTrace?.clientRequestSpan ?? initialTrace?.clientRequestSpan ?? activeTrace?.span ?? initialTrace?.span;
+        const spanContext = activeSpan?.spanContext();
+        const traceId = spanContext?.traceId;
+        const spanId = spanContext?.spanId;
+        const traceSampled = spanContext ? (spanContext.traceFlags & api_1.TraceFlags.SAMPLED) === api_1.TraceFlags.SAMPLED : void 0;
+        const attributes = buildLogAttributes(err, dynamicArgs, staticArgs);
+        const logFields = {
+          severity: loggingUtils.LogSeverity.WARNING,
+          ...traceId ? { trace_id: traceId } : {},
+          ...spanId ? { span_id: spanId } : {},
+          ...traceId && traceSampled !== void 0 ? { trace_sampled: traceSampled } : {},
+          ...attributes
+        };
+        logger(logFields, "Client API call failed: %s", attributes["exception.message"] || err);
       };
-      const serverAddress = envMeta.serverAddress ?? explicit?.serverAddress ?? dynamic.serverAddress;
-      if (serverAddress !== void 0) {
-        context2.serverAddress = serverAddress;
+      return executeLoggedOperation(fn, emitL3WarnLog, isStreamCall, userCallback);
+    }
+    function logNetworkAttempt(attemptDynamicArgs, staticArgs, fn, isStreamCall = false, userCallback) {
+      let initialContext;
+      try {
+        initialContext = api_1.context.active();
+      } catch {
       }
-      const serverPort = envMeta.serverPort ?? explicit?.serverPort ?? dynamic.serverPort;
-      if (serverPort !== void 0) {
-        context2.serverPort = serverPort;
-      }
-      return context2;
+      const emitL4DebugLog = (err) => {
+        const logger = getGaxLogger(staticArgs?.gcpClientService);
+        const activeTrace = (0, contextUtil_1.getActiveTraceContext)();
+        const initialTrace = initialContext ? (0, contextUtil_1.getActiveTraceContext)(initialContext) : void 0;
+        const attemptSpan = activeTrace?.attemptSpan ?? initialTrace?.attemptSpan ?? activeTrace?.span ?? initialTrace?.span;
+        const spanContext = attemptSpan?.spanContext();
+        const traceId = spanContext?.traceId;
+        const spanId = spanContext?.spanId;
+        const traceSampled = spanContext ? (spanContext.traceFlags & api_1.TraceFlags.SAMPLED) === api_1.TraceFlags.SAMPLED : void 0;
+        const attributes = buildLogAttributes(err, attemptDynamicArgs, staticArgs, false);
+        const responsePayload = (0, errorUtil_1.resolveErrorResponsePayload)(err);
+        if (responsePayload !== void 0) {
+          attributes["response.payload"] = responsePayload;
+        }
+        const message = (0, errorUtil_1.resolveExceptionMessage)(err, attemptDynamicArgs.rpcType);
+        const logFields = {
+          severity: loggingUtils.LogSeverity.DEBUG,
+          ...traceId ? { trace_id: traceId } : {},
+          ...spanId ? { span_id: spanId } : {},
+          ...traceId && traceSampled !== void 0 ? { trace_sampled: traceSampled } : {},
+          ...attributes
+        };
+        logger(logFields, "RPC attempt failed: %s", message || err);
+      };
+      return executeLoggedOperation(fn, emitL4DebugLog, isStreamCall, userCallback);
     }
   }
 });
@@ -104977,6 +106268,7 @@ var require_createApiCall = __commonJS({
     "use strict";
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.createApiCall = createApiCall;
+    var api_1 = (init_esm(), __toCommonJS(esm_exports));
     var apiCaller_1 = require_apiCaller();
     var gax_1 = require_gax();
     var retries_1 = require_retries();
@@ -104985,13 +106277,25 @@ var require_createApiCall = __commonJS({
     var streaming_1 = require_streaming();
     var warnings_1 = require_warnings();
     var TracerHelper_1 = require_TracerHelper();
-    var metadataResolver_1 = require_metadataResolver();
-    var util_1 = require_util13();
+    var LoggerHelper_1 = require_LoggerHelper();
+    var util_1 = require_util14();
+    var contextUtil_1 = require_contextUtil();
     function createApiCall(func, settings, descriptor, _fallback) {
       const funcPromise = typeof func === "function" ? Promise.resolve(func) : func;
       const apiCaller = (0, apiCaller_1.createAPICaller)(settings, descriptor);
-      const tracingEnabled = (0, util_1.checkTelemetryEnabled)(settings);
-      const invokeCall = (request, callOptions, callback, recordResend) => {
+      const tracingEnabled = (0, util_1.checkTracingEnabled)(settings);
+      const loggingEnabled = (0, util_1.checkLoggingEnabled)(settings);
+      const staticArgs = tracingEnabled || loggingEnabled ? (0, contextUtil_1.resolveStaticTraceContext)(settings) : void 0;
+      const serviceName = settings.apiName?.split(".").pop() ?? "";
+      const isFallback = Boolean(_fallback);
+      const dynamicArgs = tracingEnabled || loggingEnabled ? {
+        clientName: serviceName ? `${serviceName}Client` : "",
+        methodName: settings.otherArgs?.internalMethodName ?? "",
+        rpcType: isFallback ? "http" : "grpc",
+        apiName: settings.apiName ?? ""
+      } : void 0;
+      const invokeCall = (request, callOptions, callback) => {
+        const parentContext = tracingEnabled || loggingEnabled ? api_1.context.active() : void 0;
         let currentApiCaller = apiCaller;
         let thisSettings;
         if (currentApiCaller instanceof streamingApiCaller_1.StreamingApiCaller) {
@@ -105005,12 +106309,64 @@ var require_createApiCall = __commonJS({
           currentApiCaller = (0, apiCaller_1.createAPICaller)(settings, void 0);
         }
         const ongoingCall = currentApiCaller.init(callback);
+        const signal = thisSettings.signal;
+        if (signal && !(ongoingCall instanceof streaming_1.StreamProxy)) {
+          if (signal.aborted) {
+            process.nextTick(() => {
+              ongoingCall.cancel();
+            });
+            return currentApiCaller.result(ongoingCall);
+          }
+          const abortListener = () => {
+            ongoingCall.cancel();
+          };
+          signal.addEventListener("abort", abortListener, { once: true });
+          const originalCallback = ongoingCall.callback;
+          ongoingCall.callback = (...args) => {
+            signal.removeEventListener("abort", abortListener);
+            originalCallback?.(...args);
+          };
+        }
+        let attemptResendCount = 0;
+        let isRetryAttempt = false;
+        const recordResend = tracingEnabled ? () => {
+          attemptResendCount++;
+          isRetryAttempt = true;
+        } : void 0;
         if (recordResend && ongoingCall instanceof streaming_1.StreamProxy) {
           ongoingCall.recordResend = recordResend;
         }
         funcPromise.then((func2) => {
-          func2 = currentApiCaller.wrap(func2);
+          let wrappedFunc = currentApiCaller.wrap(func2);
           const streaming = currentApiCaller.descriptor?.streaming;
+          if ((tracingEnabled || loggingEnabled) && dynamicArgs && staticArgs) {
+            const callerWrappedFunc = wrappedFunc;
+            wrappedFunc = (argument, metadata, options, attemptCallback) => {
+              let attemptExecution = (cb) => Reflect.apply(callerWrappedFunc, void 0, [
+                argument,
+                metadata,
+                options,
+                cb
+              ]);
+              if (loggingEnabled) {
+                const originalAttemptExecution = attemptExecution;
+                attemptExecution = (cb) => {
+                  const runLoggedAttempt = () => (0, LoggerHelper_1.logNetworkAttempt)(dynamicArgs, staticArgs, (loggedCallback) => originalAttemptExecution(loggedCallback ?? cb), Boolean(streaming), cb);
+                  return !tracingEnabled && parentContext ? api_1.context.with(parentContext, runLoggedAttempt) : runLoggedAttempt();
+                };
+              }
+              if (tracingEnabled) {
+                if (!isRetryAttempt) {
+                  attemptResendCount = 0;
+                }
+                isRetryAttempt = false;
+                const resendCount = attemptResendCount;
+                const originalAttemptExecution = attemptExecution;
+                attemptExecution = (cb) => (0, TracerHelper_1.traceAttempt)({ ...dynamicArgs, resendCount }, staticArgs, (tracedAttemptCallback) => originalAttemptExecution(tracedAttemptCallback ?? cb), Boolean(streaming), cb, parentContext);
+              }
+              return attemptExecution(attemptCallback);
+            };
+          }
           const retry = thisSettings.retry;
           if (streaming && retry) {
             if (retry.retryCodes.length > 0 && retry.shouldRetryFn) {
@@ -105030,10 +106386,10 @@ var require_createApiCall = __commonJS({
             }
             if (retry.retryCodes && retry.retryCodes.length > 0) {
               retry.backoffSettings.initialRpcTimeoutMillis ??= thisSettings.timeout;
-              return (0, retries_1.retryable)(func2, thisSettings.retry, thisSettings.otherArgs, thisSettings.apiName, recordResend);
+              return (0, retries_1.retryable)(wrappedFunc, thisSettings.retry, thisSettings.otherArgs, thisSettings.apiName, recordResend);
             }
           }
-          return (0, timeout_1.addTimeoutArg)(func2, thisSettings.timeout, thisSettings.otherArgs);
+          return (0, timeout_1.addTimeoutArg)(wrappedFunc, thisSettings.timeout, thisSettings.otherArgs);
         }).then((apiCall) => {
           return currentApiCaller.call(apiCall, request, thisSettings, ongoingCall);
         }).catch((err) => {
@@ -105041,20 +106397,21 @@ var require_createApiCall = __commonJS({
         });
         return currentApiCaller.result(ongoingCall);
       };
-      if (tracingEnabled) {
-        const staticArgs = (0, metadataResolver_1.resolveStaticTraceContext)(settings);
-        const serviceName = settings.apiName?.split(".").pop() ?? "";
-        const isFallback = Boolean(_fallback);
-        const dynamicArgs = {
-          clientName: serviceName ? `${serviceName}Client` : "",
-          methodName: settings.otherArgs?.internalMethodName ?? "",
-          rpcType: isFallback ? "http" : "grpc"
-        };
+      if ((tracingEnabled || loggingEnabled) && dynamicArgs && staticArgs) {
         const isStreamingCall = apiCaller instanceof streamingApiCaller_1.StreamingApiCaller;
         return (request, callOptions, callback) => {
-          return (0, TracerHelper_1.traceCall)(dynamicArgs, staticArgs, (tracedCallback, recordResend) => {
-            return invokeCall(request, callOptions, tracedCallback ?? callback, recordResend);
-          }, isStreamingCall, callback);
+          let callExecution = (cb) => invokeCall(request, callOptions, cb);
+          if (loggingEnabled) {
+            const originalCallExecution = callExecution;
+            callExecution = (cb) => (0, LoggerHelper_1.logCall)(dynamicArgs, staticArgs, (loggedCallback) => originalCallExecution(loggedCallback ?? cb), isStreamingCall, cb);
+          }
+          if (tracingEnabled) {
+            const originalCallExecution = callExecution;
+            callExecution = (cb) => (0, TracerHelper_1.traceCall)(dynamicArgs, staticArgs, (tracedCallback) => {
+              return originalCallExecution(tracedCallback ?? cb);
+            }, isStreamingCall, cb);
+          }
+          return callExecution(callback);
         };
       } else {
         return invokeCall;
@@ -106456,12 +107813,14 @@ var require_operationsClient = __commonJS({
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
     exports2.OperationsClientBuilder = exports2.OperationsClient = exports2.ALL_SCOPES = exports2.SERVICE_ADDRESS = void 0;
+    var google_auth_library_1 = require_src8();
     var createApiCall_1 = require_createApiCall();
     var descriptor_1 = require_descriptor3();
     var gax = __importStar(require_gax());
     var configData = require_operations_client_config();
     var operationProtoJson = require_operations2();
     var transcoding_1 = require_transcoding();
+    var util_1 = require_util13();
     exports2.SERVICE_ADDRESS = "longrunning.googleapis.com";
     var version = require_package4().version;
     var DEFAULT_SERVICE_PORT = 443;
@@ -106473,11 +107832,24 @@ var require_operationsClient = __commonJS({
       descriptor;
       operationsStub;
       constructor(gaxGrpc, operationsProtos, options) {
+        const gaxGrpcEndpoint = gaxGrpc;
+        const universeDomain = (0, util_1.resolveUniverseDomain)(options?.universeDomain, options?.universe_domain);
+        const explicitServicePath = options?.servicePath || options?.apiEndpoint || gaxGrpcEndpoint._servicePath;
+        const servicePath = explicitServicePath || (universeDomain === google_auth_library_1.DEFAULT_UNIVERSE ? exports2.SERVICE_ADDRESS : void 0);
+        if (!servicePath) {
+          throw new Error("Cannot determine service API path for service Operations. Provide servicePath or apiEndpoint when using a non-default universe domain.");
+        }
+        const port = options?.port ?? gaxGrpcEndpoint._port ?? DEFAULT_SERVICE_PORT;
         const opts = Object.assign({
-          servicePath: exports2.SERVICE_ADDRESS,
-          port: DEFAULT_SERVICE_PORT,
           clientConfig: {}
-        }, options);
+        }, options, {
+          servicePath,
+          port,
+          universeDomain
+        });
+        if (!opts.fallback && gaxGrpc.fallback) {
+          opts.fallback = gaxGrpc.fallback;
+        }
         const googleApiClient = ["gl-node/" + process.versions.node];
         if (opts.libName && opts.libVersion) {
           googleApiClient.push(opts.libName + "/" + opts.libVersion);
@@ -106488,7 +107860,19 @@ var require_operationsClient = __commonJS({
         } else {
           googleApiClient.push("grpc/" + gaxGrpc.grpcVersion);
         }
-        const defaults = gaxGrpc.constructSettings("google.longrunning.Operations", configData, opts.clientConfig || {}, { "x-goog-api-client": googleApiClient.join(" ") });
+        const defaults = gaxGrpc.constructSettings("google.longrunning.Operations", configData, opts.clientConfig || {}, { "x-goog-api-client": googleApiClient.join(" ") }, opts.enableTelemetryTracing, void 0, opts.enableTelemetryLogging);
+        const parsedPort = typeof opts.port === "string" ? parseInt(opts.port, 10) : opts.port;
+        for (const methodName of Object.keys(defaults)) {
+          const otherArgs = defaults[methodName].otherArgs;
+          if (otherArgs) {
+            if (opts.servicePath) {
+              otherArgs.servicePath = opts.servicePath;
+            }
+            if (parsedPort !== void 0 && !Number.isNaN(parsedPort)) {
+              otherArgs.port = parsedPort;
+            }
+          }
+        }
         this.auth = gaxGrpc.auth;
         this.innerApiCalls = {};
         this.descriptor = {
@@ -106508,7 +107892,7 @@ var require_operationsClient = __commonJS({
           }, (err) => () => {
             throw err;
           });
-          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, defaults[methodName], this.descriptor[methodName]);
+          this.innerApiCalls[methodName] = (0, createApiCall_1.createApiCall)(innerCallPromise, defaults[methodName], this.descriptor[methodName], opts.fallback);
         }
       }
       /** Closes this operations client. */
@@ -106831,7 +108215,8 @@ var require_operationsClient = __commonJS({
         }
         const operationsProtos = protoJson ?? gaxGrpc.loadProtoJSON(operationProtoJson);
         this.operationsClient = (opts) => {
-          if (gaxGrpc.fallback) {
+          opts = opts || {};
+          if (gaxGrpc.fallback && !opts.fallback) {
             opts.fallback = gaxGrpc.fallback;
           }
           return new OperationsClient(gaxGrpc, operationsProtos, opts);
@@ -106885,8 +108270,8 @@ var require_src10 = __commonJS({
       };
     })();
     Object.defineProperty(exports2, "__esModule", { value: true });
-    exports2.traceCall = exports2.checkTelemetryEnabled = exports2.decodeProtobufAny = exports2.decodeAnyProtosInArray = exports2.makeUUID = exports2.protobufFromJSON = exports2.fallback = exports2.protobufMinimal = exports2.protobuf = exports2.version = exports2.createByteLengthFunction = exports2.LocationsClient = exports2.IamClient = exports2.OperationsClient = exports2.LocationProtos = exports2.IamProtos = exports2.operationsProtos = exports2.routingHeader = exports2.StreamType = exports2.Status = exports2.PathTemplate = exports2.operation = exports2.Operation = exports2.GrpcClient = exports2.GoogleProtoFilesRoot = exports2.ClientStub = exports2.GoogleError = exports2.createMaxRetriesBackoffSettings = exports2.createDefaultBackoffSettings = exports2.createBackoffSettings = exports2.createBundleOptions = exports2.createRetryOptions = exports2.RetryOptions = exports2.constructSettings = exports2.CallSettings = exports2.resumableSourceFromFile = exports2.ResumableUploadState = exports2.resumableUploadStub = exports2.ResumableUploadSession = exports2.ResumableUploadDescriptor = exports2.StreamDescriptor = exports2.PageDescriptor = exports2.LongrunningDescriptor = exports2.BundleDescriptor = exports2.createApiCall = exports2.OngoingCall = exports2.grpc = exports2.loggingUtils = exports2.googleAuthLibrary = exports2.GoogleAuth = void 0;
-    exports2.serializer = exports2.warn = exports2.ChannelCredentials = exports2.clearMetadataCache = exports2.resolveStaticTraceContext = void 0;
+    exports2.resolveStaticTraceContext = exports2.checkTracingEnabled = exports2.decodeProtobufAny = exports2.decodeAnyProtosInArray = exports2.makeUUID = exports2.protobufFromJSON = exports2.fallback = exports2.protobufMinimal = exports2.protobuf = exports2.version = exports2.createByteLengthFunction = exports2.LocationsClient = exports2.IamClient = exports2.OperationsClient = exports2.LocationProtos = exports2.IamProtos = exports2.operationsProtos = exports2.routingHeader = exports2.StreamType = exports2.Status = exports2.PathTemplate = exports2.operation = exports2.Operation = exports2.GrpcClient = exports2.GoogleProtoFilesRoot = exports2.ClientStub = exports2.GoogleError = exports2.createMaxRetriesBackoffSettings = exports2.createDefaultBackoffSettings = exports2.createBackoffSettings = exports2.createBundleOptions = exports2.createRetryOptions = exports2.RetryOptions = exports2.constructSettings = exports2.CallSettings = exports2.resumableSourceFromFile = exports2.ResumableUploadState = exports2.resumableUploadStub = exports2.ResumableUploadSession = exports2.ResumableUploadDescriptor = exports2.StreamDescriptor = exports2.PageDescriptor = exports2.LongrunningDescriptor = exports2.BundleDescriptor = exports2.createApiCall = exports2.OngoingCall = exports2.grpc = exports2.loggingUtils = exports2.googleAuthLibrary = exports2.GoogleAuth = void 0;
+    exports2.serializer = exports2.warn = exports2.ChannelCredentials = exports2.traceCall = exports2.clearMetadataCache = void 0;
     exports2.lro = lro;
     var grpc = __importStar(require_src3());
     exports2.grpc = grpc;
@@ -107040,19 +108425,20 @@ var require_src10 = __commonJS({
     Object.defineProperty(exports2, "decodeProtobufAny", { enumerable: true, get: function() {
       return util_1.decodeProtobufAny;
     } });
-    Object.defineProperty(exports2, "checkTelemetryEnabled", { enumerable: true, get: function() {
-      return util_1.checkTelemetryEnabled;
+    var util_2 = require_util14();
+    Object.defineProperty(exports2, "checkTracingEnabled", { enumerable: true, get: function() {
+      return util_2.checkTracingEnabled;
+    } });
+    var contextUtil_1 = require_contextUtil();
+    Object.defineProperty(exports2, "resolveStaticTraceContext", { enumerable: true, get: function() {
+      return contextUtil_1.resolveStaticTraceContext;
+    } });
+    Object.defineProperty(exports2, "clearMetadataCache", { enumerable: true, get: function() {
+      return contextUtil_1.clearMetadataCache;
     } });
     var TracerHelper_1 = require_TracerHelper();
     Object.defineProperty(exports2, "traceCall", { enumerable: true, get: function() {
       return TracerHelper_1.traceCall;
-    } });
-    var metadataResolver_1 = require_metadataResolver();
-    Object.defineProperty(exports2, "resolveStaticTraceContext", { enumerable: true, get: function() {
-      return metadataResolver_1.resolveStaticTraceContext;
-    } });
-    Object.defineProperty(exports2, "clearMetadataCache", { enumerable: true, get: function() {
-      return metadataResolver_1.clearMetadataCache;
     } });
     var grpc_js_1 = require_src3();
     Object.defineProperty(exports2, "ChannelCredentials", { enumerable: true, get: function() {
@@ -107202,7 +108588,7 @@ var require_package5 = __commonJS({
   "node_modules/@google-cloud/secret-manager/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/secret-manager",
-      version: "8.1.0",
+      version: "8.1.1",
       description: "Secrets client for Node.js",
       repository: {
         type: "git",
@@ -107227,7 +108613,7 @@ var require_package5 = __commonJS({
       ],
       main: "build/src/index.js",
       dependencies: {
-        "google-gax": "^6.5.0"
+        "google-gax": "^6.18.1"
       },
       devDependencies: {
         "@types/mocha": "^10.0.10",
@@ -142422,7 +143808,7 @@ var require_package6 = __commonJS({
   "node_modules/@google-cloud/run/package.json"(exports2, module2) {
     module2.exports = {
       name: "@google-cloud/run",
-      version: "4.4.0",
+      version: "4.4.1",
       description: "Cloud Run Admin API",
       repository: {
         type: "git",
@@ -142447,7 +143833,7 @@ var require_package6 = __commonJS({
       ],
       main: "build/src/index.js",
       dependencies: {
-        "google-gax": "^6.0.0"
+        "google-gax": "^6.18.1"
       },
       devDependencies: {
         "@types/mocha": "^10.0.10",
