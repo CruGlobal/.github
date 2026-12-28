@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.29.1](https://github.com/CruGlobal/.github/compare/v2.29.0...v2.29.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* **v2:** announce a failed build of an app that runs only on stage ([#617](https://github.com/CruGlobal/.github/issues/617)) ([2643bf5](https://github.com/CruGlobal/.github/commit/2643bf57512e0e784be21ff58056e2b62d8aa5df))
+
 ## [2.29.0](https://github.com/CruGlobal/.github/compare/v2.28.0...v2.29.0) (2026-12-23)
 
 
