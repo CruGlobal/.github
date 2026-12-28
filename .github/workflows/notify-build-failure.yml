@@ -13,7 +13,7 @@ name: Notify Build Failure
 # out here, so there is no workflow-ref input to keep in step with the `uses:`
 # ref.
 #
-# Not a deploy: this workflow reads one DynamoDB item and posts one message. It
+# Not a deploy: this workflow reads the app's DynamoDB row and posts one message. It
 # never fails the thing it reports on -- every failure mode below is a warning.
 
 on:
@@ -50,26 +50,35 @@ jobs:
           aws-region: us-east-1
           role-to-assume: arn:aws:iam::056154071827:role/GitHubDeployECS
 
-      # Same table and column as the deploy path's lookup, read from the
-      # `production` row: a candidate build belongs to no single environment, and
-      # production is the row every onboarded app is guaranteed to have (an app
-      # can still be waiting on its stage environment). A missing row is a
-      # warning, never an error -- see the header.
+      # Same table and column as the deploy path's lookup. A candidate build
+      # belongs to no single environment, so the channel comes from the
+      # `production` row. An app that runs only on stage has no production row,
+      # so its `staging` row is used instead. Only a missing production row
+      # moves on to staging: one that is there with no SlackChannel means the
+      # app gets no posts, and one that could not be read may name another
+      # channel. No row, or a failed read, is a warning, never an error -- see
+      # the header.
       - name: Look up the app's Slack channel
         id: app-info
         env:
           PROJECT_NAME: ${{ inputs.project-name }}
         run: |
-          info=$(aws dynamodb get-item --region us-east-1 --output json \
-            --table-name CruApplicationInfo \
-            --key "$(jq -n --arg project "$PROJECT_NAME" \
-              '{Project: {S: $project}, Environment: {S: "production"}}')") || true
-          item=$(echo "$info" | jq -c '.Item // empty' 2>/dev/null || true)
-          if [ -z "$item" ]; then
-            echo "::warning title=Build failure not announced::no CruApplicationInfo row for project '$PROJECT_NAME' (production); nowhere to post."
-            exit 0
-          fi
-          echo "slack-channel=$(echo "$item" | jq -r '.SlackChannel.S // empty')" >> "$GITHUB_OUTPUT"
+          for environment in production staging; do
+            if ! info=$(aws dynamodb get-item --region us-east-1 --output json \
+                --table-name CruApplicationInfo \
+                --key "$(jq -n --arg project "$PROJECT_NAME" --arg environment "$environment" \
+                  '{Project: {S: $project}, Environment: {S: $environment}}')"); then
+              echo "::warning title=Build failure not announced::could not read the CruApplicationInfo row for project '$PROJECT_NAME' ($environment), which names its Slack channel."
+              exit 0
+            fi
+            # The aws CLI prints nothing at all for a row that is not there.
+            item=$(echo "$info" | jq -c '.Item // empty' 2>/dev/null || true)
+            if [ -n "$item" ]; then
+              echo "slack-channel=$(echo "$item" | jq -r '.SlackChannel.S // empty')" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "::warning title=Build failure not announced::no CruApplicationInfo row for project '$PROJECT_NAME' (production or staging); nowhere to post."
 
       # The mirror of the deploy path's failure notify: same SlackChannel
       # destination (channel #name/C… or user U…), same "channel OR token unset
