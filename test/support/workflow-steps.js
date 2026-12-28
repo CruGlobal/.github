@@ -157,10 +157,12 @@ const FAKE_AWS = `#!/bin/bash
 # Fake aws: records the table and item a dynamodb put-item writes (the ledger
 # row), and answers every other call (the app-info get-item) with FAKE_AWS.
 # With FAKE_AWS_BY_ENVIRONMENT set, a get-item is answered by the Environment
-# in its --key instead, so a step that reads two rows gets two answers. A
-# secretsmanager get-secret-value records its arguments and the AWS keys it
-# was run with, and prints FAKE_AWS_SECRET, or fails the way the aws CLI
-# does on a refusal when FAKE_AWS_SECRET_FAILS is set.
+# in its --key instead, so a step that reads two rows gets two answers, and
+# each read's table and key are recorded. A row that is not there prints
+# nothing, as the aws CLI does. A secretsmanager get-secret-value records its
+# arguments and the AWS keys it was run with, and prints FAKE_AWS_SECRET, or
+# fails the way the aws CLI does on a refusal when FAKE_AWS_SECRET_FAILS is
+# set.
 if [ "$1" = secretsmanager ] && [ "$2" = get-secret-value ]; then
   printf '%s' "$*" > "$FAKE_OUT/secret-call"
   printf '%s|%s|%s' "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" "$AWS_SESSION_TOKEN" > "$FAKE_OUT/secret-call-keys"
@@ -184,14 +186,17 @@ if [ "$1" = dynamodb ] && [ "$2" = put-item ]; then
 fi
 if [ "$1" = dynamodb ] && [ "$2" = get-item ] && [ -n "$FAKE_AWS_BY_ENVIRONMENT" ]; then
   key=""
+  table=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --key) key="$2"; shift 2 ;;
+      --table-name) table="$2"; shift 2 ;;
       *) shift ;;
     esac
   done
+  jq -nc --arg table "$table" --argjson key "$key" '{table: $table, key: $key}' >> "$FAKE_OUT/get-items"
   environment=$(printf '%s' "$key" | jq -r '.Environment.S')
-  answer=$(printf '%s' "$FAKE_AWS_BY_ENVIRONMENT" | jq -c --arg e "$environment" '.[$e] // {}')
+  answer=$(printf '%s' "$FAKE_AWS_BY_ENVIRONMENT" | jq -c --arg e "$environment" '.[$e] // empty')
   if [ "$answer" = '"FAIL"' ]; then
     echo "An error occurred (AccessDeniedException) when calling the GetItem operation" >&2
     exit 254
@@ -322,7 +327,7 @@ function readOutputs (file) {
 // makes it fail the way curl does when it runs out of time (exit 28), and
 // `aws` is what an aws call prints. `awsByEnvironment`, when given, answers
 // each app-info get-item by its key's Environment instead (a missing one
-// answers {}, and "FAIL" makes that read fail the way the aws CLI does on a
+// prints nothing, and "FAIL" makes that read fail the way the aws CLI does on a
 // refusal). `ghCompare` is what a `gh api .../compare/...` read answers (an
 // object is sent as JSON, a string as it is), and
 // `ghCompareFails` makes it fail; a GitHub compare read made with curl is
@@ -346,7 +351,8 @@ function readOutputs (file) {
 // (`release` for a new one; `releaseReadPath`, `releaseUpdatePath` and
 // `releaseUpdate` for one that already exists), the path a comparison asked
 // for, the path a branch-heads read asked for (`headsPath`), the table and
-// item a DynamoDB put-item wrote (each null when nothing was), and the
+// item a DynamoDB put-item wrote (each null when nothing was), the table and
+// key of each get-item `awsByEnvironment` answered (`getItems`, in order), the
 // arguments of each ledger read (`ledgerCalls`, one string per read) and of
 // each GitHub read made with curl (`githubCalls`, in the order made), and a
 // secret read's arguments (`secretCall`) and the AWS keys it was run with
@@ -412,6 +418,7 @@ export async function runShellStep ({ job, step }, { context, ledger = { Items: 
       comparePath: existsSync(path.join(out, 'gh-compare-path')) ? readFileSync(path.join(out, 'gh-compare-path'), 'utf8') : null,
       headsPath: existsSync(path.join(out, 'gh-heads-path')) ? readFileSync(path.join(out, 'gh-heads-path'), 'utf8') : null,
       putItem: readPutItem(out),
+      getItems: existsSync(path.join(out, 'get-items')) ? readFileSync(path.join(out, 'get-items'), 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [],
       ledgerCalls: existsSync(path.join(out, 'ledger-calls')) ? readFileSync(path.join(out, 'ledger-calls'), 'utf8').split('\n').filter(Boolean) : [],
       githubCalls: existsSync(path.join(out, 'github-calls')) ? readFileSync(path.join(out, 'github-calls'), 'utf8').split('\n').filter(Boolean) : [],
       secretCall: existsSync(path.join(out, 'secret-call')) ? readFileSync(path.join(out, 'secret-call'), 'utf8') : null,
