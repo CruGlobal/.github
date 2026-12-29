@@ -8,14 +8,6 @@ const {ServicesClient, JobsClient, ExecutionsClient, RevisionsClient} = v2
 
 export const DEFAULT_REGION = "us-central1"
 
-export function gcrRegistry(project, projectName, region = DEFAULT_REGION) {
-    return `${region}-docker.pkg.dev/${project}/container/${projectName}`
-}
-
-export function gcrImageTag(project, projectName, environment, buildNumber) {
-    return `${gcrRegistry(project, projectName)}:${environment}-${buildNumber}`
-}
-
 // How Cloud Run reports a new revision that did not become ready in time: the
 // update's operation fails after about fourteen minutes with code 13 and the
 // message "Deploying Revision. Resource readiness deadline exceeded.", while
@@ -631,10 +623,9 @@ const ALL_TRAFFIC_TO_LATEST = [{type: "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST", p
 // the operation (see rereadOperation); left out, OPERATION_READ_OUTAGE_MS.
 //
 // `trafficToLatest` also sends ALL traffic to the latest ready revision, with
-// "traffic" in the mask. The v2 deploy always asks for it; v1 does not, and
-// its updates are as they always were. That is already every deployed
-// service's traffic (one LATEST entry at 100%, no tags, no splits), so a normal
-// deploy changes nothing by it. It matters after a rollout that ran out of time:
+// "traffic" in the mask. The deploy always asks for it. That is already every
+// deployed service's traffic (one LATEST entry at 100%, no tags, no splits), so
+// a normal deploy changes nothing by it. It matters after a rollout that ran out of time:
 // src/v2/cloudrun-rollout.js then pins the traffic to the revision that was
 // serving, and a pin survives any update whose mask leaves `traffic` out. Left
 // in place, it would keep the service on the pinned revision through every

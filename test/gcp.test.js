@@ -65,8 +65,6 @@ import {
   cloudrunGetRevision,
   cloudrunGetService,
   cloudrunListJobs,
-  gcrImageTag,
-  gcrRegistry,
   isReadinessDeadline,
   pinServiceTraffic,
   runJob,
@@ -121,28 +119,6 @@ function blippedOperation (reads, { waitError = unavailable(), metadata } = {}) 
   }
   return op
 }
-
-describe('gcrRegistry', () => {
-  it('builds the Artifact Registry path using the default region', () => {
-    expect(gcrRegistry('my-gcp-project', 'myproject')).toBe(
-      `${DEFAULT_REGION}-docker.pkg.dev/my-gcp-project/container/myproject`
-    )
-  })
-
-  it('honors a custom region', () => {
-    expect(gcrRegistry('my-gcp-project', 'myproject', 'europe-west1')).toBe(
-      'europe-west1-docker.pkg.dev/my-gcp-project/container/myproject'
-    )
-  })
-})
-
-describe('gcrImageTag', () => {
-  it('builds a fully-qualified Artifact Registry image tag', () => {
-    expect(gcrImageTag('my-gcp-project', 'myproject', 'production', '10042')).toBe(
-      `${DEFAULT_REGION}-docker.pkg.dev/my-gcp-project/container/myproject:production-10042`
-    )
-  })
-})
 
 describe('transient gRPC failures', () => {
   beforeEach(() => {
@@ -279,7 +255,7 @@ describe('updateService requests', () => {
     }
   })
 
-  it('leaves traffic alone when not asked, as v1 always has', async () => {
+  it('leaves traffic alone when not asked', async () => {
     await updateService(SERVICE, CONTAINERS)
 
     const [[request]] = updateServiceMock.mock.calls
