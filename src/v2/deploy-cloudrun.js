@@ -18,9 +18,9 @@ const shortName = resource => resource.split('/').pop()
 
 // Deploy a pre-built, digest-pinned image to a target environment's Cloud Run.
 //
-// Ported from v1's src/deploy-cloudrun.js, with one core change: the image is
-// an explicit digest reference passed in (build-once/promote-the-artifact),
-// never constructed from a tag here. Orchestration is otherwise identical:
+// The image is an explicit digest reference passed in
+// (build-once/promote-the-artifact), never constructed from a tag here. The
+// order of the steps:
 //   0. if the environment has an API gateway, render the image's spec and
 //      create its api config (./apigateway.js), so a bad spec fails the
 //      deploy before anything changes (a rollback does this after step 4).

@@ -1,9 +1,9 @@
+import { rmSync } from 'node:fs'
 import * as esbuild from 'esbuild'
 import esbuildPluginLicense from 'esbuild-plugin-license'
 
 const handlerMap = {
     './src/build-number.js': 'build-number',
-    './src/deploy-cloudrun.js': 'deploy-cloudrun',
     './src/deploy-ecs.js': 'deploy-ecs',
     './src/deploy-lambda.js': 'deploy-lambda',
     './src/docker-network.js': 'docker-network',
@@ -27,6 +27,10 @@ const handlerMap = {
     './src/entry/pr-guard.js': 'pr-guard',
     './src/entry/changed-coverage.js': 'changed-coverage'
 }
+
+// esbuild only writes files, so without this the bundle of an action that was
+// removed would stay in dist/ for good.
+rmSync('dist', { recursive: true, force: true })
 
 // Build each action as a separate bundle with flat output
 for (const [input, output] of Object.entries(handlerMap)) {

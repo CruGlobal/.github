@@ -39,8 +39,7 @@ export function sharedImageDigest (projectName, digest) {
 }
 
 // Predicate identifying the "app" container within a Cloud Run service
-// template. Mirrors the heuristic v1's src/deploy-cloudrun.js uses so resolve
-// and deploy agree on which container carries the app image:
+// template. Deploy uses it to choose which containers get the new image:
 //   1. a single-container service has exactly one, or
 //   2. the container already running this app's image (repo match), or
 //   3. the ingress container (the one with a port) before any real build.

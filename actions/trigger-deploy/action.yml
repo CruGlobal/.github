@@ -14,10 +14,10 @@ inputs:
     description: The GitHub token used to create a workflow_dispatch event.
     required: true
   project:
-    description: GCP Project ID. Required for `cloudrun`
+    description: Not used anymore. Only the removed v1 Cloud Run deploy read it.
     required: false
   deploy-type:
-    description: Type of deployment ('ecs', 'lambda', 'cloudrun'). Defaults to 'ecs'.
+    description: Type of deployment ('ecs', 'lambda'). Defaults to 'ecs'.
     required: false
     default: 'ecs'
   workflow-ref:
