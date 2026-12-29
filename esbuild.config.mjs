@@ -3,7 +3,6 @@ import esbuildPluginLicense from 'esbuild-plugin-license'
 
 const handlerMap = {
     './src/build-number.js': 'build-number',
-    './src/deploy-cloudrun.js': 'deploy-cloudrun',
     './src/deploy-ecs.js': 'deploy-ecs',
     './src/deploy-lambda.js': 'deploy-lambda',
     './src/docker-network.js': 'docker-network',

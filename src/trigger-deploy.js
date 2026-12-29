@@ -8,13 +8,11 @@ export async function run () {
     const buildNumber = core.getInput('build-number', { required: true })
     const githubToken = core.getInput('github-token', { required: true })
     const deployType = core.getInput('deploy-type', { required: false }) || 'ecs'
-    const project = core.getInput('project', { required: deployType === 'cloudrun' })
     const workflowRef = core.getInput('workflow-ref', { required: false }) || 'main'
 
     const octokit = getOctokit(githubToken)
 
     let workflowId
-    let inputs = {}
     switch (deployType) {
       case 'ecs':
         workflowId = 'promote-ecs.yml'
@@ -23,11 +21,9 @@ export async function run () {
         workflowId = 'deploy-lambda.yml'
         break
       case 'cloudrun':
-        workflowId = 'deploy-cloudrun.yml'
-        inputs = {
-          'project': project,
-        }
-        break
+        // A workflow with its own build job, or a re-run of an old deploy job,
+        // can still ask for this, so say what replaced it.
+        throw new Error('The v1 Cloud Run deploy has been removed. Cloud Run apps build and deploy with pipeline v2 (.github/workflows/pipeline-v2.yml in the app repo). Delete the old workflow file from this branch.')
       default:
           throw new Error(`Unknown deploy type: ${deployType}. Supported types are: ecs, lambda.`)
     }
@@ -41,7 +37,6 @@ export async function run () {
           'project-name': projectName,
           'environment': environment,
           'build-number': buildNumber,
-          ...inputs,
         }
     })
     core.notice(`Successfully triggered a deployment at https://github.com/CruGlobal/cru-deploy/actions/workflows/${workflowId}.`)
