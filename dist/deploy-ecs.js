@@ -47012,7 +47012,7 @@ var require_dist_cjs16 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1193.0";
+    var version = "3.1196.0";
     var packageInfo = {
       version
     };
@@ -56564,7 +56564,7 @@ var require_dist_cjs17 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1193.0";
+    var version = "3.1196.0";
     var packageInfo = {
       version
     };
@@ -76815,7 +76815,7 @@ var require_dist_cjs21 = __commonJS({
     ];
     var DescribeEndpointsCommand = class extends command5(_ep05, _mw05, "DescribeEndpoints", DescribeEndpoints$) {
     };
-    var version = "3.1193.0";
+    var version = "3.1196.0";
     var packageInfo = {
       version
     };
@@ -78978,7 +78978,7 @@ var require_dist_cjs22 = __commonJS({
       Region: { type: "builtInParams", name: "region" },
       UseDualStack: { type: "builtInParams", name: "useDualstackEndpoint" }
     };
-    var version = "3.1193.0";
+    var version = "3.1196.0";
     var packageInfo = {
       version
     };
